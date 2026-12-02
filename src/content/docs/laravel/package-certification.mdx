@@ -59,13 +59,8 @@ The command downloads the registry over HTTPS (at most 2 MiB), caches it in
 `storage/pam/compatibility.json`, and prints package, constraint, status,
 category, and Laravel majors. `--refresh` re-downloads.
 
-:::caution[The default registry URL is currently unavailable]
-`pushinbr/pam-laravel` 0.1.49 points at
-`compatibility/laravel-packages.json` in the PAM repository, which is no longer
-published there, so the command prints "Could not download the PAM
-compatibility registry." Host a registry yourself and set
-`PAM_COMPATIBILITY_REGISTRY` to its HTTPS URL, or rely on your own
-certification runs.
+:::note
+Before `pushinbr/pam-laravel` 0.1.51 the default registry URL could not be downloaded ("Could not download the PAM compatibility registry"). Update to 0.1.51 or later. `PAM_COMPATIBILITY_REGISTRY` still points the command at a registry you host.
 :::
 
 A registry is a JSON document with `"schema": 2` and a `packages` array:

@@ -20,7 +20,7 @@ Every PAM project has a `pam.json` at its root. `pam init` writes it, and `pam d
 
 ```json title="pam.json"
 {
-  "$schema": "https://push-in.github.io/pam-docs/schemas/pam.schema.json",
+  "$schema": "https://pamphp.com/schemas/pam.schema.json",
   "name": "acme-api",
   "schema": 1,
   "type": 1,
@@ -35,6 +35,7 @@ Every PAM project has a `pam.json` at its root. `pam init` writes it, and `pam d
 | `type` | integer | yes | `1` API, `2` Native, `3` Laravel, `4` Desktop, `5` raw runtime, `6` Product workspace |
 | `name` | string | yes | 1 to 80 characters |
 | `version` | string | no | SemVer (`1.2.3` or `1.2.3-beta.1`), up to 64 characters; used in package names |
+| `sources` | string list | no | Files and directories checked by `pam format` and `pam lint` (up to 64). Default: the PSR-4 directories of `composer.json`, else `src/` or `app/` |
 | `native` | object | for Native apps | `applicationId`, `starter` (`1` blank, `2` tabs, `3` authentication, `4` e-commerce, `5` chat, `6` showcase) and `platforms` (`1` Android, `2` iOS, `3` Android TV) |
 | `workspace` | object | for type `6` | `surfaceCodes` (`[1, 2, 3]`: server, native, desktop) and `contractPath` (`packages/contracts`) |
 | `deploy` | object | no | Defaults for `pam deploy:remote` (below) |
@@ -117,7 +118,7 @@ Unknown keys are ignored, but every known key is type-checked: integers must be 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
 | `trustedProxies` | string list | `[]` | Addresses or CIDR ranges allowed to set forwarding headers; `*` trusts every peer (warns at boot). `PAM_TRUSTED_PROXIES` adds more |
-| `corsOrigins` | string list | `[]` | Allowed CORS origins |
+| `corsOrigins` | string list | `[]` | Allowed CORS origins. When set, PAM answers `OPTIONS` preflights itself; when empty (since 2.2.28), preflights reach your application |
 | `tlsCert` | string or null | `null` | PEM certificate file |
 | `tlsKey` | string or null | `null` | PEM private key file |
 | `http3` | bool | `true` | Serve HTTP/3 over QUIC when TLS is configured |

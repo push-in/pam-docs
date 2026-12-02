@@ -175,9 +175,7 @@ pam format --check app routes.php tests  # report without changing files
 pam lint
 ```
 
-:::caution[Known issue in 2.2.27]
-Without paths, `pam format` and `pam lint` target `src/`. The `api` and `web` templates keep code in `app/`, so pass the paths to `pam format` explicitly; `pam lint` currently fails on those templates with `The path "src" is not readable`.
-:::
+Without paths, `pam format` and `pam lint` check the `sources` list of `pam.json`, then the PSR-4 directories of `composer.json`, then `src/` or `app/`.
 
 ## Output for Scripts and CI
 

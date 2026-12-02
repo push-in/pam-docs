@@ -131,10 +131,6 @@ Replace `APP` with your application's name. See [Declarative Deploys](/operation
 
 `pam extensions` requires a fresh `composer.lock`: if `composer.json` changed since the lock was written, run `pam composer update --lock` first. The command exits with status `1` when a required extension is missing from the runtime.
 
-:::caution[Known issue in 2.2.27]
-Inside a project whose dependencies require shared extensions (such as `pdo` or `tokenizer`), `pam extensions` can fail with `PAM-E005 ... Composer detected issues in your platform` because its inventory step loads the project's autoloader without the extension directory. Until this is fixed, run it from outside the project and pass the project path, for example `pam extensions ~/code/acme-api --no-dev`.
-:::
-
 ## Package Compatibility
 
 The PAM repository keeps a locked smoke application that exercises popular packages inside the embedded runtime on every change:

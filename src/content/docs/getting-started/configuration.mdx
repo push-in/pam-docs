@@ -148,7 +148,7 @@ Every project has a `pam.json` at its root. PAM finds the nearest one from the c
 
 ```json title="pam.json"
 {
-  "$schema": "https://push-in.github.io/pam-docs/schemas/pam.schema.json",
+  "$schema": "https://pamphp.com/schemas/pam.schema.json",
   "name": "hello-api",
   "schema": 1,
   "type": 1,
@@ -171,7 +171,7 @@ Unknown keys are rejected by the schema. Point your editor at the `$schema` URL 
 
 ```json title="pam.json"
 {
-  "$schema": "https://push-in.github.io/pam-docs/schemas/pam.schema.json",
+  "$schema": "https://pamphp.com/schemas/pam.schema.json",
   "name": "hello-api",
   "schema": 1,
   "type": 1,
@@ -273,10 +273,6 @@ Compatible mode remains the default until you apply these arguments.
 ```
 
 Here `pdo` comes from `pushinbr/arcano` and `tokenizer` from `spiral/tokenizer`; `--json` shows that origin for every requirement. Drop `--no-dev` to include development dependencies.
-
-:::caution[Known issue in 2.2.27]
-Inside a project whose Composer platform check requires extensions (the `api` and `web` templates do), `pam extensions` fails with `PAM-E005 ... Composer detected issues in your platform`. Run it from the parent directory and pass the project path instead: `pam extensions hello-api --no-dev`.
-:::
 
 Apply the profile with repeatable `--php-extension` options on `pam start` or `pam up`. Workers then skip the global `conf.d` scan and load only the listed modules; the main `php.ini` stays active:
 
