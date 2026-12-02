@@ -1,99 +1,94 @@
 ---
-title: Package matrix
-description: The executable Laravel framework, database, package, and response compatibility contract.
+title: Compatibility Matrix
+description: The Laravel versions, databases, first-party packages, and response features PAM tests on every change, and what that does not prove.
 ---
 
-PAM's Laravel claim is based on a locked executable matrix, not only a successful framework boot.
+## Introduction
 
-## Maintained versions
+PAM's Laravel support is backed by an executable test suite, not by "it
+boots". The `laravel-compatibility` workflow in the PAM repository runs the
+same PAM binary against a real Laravel application (`compat/laravel-smoke`)
+with real MySQL, PostgreSQL, and Redis services, then drives it with HTTP
+requests and Artisan commands.
 
-| Framework | PHP | Status |
+## Framework Versions
+
+| Laravel | PHP (embedded) | Tier |
 | --- | --- | --- |
-| Laravel 12 | PHP 8.5 Embed | Default, maintained and exercised |
-| Laravel 13 | PHP 8.5 Embed | Default, maintained and exercised |
-| Laravel 12 | PHP 8.4 Embed | Compatibility line |
-| Laravel 13 | PHP 8.4 Embed | Compatibility line |
-| Future Laravel releases | — | Unsupported until added to the matrix |
+| 13.x | 8.5 | Current, blocking |
+| 12.x | 8.5 | Maintained, blocking |
+| 11.x and older | — | Not supported |
 
-Use only framework versions that still receive upstream security fixes.
+`pushinbr/pam-laravel` and `pushinbr/pam-octane` declare PHP `^8.4`. Use a
+Laravel release that still receives upstream security fixes.
 
-## Framework behavior
+## Infrastructure
 
-The matrix exercises:
-
-- HTTP kernel boot and service providers;
-- middleware and route dispatch;
-- validation, exceptions, and terminating callbacks;
-- scoped dependency injection;
-- request injection through Events and Bus;
-- locale, facade, guard, and scoped-binding reset;
-- stable RSS over repeated requests; and
-- development and production entrypoints.
-
-## Data and infrastructure
-
-| Area | Exercised |
+| Area | Tested with |
 | --- | --- |
-| SQL | SQLite, MySQL, PostgreSQL |
-| Eloquent | Queries, transactions, models, events |
-| Cache | Redis and array stores |
-| Queues | Database queue, sync jobs, worker commands |
-| Files | Multipart uploads and Flysystem |
-| Sessions | Isolated sessions, encrypted cookies, CSRF |
-| Authentication | Guards and Sanctum |
+| SQL | SQLite, MySQL 8.4, PostgreSQL 17 (migrations through `pam artisan`) |
+| Cache | Redis 7.4 (phpredis), array |
+| Queues | Database queue processed by `pam artisan queue:work` |
+| Eloquent | Models, transactions, events |
+| Sessions and auth | Encrypted cookies, CSRF, isolated sessions, guards, Sanctum |
+| Files | Multipart uploads, Flysystem |
+| Views | Blade |
 
-## First-party Laravel packages
+## Laravel Packages
 
-The locked Laravel 13 contract installs and exercises:
+| Package | How it is exercised |
+| --- | --- |
+| Livewire 4 | Installed and discovered in the fixture |
+| Inertia 3 | Installed and discovered in the fixture |
+| Sanctum 4 | Installed; authentication state tested across requests |
+| Scout 11 | Installed and discovered |
+| Telescope 5 | Records persisted after real HTTP requests |
+| Pulse 1 | Records persisted after real HTTP requests |
+| Reverb 1 | Provider discovery |
+| Horizon 5, Socialite 5 | Laravel 12 only |
+| Octane 2.19+ | Through `pushinbr/pam-octane` ([Octane on PAM](/laravel/octane/)) |
 
-- Inertia;
-- Livewire;
-- Pulse;
-- Reverb provider discovery;
-- Sanctum;
-- Scout; and
-- Telescope.
+Horizon and Socialite are only installed on the Laravel 12 leg because the
+versions resolved there do not accept Laravel 13; PAM does not bypass upstream
+version constraints to widen a table.
 
-Telescope and Pulse are checked by persisting records after real HTTP requests, not only by provider discovery.
+## Runtime Behavior
 
-Horizon and Socialite are exercised on Laravel 12 because their current stable Composer constraints do not accept Laravel 13. PAM does not falsify or bypass upstream constraints to make a compatibility table look broader.
+The integration tests (`cargo test --test laravel`) cover:
 
-## Response behavior
+- Artisan with a real CLI identity, arguments, and exit codes;
+- migrations and a database queue through Artisan;
+- rejecting `maxConcurrentRequests` other than `1`;
+- database, cache, auth, validation, file, and web-session state across
+  requests;
+- Telescope and Pulse recording real requests;
+- request isolation with bounded memory over repeated requests;
+- progressive streaming and binary byte ranges; and
+- cancelling disconnected streams and enforcing response limits.
 
-The suite covers:
-
-- ordinary JSON and HTML responses;
-- Blade rendering;
-- multipart uploads;
-- streamed responses;
-- binary file responses;
-- `HEAD`;
-- byte ranges;
-- repeated headers and cookies;
-- native backpressure;
-- disconnect cancellation; and
-- total and per-chunk response limits.
-
-## What the matrix does not prove
+## What the Matrix Does Not Prove
 
 It does not guarantee:
 
 - every feature of every listed package;
-- future package versions;
-- every community Laravel package;
-- every database server version or configuration;
-- application-specific service providers; or
-- static state introduced by your application.
+- future Laravel or package releases;
+- community packages not listed here (see [Package Certification](/laravel/package-certification/));
+- your database server's version and configuration; or
+- static state introduced by your own code or providers.
 
-Add production dependencies and behavior to a locked fixture before deployment.
+Run your own suite and the [persistent smoke test](/laravel/testing/#persistent-worker-smoke-test)
+with your real `composer.lock` before going to production.
 
-## Community package registry
+## Running It Yourself
 
-The separate public registry tracks 44 popular packages and assigns only
-integer-backed statuses: certified (`1`), provisional (`2`), or incompatible
-(`3`). Each certification job records the exact resolved version and runs
-package discovery, Artisan, route validation, two persistent workers, and 100
-requests.
+From a checkout of the PAM repository:
 
-Read [package certification](../package-certification/) to inspect a package or
-run its contract locally.
+```bash
+pam composer install --working-dir=compat/laravel-smoke
+cargo test --test laravel -- --nocapture --test-threads=1
+```
+
+:::danger
+The workflow runs `migrate:fresh` against its MySQL and PostgreSQL services.
+Only run the suite against disposable databases.
+:::

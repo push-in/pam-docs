@@ -1,159 +1,196 @@
 ---
-title: PAM Laravel command and PHP API reference
-description: Complete reference for PAM Laravel Artisan commands, services, middleware, contracts, value objects and integer-backed enums.
+title: Commands & Configuration
+description: Reference for the PAM CLI commands, Artisan commands, PHP classes, endpoints, and enums used by Laravel applications on PAM.
 ---
 
-This reference tracks the public surface of `pushinbr/pam-laravel`. Install it
-through PAM and let Laravel package discovery register `PamServiceProvider`:
+## Introduction
+
+This page lists every command, class, endpoint, and enum a Laravel application
+on PAM uses, with its exact signature. Configuration keys and environment
+variables are listed in [Configuration](/laravel/configuration/).
+
+## PAM CLI
+
+### pam init
 
 ```bash
-pam composer require pushinbr/pam-laravel
-pam artisan pam:install --preset=api
-pam artisan pam:check-production
+pam init <directory> --template laravel [--socket] [--no-install]
 ```
 
-Supported package constraints are PHP 8.4+ and Laravel 12 or 13.
+Creates a Laravel application with `pam.php`, `routes/api.php`, and `pam:dev`
+/ `pam:start` Composer scripts.
 
-## Artisan commands
-
-| Command | Contract |
-| --- | --- |
-| `pam:install {--preset=api} {--force}` | Publish configuration and production manifests. Presets: `api`, `livewire`, `inertia`, `realtime`. |
-| `pam:check-production {--json}` | Run production-readiness checks; JSON mode is suitable for CI. |
-| `pam:health` | Print health and bounded runtime telemetry; exits non-zero when unhealthy. |
-| `pam:leaks {--json}` | Inspect persistent-state violations and retained memory. |
-| `pam:capacity {--memory-mb=512} {--worker-mb=96} {--reserve-percent=20}` | Estimate a conservative worker count. |
-| `pam:process {action} {name?} {value?}` | `up`, `status`, `restart`, `stop`, `scale`, or `logs` for the process manifest. |
-| `pam:deploy {destination=production} {--rollback} {--local} {--release=}` | Deploy locally, to PAM Cloud, or through Forge; supports rollback. |
-| `pam:remote {action} {target=production}` | Remote `deploy`, `rollback`, `status`, `logs`, `top`, `workers`, `queues`, `scheduler`, or `scale`. |
-| `pam:autoscale {process=queue}` | Reconcile worker capacity from `--cpu`, `--p95`, `--metrics-url`, `--watch`, and `--interval`. |
-| `pam:compatibility {package?} {--refresh} {--json}` | Query the executable package compatibility registry. |
-| `pam:migrate-from-octane {--json}` | Audit an Octane project for PAM migration work. |
-| `pam:forge-script {--output=}` | Print or save a production Forge deployment script. |
-| `pam:nightwatch {--install-process} {--json}` | Validate Nightwatch and optionally add its managed process. |
-| `pam:mcp` | Serve controlled diagnostics and operations over MCP stdio. |
-
-Invoke every command through `pam artisan`, for example:
+### pam dev
 
 ```bash
-pam artisan pam:process status
-pam artisan pam:compatibility --json
-pam artisan pam:migrate-from-octane --json
+pam dev pam.php
 ```
 
-## Lifecycle and state safety
+Runs one worker and restarts it when PHP files, routes, config, `.env`, or
+Composer metadata change. `vendor`, `storage`, and `bootstrap/cache` are not
+watched.
 
-| Type | Public operations |
-| --- | --- |
-| `LifecycleHook` | `beforeRequest(Request)` and `afterRequest(Request, Response, durationNanoseconds)` |
-| `LifecycleManager` | `register()`, `before()`, `after()`, and `failed()` |
-| `StateGuard` | `begin()` snapshots process state; `restore()` cleans it and returns violations |
-| `GuardPersistentState` | Laravel middleware wrapping request execution with the state guard |
-| `ObserveRequest` | Laravel middleware recording request telemetry and trace lifecycle |
+### pam start
 
-Register application cleanup through the manager rather than process-global
-callbacks:
-
-```php
-use Pam\Laravel\Contracts\LifecycleHook;
-use Pam\Laravel\Services\LifecycleManager;
-use Illuminate\Http\Request;
-use Symfony\Component\HttpFoundation\Response;
-
-app(LifecycleManager::class)->register(
-    new class implements LifecycleHook {
-        public function beforeRequest(Request $request): void {}
-
-        public function afterRequest(
-            Request $request,
-            Response $response,
-            int $durationNanoseconds,
-        ): void
-        {
-            // Reset application-owned request state.
-        }
-    },
-);
+```bash
+pam start pam.php [options] [-- script arguments...]
 ```
 
-## Operations services
-
-| Service | Public API |
+| Option | Description |
 | --- | --- |
-| `ProductionChecker` | `run(): array<CheckResult>` |
-| `HealthReporter` | `report(): array` |
-| `ProcessSupervisor` | `manifest()`, `status()`, `start()`, `stop()`, `restart()`, `scale()`, `logPath()` |
-| `AtomicDeployer` | `prepare()`, `activate()`, `ready()`, `rollback()` |
-| `RemoteControlClient` | `execute(RemoteAction, target, parameters)` |
-| `AutoscaleMetricsClient` | `read(url)` |
-| `Autoscaler` | `reconcile(process, cpuPercent, p95Milliseconds): int` |
-| `NightwatchIntegration` | `inspect(): array` |
-| `McpServer` | `run(): int` |
+| `--workers N` | Worker processes |
+| `--max-requests N` | Recycle a worker after about N requests (default 10,000,000; staggered 75–100%) |
+| `--task-workers N\|auto` | Background task workers (Octane tasks and ticks; default `0`) |
+| `--admin-address IP:PORT` | Health and metrics control plane |
+| `--graceful-timeout MS` | Worker shutdown deadline |
+| `--startup-timeout MS` | Worker readiness deadline |
+| `--restart-backoff MS` | Initial crash-restart delay |
+| `--watchdog-grace MS` | Grace period before a stuck worker is killed |
+| `--php-extension NAME` | Repeatable isolated PHP extension allowlist |
 
-`ProcessSupervisor` consumes `pam.processes.json`, whose commands are argument
-arrays rather than shell strings. `AtomicDeployer` prepares immutable releases,
-switches an atomic symlink, records the prior target, and refuses activation
-until readiness succeeds.
+Signals: `SIGHUP` reloads (new generation, then drain), `SIGTERM` shuts down.
 
-## Observability API
+### PHP Settings
 
-| Type | Public operations |
+Pass `php.ini` directives before the command:
+
+```bash
+pam -d memory_limit=512M start pam.php --workers 4
+pam -c /etc/pam/php.ini artisan migrate --force
+```
+
+### Other Commands
+
+| Command | Description |
 | --- | --- |
-| `ObservabilityRegistry` | `beginRequest()`, `request()`, `query()`, `job()`, `stateViolation()`, `snapshot()` and bounded counters |
-| `TelemetryManager` | `startRoot()`, `child()`, `finishRoot()`, `traceparent()`, `flush()`, `reset()` |
-| `TelemetryExporter` | `export(array $spans): void` |
-| `OtlpHttpExporter` | OTLP-over-HTTP implementation of `TelemetryExporter` |
-| `TelemetrySpan` | Immutable trace/span IDs, timing, kind, status, attributes and message |
+| `pam artisan <command>` | Artisan with a console identity (`runningInConsole()` is `true`, `PHP_BINARY` is `pam`) |
+| `pam composer <args>` | Embedded, verified Composer |
+| `pam test` | Run PHPUnit or Pest; prints a JSON summary |
+| `pam doctor` | Validate PHP, Composer, and the runtime |
+| `pam top <admin-url>` | Live runtime metrics |
+| `pam benchmark <url> --requests N --concurrency N` | Throughput and latency |
+| `pam octane:start\|status\|reload\|stop` | Octane on PAM (with `pushinbr/pam-octane`) |
+| `pam config:check\|plan\|apply pam.toml` | Declarative process manager |
+| `pam ps`, `pam stop <name>`, `pam delete <name>` | Managed applications |
 
-Registry helpers include `memoryBytes()`, `peakMemoryBytes()`,
-`stateViolationCount()`, `slowQueryCount()` and `hasStateViolations()`. Route,
-query and violation collections are bounded so observability cannot grow
-without limit.
+## Artisan Commands (pushinbr/pam-laravel)
 
-Implement an exporter when OTLP HTTP is not the desired sink:
+| Signature | Exit code |
+| --- | --- |
+| `pam:install {--preset=api} {--force}` | `2` for an unknown preset |
+| `pam:check-production {--json}` | `1` if any check fails |
+| `pam:health` | `1` if the database is unreachable |
+| `pam:leaks {--json}` | `1` if state violations were recorded |
+| `pam:capacity {--memory-mb=512} {--worker-mb=96} {--reserve-percent=20}` | `0` |
+| `pam:process {action} {name?} {value?}` | actions: `up`, `status`, `restart`, `stop`, `scale`, `logs` |
+| `pam:deploy {destination=production} {--rollback} {--local} {--release=}` | `1` on failure or failed readiness |
+| `pam:remote {action} {target=production} {--process=} {--instances=} {--release=} {--lines=200} {--json}` | actions: `deploy`, `rollback`, `status`, `logs`, `top`, `workers`, `queues`, `scheduler`, `scale` |
+| `pam:autoscale {process=queue} {--cpu=0} {--p95=0} {--metrics-url=} {--watch} {--interval=15}` | `1` on metric or scaling errors |
+| `pam:nightwatch {--install-process} {--json}` | `1` until all four checks pass |
+| `pam:compatibility {package?} {--refresh} {--json}` | `1` if the registry is unavailable or nothing matches |
+| `pam:migrate-from-octane {--json}` | `0` |
+| `pam:forge-script {--output=}` | `0` |
+| `pam:mcp` | MCP server on stdio |
+
+`pam:deploy` treats the destination as a local release when `--local` is passed
+or the destination is an existing directory.
+
+## PHP API
+
+### Pam\Laravel\Application
+
+Built into the `pam` binary.
 
 ```php
-use Pam\Laravel\Contracts\TelemetryExporter;
-
-final class QueueTelemetryExporter implements TelemetryExporter
+final class Application
 {
-    public function export(array $spans): void
-    {
-        // Serialize bounded TelemetrySpan values to your durable queue.
-    }
+    public static function boot(string $basePath): self;
+    public static function create(string $basePath): self; // alias of boot()
+    public function listen(int $port = 3000, string $host = '127.0.0.1', array $options = []): void;
+    public function laravel(): \Illuminate\Contracts\Foundation\Application;
 }
 ```
 
-## Configuration and values
+`listen()` throws `LogicException` unless `maxConcurrentRequests` is `1`, and
+defaults `maxResponseBytes` to 256 MiB and `maxResponseChunkBytes` to 1 MiB.
 
-`ConfigValue` provides typed `string()`, `int()`, `float()`, `bool()`,
-`stringList()` and `scalarMap()` access. `CheckResult` exposes its typed status,
-name, message and context and serializes with `toArray()`.
+### Pam\Laravel\Contracts\LifecycleHook
 
-## Integer-backed enums
+```php
+interface LifecycleHook
+{
+    public function beforeRequest(Request $request): void;
+    public function afterRequest(Request $request, Response $response, int $durationNanoseconds): void;
+}
+```
 
-All durable coded variants use sequential integer values:
+Register with `app(\Pam\Laravel\Services\LifecycleManager::class)->register($hook)`.
 
-| Enum | Cases |
+### Pam\Laravel\Contracts\TelemetryExporter
+
+```php
+interface TelemetryExporter
+{
+    /** @param list<\Pam\Laravel\ValueObjects\TelemetrySpan> $spans */
+    public function export(array $spans): void;
+}
+```
+
+The default binding is `Pam\Laravel\Services\OtlpHttpExporter`. Rebind it in a
+service provider to send spans elsewhere.
+
+### Middleware
+
+| Class | Group | Purpose |
+| --- | --- | --- |
+| `Pam\Laravel\Http\Middleware\GuardPersistentState` | `web`, `api` | Rolls back leaked transactions, forgets guards, restores locale, clears facades |
+| `Pam\Laravel\Http\Middleware\ObserveRequest` | `web`, `api` | Metrics, lifecycle hooks, OTLP server span, `Server-Timing` |
+
+### Services
+
+All are container singletons: `LifecycleManager`, `ObservabilityRegistry`,
+`StateGuard`, `TelemetryManager`, `ProductionChecker`, `HealthReporter`,
+`ProcessSupervisor`, `AtomicDeployer`, `RemoteControlClient`,
+`NightwatchIntegration`, `Autoscaler`, `AutoscaleMetricsClient`, `McpServer`
+(namespace `Pam\Laravel\Services`).
+
+### Pam\Fork
+
+```php
+\Pam\Fork::beforeFork(callable $callback): void; // once, in the zygote
+\Pam\Fork::afterFork(callable $callback): void;  // in every forked worker
+\Pam\Fork::isForkedWorker(): bool;
+```
+
+## HTTP Endpoints
+
+| Endpoint | Served by | Notes |
+| --- | --- | --- |
+| `/live`, `/startup`, `/ready`, `/metrics` | `--admin-address` | Bearer token required off loopback |
+| `/__pam/health` | pam-laravel | `200` or `503`; name `pam.health` |
+| `/__pam/metrics` | pam-laravel | Optional bearer token; name `pam.metrics` |
+| `/up` | Laravel | Laravel's own health route |
+
+## Integer Enums
+
+| Enum | Values |
 | --- | --- |
-| `StackPreset` | `Api=1`, `Livewire=2`, `Inertia=3`, `Realtime=4` |
-| `CheckStatus` | `Pass=1`, `Warning=2`, `Failure=3` |
-| `CompatibilityStatus` | `Certified=1`, `Provisional=2`, `Incompatible=3` |
-| `MigrationFindingStatus` | `Action=1`, `Review=2` |
-| `RemoteProviderType` | `PamCloud=1`, `Forge=2` |
-| `RemoteAction` | `Deploy=1` through `Scale=9` |
-| `JobEventType` | `Processing=1`, `Processed=2`, `Failed=3` |
-| `SpanKind` | `Internal=1`, `Server=2`, `Client=3`, `Producer=4`, `Consumer=5` |
-| `SpanStatus` | `Unset=1`, `Ok=2`, `Error=3` |
-| `PackageCategory` | Eight categories from first-party Laravel through development quality |
+| `StackPreset` | `Api` 1, `Livewire` 2, `Inertia` 3, `Realtime` 4 |
+| `RemoteProviderType` | `PamCloud` 1, `Forge` 2 |
+| `RemoteAction` | `Deploy` 1, `Rollback` 2, `Status` 3, `Logs` 4, `Top` 5, `Workers` 6, `Queues` 7, `Scheduler` 8, `Scale` 9 |
+| `CompatibilityStatus` | `Certified` 1, `Provisional` 2, `Incompatible` 3 |
+| `PackageCategory` | `LaravelFirstParty` 1, `ApplicationUi` 2, `DomainTooling` 3, `DataMediaInfrastructure` 4, `Observability` 5, `AuthenticationMultitenancy` 6, `ApiBackoffice` 7, `DevelopmentQuality` 8 |
 
-Use enum cases in application code and persisted integer values in manifests
-and protocols. Do not serialize enum case names as the durable contract.
+All live in `Pam\Laravel\Enums`.
 
-## Service provider
+## Files
 
-`PamServiceProvider::register()` binds lifecycle, state, telemetry,
-observability, deployment, supervision and remote-operation services.
-`boot()` registers middleware, health/metrics endpoints, event listeners,
-published assets and all commands above. Applications normally rely on package
-discovery and should not call either method directly.
+| Path | Created by |
+| --- | --- |
+| `pam.php` | `pam init` |
+| `config/pam.php` | `pam:install` |
+| `pam.processes.json` | `pam:install` |
+| `.pam/laravel.json` | `pam:install` |
+| `storage/pam/processes/*.pid`, `scale.json`, `autoscale.json` | `pam:process`, `pam:autoscale` |
+| `storage/logs/pam/<name>-<n>.log` | `pam:process` |
+| `storage/pam/compatibility.json` | `pam:compatibility` |

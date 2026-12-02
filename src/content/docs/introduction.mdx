@@ -1,137 +1,177 @@
 ---
 title: Introduction
-description: Meet the persistent PHP platform built for servers, Laravel, native mobile, and desktop applications.
+description: Meet PAM, the persistent PHP runtime for servers, Laravel, native mobile, and desktop applications.
 ---
 
-PAM stands for **PHP, Always in Memory** — and it is an unapologetically
-ambitious answer to a simple question: how far can PHP go when we stop treating
-it as a language that must be rebuilt and discarded on every request?
+## Meet PAM
 
-The answer is: much further than the traditional runtime boundary suggests.
-PAM keeps the Zend Engine and your Composer application alive inside a
-supervised, event-driven runtime powered by Rust, Tokio, and PHP Fibers. The
-same foundation can serve persistent HTTP and WebSocket workloads, run Laravel
-with isolated request sandboxes, render real native mobile controls, and power
-capability-secured desktop software.
+PAM stands for **PHP, Always in Memory**. It is a runtime that boots your PHP
+application once and keeps it in memory, serving request after request from the
+same warm process. The runtime is written in Rust: [Tokio](https://tokio.rs)
+handles networking and asynchronous I/O, and PHP runs through the Embed SAPI with
+each request in its own [Fiber](https://www.php.net/manual/en/language.fibers.php).
 
-This is not PHP imitating another ecosystem. It is PHP operating with a modern
-systems boundary built specifically around its strengths.
-
-:::tip[Start with a running product]
-Choose [Server, Laravel, Native, or Desktop](../getting-started/choose-a-target/),
-then create it with one `pam init` command. Official product capabilities are
-available through the [PAM capability catalog](../ecosystem/).
-:::
+You keep writing ordinary PHP. Composer is still Composer, your `vendor/autoload.php`
+still loads your code, and Laravel is still Laravel. What changes is everything
+around your code: no bootstrap on every request, native HTTP/1.1, HTTP/2, HTTP/3
+and WebSockets, supervised workers, and asynchronous I/O that suspends a Fiber
+instead of blocking the process.
 
 ```text
 Traditional PHP                      PAM
 
 request                              process starts
-├─ bootstrap PHP                     ├─ start Zend + Tokio
+├─ bootstrap PHP                     ├─ start Zend Engine + Tokio
 ├─ load Composer                     ├─ load Composer
 ├─ build application                 ├─ build application once
 ├─ execute handler                   ├─ request 1 ─┐
-└─ discard state                     ├─ request 2 ─┼─ isolated Fibers
+└─ discard state                     ├─ request 2 ─┼─ one Fiber each
 request                              └─ request N ─┘
 └─ repeat                               process stays alive
 ```
 
-## What PAM is
+## Why PAM?
 
-- A small PHP Embed runtime with a Rust and Tokio execution boundary; official
-  bundles use PHP 8.5 by default and retain PHP 8.4 as a compatibility runtime.
-- Persistent processes, request/response transport, Fibers, native asynchronous
-  I/O, isolation and supervision.
-- The runtime underneath independent Composer products such as PAM HTTP,
-  Laravel on PAM, PAM Native and PAM Desktop.
+- **Your application boots once.** Container wiring, configuration, routes, and
+  OPcache stay warm across requests, so each request only does its own work.
+- **One install, no system PHP.** The installer ships PAM with its own PHP 8.5
+  runtime and a curated extension set, and `pam composer` downloads and verifies
+  Composer on first use. You don't need PHP, Composer, or Rust on the machine.
+- **Built-in server.** HTTP/1.1, HTTP/2, HTTP/3, TLS, WebSockets, and
+  server-sent events are handled in Rust. There is no separate web server or
+  FPM pool to configure.
+- **Asynchronous when you want it.** Timers, HTTP calls, Redis, sockets, and
+  streams can suspend the current Fiber while Tokio waits, so one worker can keep
+  serving other requests.
+- **Production operations included.** Multi-worker clusters, zero-loss reloads,
+  health and Prometheus endpoints, OpenTelemetry export, and live diagnostics
+  such as `pam top` come with the runtime.
+- **One toolchain for every target.** The same `pam` CLI creates and runs HTTP
+  APIs, Laravel applications, native mobile apps, and desktop apps.
 
-PAM itself is not those products and does not own their application APIs.
-Composer packages provide routing, frameworks, UI, integrations and package
-commands using the same public extension contract as community packages.
+## Your First Five Minutes
 
-## Why PAM is different
+Install PAM, create an API, and run it:
 
-Most platforms force a choice: keep the PHP ecosystem and accept the classic
-request lifecycle, or leave PHP to gain persistent processes, native
-interfaces, desktop distribution, and systems-level control.
+```bash
+curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+pam doctor
+pam init my-api --template api
+cd my-api
+pam dev
+```
 
-PAM rejects that trade-off.
+`pam dev` watches your files and reloads the application when they change. Open
+`http://127.0.0.1:3000/api/ping` and you get:
 
-Your application remains PHP. Composer remains Composer. Laravel remains
-Laravel. Rust owns the work that benefits from strict memory, concurrency, and
-native control. PHP owns the expressive application layer developers already
-understand. Between them sits an explicit, versioned, bounded contract instead
-of an accidental pile of bridges.
+```json
+{"message":"pong"}
+```
 
-That combination is technically difficult, deliberately opinionated, and
-rare. We are proud of it. PAM is not a wrapper around an existing JavaScript
-stack, not a renamed process manager, and not a demo that stops at “Hello
-World.” It is an attempt to give PHP a coherent application platform from the
-server process to the screen.
+That response comes from a controller in your new project:
 
-## One foundation, distinct products
+```php title="app/Controllers/PingController.php"
+<?php
 
-### PAM Server
+declare(strict_types=1);
 
-PAM Server turns PHP into a supervised persistent runtime for HTTP,
-WebSockets, streaming, native asynchronous I/O, workers, and durable process
-lifecycles. Zend stays warm; Rust and Tokio own transport, scheduling, and
-supervision. You keep normal PHP and Composer while gaining a runtime designed
-for long-lived work.
+namespace App\Controllers;
 
-### Laravel on PAM
+use Pam\Http\Request;
+use Pam\Http\Response;
 
-Laravel on PAM keeps the framework developers love and changes the operational
-ceiling around it. The application boots once, each request receives an
-isolated sandbox, and the production layer adds diagnostics, OTLP
-observability, managed processes, atomic releases, autoscaling, Cloud and
-Forge operations, and bounded MCP automation.
+final readonly class PingController
+{
+    public function show(Request $request, Response $response): Response
+    {
+        return $response->json(['message' => 'pong']);
+    }
+}
+```
 
-### PAM Native
+The [Installation](/getting-started/installation/) guide covers every platform,
+and [Your First Application](/getting-started/first-app/) builds on this project.
 
-PAM Native renders actual Android Views and UIKit controls from PHP. There is
-no WebView pretending to be native and no React JavaScript runtime between
-application state and the platform UI. PHP owns composition, Rust owns
-validation, reconciliation and layout, and Kotlin or Swift commits native
-mutations where they belong.
+## What You Can Build
 
-### PAM Desktop
+PAM is one runtime underneath several products. Each one is an ordinary Composer
+package or project template on top of the same core.
 
-PAM Desktop combines typed PHP application logic, Rust process control, and
-Servo-rendered interfaces inside capability-secured native windows. Commands,
-events, filesystem access, plugins, updates, rollback, and distribution are
-explicit contracts — not unrestricted ambient access disguised as
-convenience.
+### HTTP APIs and Web Applications
 
-### PAM Packages
+The `api` and `web` templates use [Nimbus](/basics/routing/), the API-first PHP
+framework for PAM: one `routes.php` file, controllers resolved through a
+container, form requests, resources, middleware, and the Arcano ORM. You can also
+skip the framework and write directly against the
+[raw HTTP server](/runtime/http/).
 
-PAM's package ecosystem keeps optional abstractions optional. Routing,
-WebSockets, PSR interoperability, testing, native UI, and extension contracts
-remain ordinary Composer packages with versioned public APIs. PAM expands what
-PHP can host without replacing the ecosystem that made PHP valuable.
+```php title="routes.php"
+<?php
 
-Start a server application with [`pushinbr/pam-http`](../packages/http/), the
-Express-like HTTP layer with controller method mapping, Laravel-style route
-groups, dependency injection, request-scoped services, dedicated validation,
-Resources, middleware and production-safe error boundaries.
+declare(strict_types=1);
 
-## What PAM is not
+use App\Controllers\PingController;
+use Nimbus\RouteRegistrar;
 
-PAM is not a new programming language, a PHP fork, a framework, or a Composer replacement. A standard `composer.json`, `composer.lock`, PSR-4 autoloader, and `vendor/autoload.php` remain the project contract.
+/** @var RouteRegistrar $router */
 
-It also does not make every synchronous PHP library asynchronous. A blocking extension or library blocks its worker while it runs. Use PAM-native I/O, a compatible event-loop package, a process pool, or multiple workers depending on the workload.
+$router->get('api/ping', [PingController::class, 'show']);
+```
 
-## Current maturity
+### Laravel
 
-PAM 1.0 stabilizes the CLI, server runtime contracts, project generators,
-official Composer packages, editor tooling, Android distribution, and the
-generated iOS host. Android is certified on APIs 26 and 36. iOS is certified in
-real simulators with PHP 8.4 and 8.5, including Share Extension, Health, Media,
-Widgets, App Intents, and Live Activities. Signed device and store delivery
-still depend on the application owner's Apple credentials and provisioning.
+Run an existing Laravel 12 or 13 application on PAM. The application boots once,
+every request gets an isolated sandbox, and you get managed processes,
+diagnostics, and OpenTelemetry on top. Laravel Octane applications can use the
+`pushinbr/pam-octane` bridge. Start with [Laravel on PAM](/laravel/overview/).
 
-“1.0” is a compatibility commitment for the documented public contracts, not a
-claim that every PHP extension, Composer package, device, or workload is
-automatically safe. The [project status](../project/status/) page defines each
-boundary and the [1.0 release record](../project/release-1-0-0/) links the
-executable evidence.
+### Native Mobile Apps
+
+[PAM Native](/native/overview/) renders real Android Views and UIKit controls
+from PHP, with no WebView in between. PHP owns state and composition, Rust
+validates and reconciles the view tree, and Kotlin or Swift applies the changes
+on the platform UI thread.
+
+### Desktop Apps
+
+[PAM Desktop](/desktop/overview/) builds desktop applications in PHP, with native
+windows, explicit capabilities, signed updates, and distributable packages.
+
+Not sure which one you need? [Choose a Target](/getting-started/choose-a-target/)
+compares them.
+
+## What PAM Is Not
+
+PAM is not a new language, a fork of PHP, or a replacement for Composer. A standard
+`composer.json`, `composer.lock`, PSR-4 autoloading, and `vendor/autoload.php`
+remain your project contract. PAM itself is not a framework either: routing,
+validation, and UI come from Composer packages, using the same public extension
+contract available to community packages.
+
+PAM also does not make every library asynchronous. A blocking extension or
+synchronous library blocks its worker while it runs. Use PAM's asynchronous APIs,
+a process pool, or more workers, depending on the workload; see
+[Async I/O](/runtime/async-io/).
+
+:::caution[State survives between requests]
+Because your application stays in memory, anything you store in a static
+property or global lives on into the next request. PAM resets superglobals,
+headers, sessions, and uploads for you, but it cannot guess what your own code or
+a package keeps. Read [Memory & State](/runtime/memory-and-state/) before you
+deploy.
+:::
+
+## Maturity
+
+The current release is **PAM 2.2.27**. The CLI, runtime contracts, project
+templates, and official packages follow Semantic Versioning; Nimbus and Arcano are
+still on their 0.x lines. [Project Status](/project/status/) lists exactly what
+each surface supports and where your responsibility begins, and the
+[Release Notes](/project/release-notes/) list what changed recently.
+
+## Next Steps
+
+- [Installation](/getting-started/installation/)
+- [Your First Application](/getting-started/first-app/)
+- [How PAM Works](/runtime/how-pam-works/)
+- [Choose a Target](/getting-started/choose-a-target/)

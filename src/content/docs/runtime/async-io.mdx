@@ -1,77 +1,279 @@
 ---
 title: Async I/O
-description: Suspend PHP Fibers on Tokio-backed operations without introducing a new language.
+description: Run timers, sockets, DNS, files and processes concurrently inside a PAM worker with Fibers, futures, deadlines and cancellation tokens.
 ---
 
-PAM exposes cooperative APIs for timers, HTTP, streams, storage, processes, and other native operations. PHP code remains ordinary PHP; a Fiber suspension yields to the Rust runtime until Tokio reports completion.
+## Introduction
 
-## Execution model
+Every HTTP request in PAM runs inside its own PHP [Fiber](https://www.php.net/manual/en/language.fibers.php). When your code waits for something (a timer, a socket, a DNS lookup, a file, a child process), PAM suspends that Fiber and hands the wait to its Rust/Tokio event loop. The worker is free to run other requests in the meantime, and your Fiber resumes exactly where it stopped, with its local variables and `try`/`finally` blocks intact.
+
+You keep writing ordinary, top-to-bottom PHP. There are no promises to chain and no callbacks to nest: the functions in the `Pam\Async` namespace and the native I/O classes simply return their result when it is ready.
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+use function Pam\Async\delay;
+
+Server::create(static function (Request $request, Response $response): Response {
+    delay(0.2); // suspends this request only; the worker keeps serving others
+
+    return $response->json(['slept' => 0.2]);
+})->listen(3000, '127.0.0.1');
+```
+
+:::note
+`Pam\Async`, `Pam\Net`, `Pam\Filesystem`, `Pam\Process` and `Pam\Signal` are part of the runtime itself. They are always loaded by `pam`; you never install them with Composer.
+:::
+
+## How Suspension Works
 
 ```text
-PHP request Fiber
-  │ starts native operation
-  ▼
-Rust command boundary
-  │ schedules work
-  ▼
-Tokio runtime
-  │ waits without occupying PHP execution
-  ▼
-completion wakes the original Fiber
+request Fiber ──► Pam\Async\delay() / File::read() / Dns::resolve() ...
+                    │  Fiber::suspend(operation envelope)
+                    ▼
+               Rust command boundary ──► Tokio runtime waits (no PHP running)
+                    │
+                    ▼
+               completion resumes the same Fiber with the result
 ```
 
-The request scope owns its in-flight operations. Cancellation or client disconnection cancels outstanding work and prevents a late completion from resuming a destroyed request.
+Two kinds of waits exist:
 
-## Native HTTP client
+- **Native operations** (timers, socket readiness, DNS, file reads and writes, child processes, signals, response chunks) are executed by Tokio. They only exist inside a PAM HTTP request Fiber; outside one, every API in this page falls back to a blocking PHP equivalent (for example `usleep()` or `file_get_contents()`) so the same code still works in CLI scripts and tests.
+- **Futures** created with `async()` are PHP Fibers driven by a small cooperative scheduler that lives in the request.
 
-Use PAM's HTTP client for hot paths that should cooperate with the runtime:
+Every native wait is bounded by the smaller of its own timeout and the request deadline (`requestTimeoutMs`, 30 seconds by default). When a client disconnects, PAM cancels the request Fiber and runs its cleanup instead of resuming it later.
+
+## Timers
+
+`delay()` pauses the current Fiber for a number of seconds:
 
 ```php
-use Pam\Http\Client;
+use function Pam\Async\delay;
 
-$client = new Client(
-    timeout: 10.0,
-    maxResponseBytes: 4 * 1024 * 1024,
-);
-
-$response = $client->get('https://api.example.com/products');
-
-if ($response->status !== 200) {
-    throw new RuntimeException('The product service returned an error.');
-}
-
-$products = $response->json();
+delay(0.05); // 50 ms
 ```
 
-TLS verification is enabled. Treat redirects, response sizes, timeouts, allowed schemes, and destination networks as security policy, especially when a URL originates from user input.
+Inside a request it is a Tokio timer. In a plain script (no current Fiber) it calls `usleep()`. A negative value throws `InvalidArgumentException`.
 
-## Streams and backpressure
+## Futures
 
-Native streams are bounded. Producers suspend when a consumer is slower instead of allocating without limit. A disconnected transport cancels the stream and its request scope.
+`async()` wraps a callable in a `Pam\Async\Future`. `await()` waits for one future and `all()` waits for many, returning their results with the original keys:
 
-This behavior is important for downloads, proxying, server-sent output, and long-running responses. It does not turn an unbounded PHP array or string into a streaming response automatically.
+```php title="routes/dashboard.php"
+use function Pam\Async\all;
+use function Pam\Async\async;
+use function Pam\Async\await;
+use function Pam\Async\delay;
 
-## Blocking libraries
+$profile = async(static function (): array {
+    delay(0.3); // pretend this is a slow API call
 
-An ordinary synchronous library continues to work when its PHP and extension requirements are compatible, but it blocks that worker for the duration of the call.
+    return ['name' => 'Alice'];
+});
 
-Choose one of these approaches:
+$orders = async(static function (): array {
+    delay(0.3);
 
-1. use a PAM-native cooperative API;
-2. use a compatible Amp/Revolt integration for compatibility-sensitive code;
-3. move blocking or CPU-heavy work to `Pam\Task\ProcessPool`; or
-4. run more workers and accept that each blocking call occupies one.
+    return [['id' => 1, 'total' => 42]];
+});
+
+$results = all(['profile' => $profile, 'orders' => $orders]);
+// ['profile' => [...], 'orders' => [...]] after ~0.3 s, not 0.6 s
+```
+
+Running this in a request returns both results in about 300 ms:
+
+```json
+{"results":{"a":"a","b":"b"},"ms":300}
+```
+
+### Futures Are Lazy
+
+A future does not start when you create it. It runs while some code in the same request is inside `await()` or `all()`, which drive the request's scheduler. This keeps work predictable, but it has one consequence worth remembering:
+
+```php
+$log = [];
+$future = async(static function () use (&$log): void {
+    $log[] = 'future ran';
+});
+
+$log[] = 'before await';
+await($future);
+
+// $log === ['before await', 'future ran']
+```
+
+:::caution
+Never wait for a future's side effect without awaiting it. A loop that polls a `Channel` or a flag from the request Fiber, while the producer is only a future, will not make progress. Put both sides in futures and wait for them with `all()`. See [Concurrency](/runtime/concurrency/).
+:::
+
+### Future States
+
+`Future::state()` returns a `Pam\Async\FutureState` case: `Pending`, `Running`, `Fulfilled`, `Rejected` or `Cancelled`. `isComplete()` is true for the last three. An exception thrown inside the callable is stored and rethrown by `await()`.
+
+### Timeouts
+
+Pass a timeout in seconds to `await()` or `all()`. When it expires, the future is cancelled and a `RuntimeException` is thrown:
+
+```php
+use function Pam\Async\async;
+use function Pam\Async\await;
+use function Pam\Async\delay;
+
+try {
+    await(async(static fn () => delay(2.0)), timeout: 0.1);
+} catch (RuntimeException $exception) {
+    return $response->json(['error' => $exception->getMessage()], 504);
+}
+```
+
+```json
+{"error":"Asynchronous operation timed out."}
+```
+
+`all($futures, timeout: 1.0)` applies the timeout to each `await()` in turn, so the worst case is one timeout per future. Wrap the whole batch in a [deadline](#deadlines) when you need one budget for the group.
+
+When a request finishes, PAM cancels every future that request left incomplete, so an abandoned future can never resume into the next request.
+
+## Deadlines
+
+`Pam\Async\Deadline` is an absolute point in time you can pass around and check:
+
+```php
+use Pam\Async\Deadline;
+
+$deadline = Deadline::after(0.5);
+
+foreach ($batches as $batch) {
+    $deadline->throwIfExpired(); // RuntimeException: The operation deadline was exceeded.
+    $importer->import($batch);
+}
+
+$deadline->remaining(); // seconds left, never negative
+$deadline->isExpired();
+```
+
+Use `remaining()` as the timeout for the next call so that a chain of operations shares one budget.
+
+## Cancellation Tokens
+
+A `Pam\Async\CancellationToken` lets one piece of code stop another. It is cancelled when you call `cancel()` or when its optional deadline expires:
+
+```php
+use Pam\Async\CancellationToken;
+use Pam\Async\Deadline;
+use Pam\Http\Client;
+
+$token = new CancellationToken(Deadline::after(2.0));
+
+$response = (new Client(timeout: 10.0))->get(
+    'https://api.example.com/reports',
+    cancellation: $token,
+);
+```
+
+The HTTP client, the Redis client, the stream classes and the low-level socket functions accept a token and check it between waits. In your own loops, call `$token->throwIfCancelled()` or `$token->isCancelled()`.
+
+## Request-Local Context
+
+Static properties and globals are shared by every request a worker serves. For values that belong to one request (a tenant, a user, a correlation ID), use `Pam\Async\FiberContext`, which stores values per Fiber:
+
+```php
+use Pam\Async\FiberContext;
+use function Pam\Async\async;
+use function Pam\Async\await;
+
+FiberContext::set('tenant', 'acme');
+
+$child = async(static fn (): string => FiberContext::get('tenant'));
+
+await($child); // "acme": futures inherit a snapshot of the parent's context
+```
+
+| Method | Purpose |
+| --- | --- |
+| `set($key, $value)` / `setMany($values)` | Store values for the current Fiber |
+| `get($key, $default = null)` | Read a value |
+| `snapshot()` / `replace($values)` | Copy or replace the whole bag |
+| `remove($key)` / `removeMany($keys)` / `clear()` | Forget values |
+
+A future receives a copy of the context at creation time; changes it makes do not leak back to the parent. PAM clears the context when the request ends. For resources that need cleanup, see [Memory & State](/runtime/memory-and-state/).
+
+## Sockets and Streams
+
+The low-level stream functions work on any PHP stream resource and suspend instead of blocking:
+
+| Function | Description |
+| --- | --- |
+| `connect($address, $timeout = 10.0, $tls = false, $cancellation = null, $contextOptions = [])` | Open a non-blocking TCP (or TLS) connection. `"host:port"` is treated as `tcp://host:port`. |
+| `read($stream, $length = 8192, $timeout = null, $cancellation = null)` | Wait until readable, then read up to `$length` bytes. |
+| `write($stream, $data, $timeout = null, $cancellation = null)` | Write all of `$data`, waiting for writability between partial writes. |
+| `readable($stream, ...)` / `writable($stream, ...)` | Wait for one stream. |
+| `waitForStreams($read, $write = [], $timeout = null, $cancellation = null)` | Wait until any of several streams is ready. |
+
+```php
+use function Pam\Async\connect;
+use function Pam\Async\read;
+use function Pam\Async\write;
+
+$socket = connect('127.0.0.1:6379', timeout: 2.0);
+write($socket, "PING\r\n", timeout: 2.0);
+$reply = read($socket, 64, timeout: 2.0); // "+PONG\r\n"
+fclose($socket);
+```
+
+For most code, the object API in [Streams & SSE](/runtime/streams/) is more convenient: it adds a bounded `highWaterMark`, chunk iteration and piping.
+
+## DNS, Files, Processes and Signals
+
+PAM ships native, Tokio-backed versions of the other common blocking calls. They are documented in [Filesystem & Processes](/runtime/filesystem/):
+
+```php
+use Pam\Filesystem\File;
+use Pam\Http\Client;
+use Pam\Net\Dns;
+use Pam\Process\Command;
+
+$addresses = Dns::resolve('example.com', timeout: 2.0);
+$config = File::read(__DIR__ . '/config.json', maxBytes: 1_048_576);
+$health = (new Client(timeout: 3.0))->get('https://example.com/health');
+$job = Command::run(['git', 'rev-parse', 'HEAD'], timeout: 2.0);
+```
+
+:::tip
+Prefer `Pam\Net\Dns::resolve()` over `Pam\Async\resolve()`. The latter is an older helper that starts a `php` child process from the host's `PHP_BINDIR` for every lookup; `Dns::resolve()` uses the Tokio resolver and returns the addresses directly.
+:::
+
+`Pam\Async\onSignal($signal, $handler)` installs a `pcntl` signal handler and returns a `SignalWatcher`; calling `cancel()` on it (or letting it be destroyed) restores the previous handler. It requires the `pcntl` extension.
+
+## Blocking Libraries
+
+Ordinary synchronous PHP libraries keep working, but while they block (a PDO query, `file_get_contents()` on a URL, `sleep()`), the whole worker waits with them and no other request on that worker can progress. You have four options:
+
+1. Use a PAM-native API: [HTTP Client](/runtime/http-client/), [Redis](/runtime/redis/), [Filesystem & Processes](/runtime/filesystem/).
+2. Move the call to a child process with [`ProcessPool`](/runtime/tasks/) or [`IsolatedPdoPool`](/runtime/database/).
+3. Use an Amp or Revolt integration (see below).
+4. Run more workers with [`pam start --workers N`](/operations/clustering/) and accept that each blocking call occupies one.
 
 ## Amp and Revolt
 
-Amp 3 uses Revolt. When a third-party Future suspends the root Fiber without a PAM operation envelope, PAM runs the Revolt loop until that Future completes, then resumes dispatch.
+`await()` also accepts third-party future objects that have an `await()` method, such as Amp 3 futures. When such a future suspends the request Fiber without a PAM operation, PAM runs the package's own Revolt loop until the future completes, then resumes dispatch.
 
-This is a compatibility bridge, not a Tokio driver for Revolt. While the third-party loop runs, it occupies the worker. Prefer PAM-native operations on latency-sensitive paths.
+This is a compatibility bridge, not a Tokio driver for Revolt: while the third-party loop runs, it occupies the worker. Prefer PAM-native operations on latency-sensitive paths, and pin the exact package versions you rely on in your own tests.
 
-## ReactPHP and other loops
-
-Composer smoke tests load and exercise Amp, Revolt, and ReactPHP behavior, but no runtime can guarantee every future event-loop package or integration. Add your exact package versions and behavior to a compatibility fixture before production use.
-
-:::caution[Async does not make unsafe state isolated]
-Several suspended requests may interleave in the same native PAM worker. Never use global mutable state for request data. Laravel avoids this class of risk by enforcing one concurrent request per worker.
+:::caution[Async does not isolate shared state]
+Several suspended requests interleave inside the same worker. Never keep request data in globals, static properties or singletons. Laravel applications avoid this class of bug because the Laravel host serves one request per worker at a time; raw PAM and Nimbus applications do not.
 :::
+
+## Next Steps
+
+- [Concurrency](/runtime/concurrency/): channels, mutexes and fan-out patterns.
+- [HTTP Client](/runtime/http-client/): call other services without blocking the worker.
+- [Request Lifecycle](/runtime/request-lifecycle/): what happens before and after your handler runs.

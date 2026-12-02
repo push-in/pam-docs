@@ -1,56 +1,114 @@
 ---
-title: Project status
-description: The verified PAM 1.0 support boundary for every major product surface.
+title: Project Status
+description: What PAM 2.2.27 supports today, how mature each surface is, and where your own responsibility begins.
 ---
 
-PAM 1.0 is a stable compatibility contract for the documented CLI, runtime,
-package, editor, and native-host interfaces. “Stable” does not mean that every
-third-party PHP package, device, or workload has been tested. The table below
-separates released evidence from application-owner responsibilities.
+## Introduction
 
-| Surface | PAM 1.0 contract | Application-owner boundary |
+This page states what each part of PAM supports in the current release,
+**PAM 2.2.27**, and what remains your responsibility as an application owner. A
+stable contract means the documented CLI, runtime, and package interfaces follow
+[Semantic Versioning](/project/release-notes/#versioning-scheme). It does not mean
+every third-party PHP package, PHP extension, device, or workload has been tested
+on PAM.
+
+When in doubt, run the checks yourself:
+
+```bash
+pam --version
+pam doctor
+pam test
+```
+
+## Support Matrix
+
+| Surface | Supported in 2.2.27 | Your responsibility |
 | --- | --- | --- |
-| CLI and project lifecycle | Interactive launcher/init; contextual dev, generation, package, quality, doctor, build, and release commands | Project-specific scripts and credentials |
-| Server runtime | Linux x86_64/ARM64, PHP 8.5 Embed by default, HTTP 1.1/2/3, streams, async I/O, supervised workers | Workload soak tests and extension safety |
-| Laravel host | Laravel 12 and 13 executable matrix; Artisan and request isolation | Package globals and one active request per worker |
-| PAM Native Android | API 26–36, arm64-v8a/x86_64, PHP 8.4/8.5, signed APK/AAB tooling | Keystore, Play Console, and physical-device QA |
-| PAM Native iOS | iOS 15 baseline; iOS 18 extension matrix; PHP 8.4/8.5; generated UIKit host; simulator runtime; archive/IPA tooling | Apple team, certificates, profiles, App Store, and physical-device QA |
-| Editor tooling | `.pam` formatter/LSP plus managed VS Code, Neovim, and Helix setup | Editor-specific custom configuration |
-| First-party Composer packages | Versioned API, socket, PSR bridge, testing, core contracts, and skeleton splits | Third-party package compatibility |
-| PAM Desktop | Contextual CLI delegation and generated starter | Follow the independent PAM Desktop platform matrix |
+| Server runtime | Linux x86_64 and ARM64, macOS ARM64 and x86_64; PHP 8.5 Embed by default; HTTP/1.1, HTTP/2, HTTP/3, WebSockets, SSE, async I/O, prefork workers | Soak tests for your workload, extension safety, OS limits |
+| CLI and project lifecycle | `pam init`, `pam dev`, generators, Composer, quality, `doctor`, build, release, and process management commands | Project scripts and credentials |
+| Nimbus (`pushinbr/nimbus`) | 0.x, latest minor supported; default framework of the `api` and `web` templates | Your routes, policies, and data model |
+| Laravel | Laravel 12 and 13 executable matrix; Artisan; isolated request sandboxes; Octane 2.19+ through `pushinbr/pam-octane` | Packages that keep request state in globals |
+| PAM Native Android | API 26 to 36; arm64-v8a, x86_64, armeabi-v7a, x86; PHP 8.4 and 8.5; signed APK and AAB tooling; Android TV | Keystore, Play Console, device QA |
+| PAM Native iOS | Generated UIKit host, prebuilt verified PHP runtimes, simulator execution, archive and IPA tooling; Apple TV (tvOS 15+) builder | Apple team, certificates, provisioning, device QA |
+| PAM Native web TVs | Samsung Tizen and LG webOS targets compiled to static HTML and JavaScript | Store submission and device QA |
+| PAM Desktop | PAM Desktop 2 starter through `pam init --template desktop` | Follow the PAM Desktop platform matrix |
+| Editor tooling | `.pam` formatter and language server with VS Code, Neovim, and Helix setup | Custom editor configuration |
 
-## Server and Laravel
+:::note[Windows]
+There is no native Windows server runtime. The installer supports Linux and macOS;
+under WSL 2 you use the Linux build. PAM Desktop applications target Windows
+separately; see [PAM Desktop](/desktop/overview/).
+:::
 
-The runtime persists PHP, schedules native I/O through Tokio, supports isolated
-request Fibers, supervises workers, exposes health and Prometheus endpoints,
-and includes operational diagnostics.
+## Maturity Levels
+
+The documentation uses three labels consistently:
+
+- **Stable:** covered by Semantic Versioning and by release gates. Breaking
+  changes require a major release, except security fixes, which are marked
+  **Behaviour change** in the changelog and explained in the
+  [Upgrade Guide](/project/upgrade/).
+- **Pre-1.0 package:** versioned on the 0.x line (Nimbus, Arcano). Minor
+  releases may include breaking changes; each one is listed in the package
+  changelog.
+- **Experimental:** works and is tested, but the API may still change. Pages say
+  so explicitly.
+
+## Server Runtime
+
+The runtime keeps PHP in memory, schedules native I/O through Tokio, runs each
+request in its own Fiber, and supervises workers. Since the 2.2 line it also
+provides:
+
+- prefork workers that share one OPcache/JIT segment, with least-connections
+  balancing between siblings;
+- zero-loss recycling and reloads: the master keeps listening sockets alive
+  while a worker is replaced, and draining workers finish in-flight requests;
+- `504 Gateway Timeout` for wedged requests and automatic worker replacement;
+- an opt-in edge page cache, shared-memory tables (`Pam\Shared\Table`), and task
+  workers;
+- health, Prometheus, and OTLP telemetry, plus the `pam top`, `pam profile`, and
+  `pam trace` diagnostics.
+
+A blocking extension or synchronous library still blocks the worker that runs
+it. Scale with more workers, a process pool, or PAM's asynchronous APIs. See
+[Async I/O](/runtime/async-io/) and [Compatibility](/runtime/compatibility/).
+
+## Laravel
 
 Laravel 12 and 13 are tested with SQLite, MySQL, PostgreSQL, Redis, database
-queues, Artisan, Sanctum, Scout, Livewire, Inertia, Reverb, Telescope, and
-Pulse. Horizon and Socialite are exercised where their stable Composer
-constraints allow them. Laravel runs one request at a time per worker; scale
-through supervised workers.
+queues, Artisan, Sanctum, Scout, Livewire, Inertia, Reverb, Telescope, and Pulse.
+Horizon and Socialite are exercised where their Composer constraints allow it.
+Laravel runs one request at a time per worker; scale through workers. Start with
+[Laravel on PAM](/laravel/overview/).
 
-## Native mobile
+## Native Mobile
 
 PHP owns state and composition, Rust validates and reconciles the retained tree,
-and Kotlin or Swift commits bounded mutation batches on the platform UI thread.
-Android certification builds and runs real generated hosts. iOS certification
-generates projects from scratch, resolves plugins through Composer after a
-dry-run, compiles every app-extension target, installs the app, launches it,
-and confirms the embedded PHP process remains alive in a real simulator.
+and Kotlin or Swift commits bounded batches of mutations on the platform UI
+thread. Release gates generate fresh projects, install them on a clean Android
+emulator, require the process to stay alive, reject runtime errors in Logcat, and
+capture a real screenshot.
 
-The iOS extension matrix covers Share Extension, Health, Media, Widgets, App
-Intents, and Live Activities at compatible deployment targets. Physical-device
-and store validation cannot be universal because signing identities,
-provisioning, entitlements, and devices belong to each application team.
+Physical-device and store validation cannot be universal: signing identities,
+provisioning, entitlements, and devices belong to each application team. Start
+with [PAM Native](/native/overview/).
 
-## Compatibility discipline
+## Release Discipline
 
-Native protocol IDs and every coded status, type, state, kind, and variant use
-sequential integer enums beginning at `1`. Existing identifiers are not reused
-inside a protocol version. Project and package commands expose deterministic
-non-interactive forms and stable JSON where automation needs it.
+Every PAM release must pass the community first-run gate: fresh projects are
+created from each official template in temporary directories and started with
+`pam dev`, with PAM itself provisioning Composer, PHP, and the mobile toolchain.
+A template that cannot complete its first run blocks the release. The
+[Contribution Guide](/community/contributing/#release-gates) describes the full
+process.
 
-See the [PAM 1.0 release record](../release-1-0-0/) for exact artifacts and CI
-evidence.
+Native protocol identifiers and coded status, type, state, kind, and variant
+values use sequential integer enums starting at `1`. Existing identifiers are
+never reused inside a protocol version.
+
+## Next Steps
+
+- [Release Notes](/project/release-notes/)
+- [Roadmap](/community/roadmap/)
+- [Choose a Target](/getting-started/choose-a-target/)

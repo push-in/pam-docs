@@ -1,78 +1,78 @@
 ---
-title: Platform capabilities
-description: Use permissions, contacts, location, recording, files, links, notifications, background work, SQLite, sensors, and device state from typed PHP APIs.
+title: Platform Capabilities
+description: A map of the device and system APIs in the PAM Native core and the official plugins that add notifications, location, sensors, contacts, recording, media, and shares.
 ---
 
-PAM Native exposes platform features through typed PHP APIs. Coded variants
-are integer-backed enums, native work stays bounded, and protocol additions are
-append-only. This page is the cross-platform capability reference; component-
-specific details remain in the linked guides.
+## Introduction
 
-| Capability | PHP entry point | Deep guide |
+PAM Native exposes platform features through typed PHP APIs. The core
+(`pushinbr/pam-native`) keeps what nearly every app needs in the
+`Pam\Native\System`, `Storage`, `Database`, and `Http` namespaces; features
+that need extra permissions or SDKs — notifications, location, sensors,
+contacts, recording, camera capture, gallery, shares — ship as official
+plugins, so an app only carries the ones it installs. Every call is
+asynchronous and answers through a callback, coded variants are integer-backed
+enums, and every native operation is bounded in size and time.
+
+This page maps both and covers the smaller APIs that do not need a guide of
+their own. See the [plugin catalog](../plugin-catalog/) for everything else.
+
+## Capability map
+
+### In the core
+
+| Capability | PHP entry point | Guide |
 | --- | --- | --- |
-| Permissions | `System\Permissions` | This page |
-| Contacts | `System\Contacts` | This page |
-| Current location | `System\Location` | This page |
-| Voice recording | `System\AudioRecorder` | This page |
-| Files, camera, gallery | `System\Files`, `MediaCapture`, `MediaLibrary` | [Files and media](../files-and-media/) |
-| Incoming and outgoing links | `System\Linking` | [Navigation](../navigation/#deep-links) |
-| Shared content | `System\IncomingShares` | [Navigation](../navigation/#receive-content-shared-by-other-android-apps) |
-| Local and push notifications | `System\Notifications`, `PushNotifications` | This page |
-| Finite background work | `System\BackgroundTasks` | This page |
-| Cache inspection and cleanup | `System\Caches` | [Images and cache](../components/images-and-cache/) |
-| SQLite | `Database\SQLite` | This page |
-| Sensors and device state | `System\Sensors`, `DeviceStatus` | This page |
-| Web and media | `UI\WebView`, `MediaPlayer` | [WebView](../components/webview/), [Video and audio](../components/video-and-audio/) |
-| Interaction and motion | `UI\GestureDetector`, `Animated`, `InteractionRegion` | [Interaction and motion](../components/interaction-and-motion/) |
+| Runtime permissions | `System\Permissions` | [Permissions](../permissions/) |
+| Key-value preferences, secrets | `Storage\Storage`, `Storage\SecureStorage` | [Storage](../storage/) |
+| Private files, pickers, downloads | `System\Files` | [Storage](../storage/#private-files), [Files and media](../files-and-media/) |
+| Cache usage and cleanup | `System\Caches` | [Storage](../storage/#caches) |
+| SQLite | `Database\SQLite` | [SQLite database](../database/) |
+| HTTP, uploads, multipart | `Http\Http` | [HTTP networking](../networking/) |
+| Battery, network, power-save state | `System\DeviceStatus` | [Location and sensors](../location-and-sensors/#battery-and-network-state) |
+| Window metrics, appearance, device and app info | `System\DeviceInfo` | [Location and sensors](../location-and-sensors/#device-metrics) |
+| Incoming and outgoing links | `System\Linking` | [This page](#links), [Navigation](../navigation/#deep-links) |
+| Finite background work | `System\BackgroundTasks` | [This page](#background-work) |
+| Timers | `System\Timers` | [This page](#timers) |
+| Clipboard, haptics, alerts, share sheet | `Clipboard`, `Haptics`, `Vibration`, `Alert`, `Share` | [This page](#device-interaction-utilities) |
+| Media playback | `UI\MediaPlayer` | [Video and audio](../components/video-and-audio/) |
+| Gestures and motion | `UI\GestureDetector`, `Animated`, `InteractionRegion` | [Interaction and motion](../components/interaction-and-motion/) |
 
-## Permissions
+### In official plugins
 
-Use `PermissionKind` instead of platform permission strings. Read status before
-requesting, explain the product reason in UI, and route blocked users to system
-settings only after they act.
+| Capability | Package | PHP entry point | Guide |
+| --- | --- | --- | --- |
+| Local and push notifications | `pushinbr/pam-native-notifications` | `Notifications\Notifications`, `Notifications\PushNotifications` | [Notifications](../notifications/) |
+| Location | `pushinbr/pam-native-location` | `Location\Location` | [Location and sensors](../location-and-sensors/#location) |
+| Motion sensors | `pushinbr/pam-native-sensors` | `Sensors\Sensors` | [Location and sensors](../location-and-sensors/#motion-sensors) |
+| Contacts, SMS composer | `pushinbr/pam-native-contacts` | `Contacts\Contacts`, `Contacts\Sms` | [This page](#contacts) |
+| Voice recording, audio player | `pushinbr/pam-native-audio` | `Audio\AudioRecorder`, `Audio\AudioPlayer` | [This page](#voice-recording) |
+| Camera capture, gallery, image processing | `pushinbr/pam-native-media` | `Media\MediaCapture`, `Media\MediaLibrary` | [Files and media](../files-and-media/) |
+| Image editing | `pushinbr/pam-native-media-editor` | `MediaEditor\ImageEditor` | [Files and media](../files-and-media/#edit-and-resize-images-off-the-ui-thread) |
+| Content shared by other apps | `pushinbr/pam-native-share-extension` | `ShareExtension\IncomingShares` | [This page](#incoming-shares) |
+| Toasts | `pushinbr/pam-native-toast` | `Toast\Toast` | [This page](#toasts-and-the-share-sheet) |
+| Web content | `pushinbr/pam-native-webview` | `UI\WebView` | [WebView](../components/webview/) |
 
-```php
-use Pam\Native\PermissionKind;
-use Pam\Native\System\Permissions;
+Install a plugin with `pam composer require <package>`, then `pam doctor --fix`.
+The plugin brings its own Android permissions and default iOS purpose strings.
 
-Permissions::status(PermissionKind::Camera, function ($decision): void {
-    if ($decision->granted()) {
-        $this->openCamera();
-        return;
-    }
-
-    if ($decision->canAskAgain) {
-        Permissions::requestKind(PermissionKind::Camera, function ($result): void {
-            if ($result->granted()) {
-                $this->openCamera();
-            }
-        });
-        return;
-    }
-
-    $this->showCameraSettingsExplanation();
-});
-```
-
-`PermissionStatus` distinguishes granted, denied, blocked, and limited access.
-Limited photo access is a valid decision on current Android and iOS versions.
-
-iOS hosts provide the usage descriptions required by enabled features:
-
-- `NSCameraUsageDescription`;
-- `NSMicrophoneUsageDescription`;
-- `NSPhotoLibraryUsageDescription`;
-- `NSLocationWhenInUseUsageDescription`; and
-- `NSContactsUsageDescription`.
+:::note
+Native failures are asynchronous. Most APIs accept an optional `failure`
+closure; pass one in product code instead of wrapping the call in
+`try`/`catch`, which cannot see a failure that happens later. Without it, a
+failure is raised as a `RuntimeException` from the callback path.
+:::
 
 ## Contacts
 
-Request typed permission before reading the address book. Contacts contain
-stable platform identifiers, names, phone numbers, and email addresses.
+Install `pushinbr/pam-native-contacts` (it adds `READ_CONTACTS` and a default
+`NSContactsUsageDescription`) and request `PermissionKind::Contacts` before
+reading the address book. Contacts contain stable platform identifiers, names,
+phone numbers, and email addresses.
 
 ```php
+use Pam\Native\Contacts\Contacts;
 use Pam\Native\PermissionKind;
-use Pam\Native\System\Contacts;
 use Pam\Native\System\Permissions;
 
 Permissions::requestKind(PermissionKind::Contacts, function ($decision): void {
@@ -91,46 +91,17 @@ Permissions::requestKind(PermissionKind::Contacts, function ($decision): void {
 `Contacts::all()` reads bounded native pages internally so a large address book
 does not exceed the bridge payload limit. Keep the stable ID and reload details
 rather than persisting a second unbounded copy of the address book.
-
-## Current location
-
-Pass both completion and failure callbacks so provider or timeout failures can
-restore loading state without becoming uncaught asynchronous exceptions.
-
-```php
-use Pam\Native\LocationPosition;
-use Pam\Native\System\Location;
-use Pam\Native\System\Toast;
-
-Location::current(
-    callback: function (LocationPosition $position): void {
-        $this->useLocation(
-            $position->latitude,
-            $position->longitude,
-            $position->accuracy,
-        );
-    },
-    highAccuracy: true,
-    timeoutMs: 15_000,
-    maximumAgeMs: 10_000,
-    failure: function (string $message): void {
-        Toast::show($message !== '' ? $message : 'Location is unavailable.');
-    },
-);
-```
-
-Request `PermissionKind::Location` first. The failure callback is optional for
-source compatibility; omitting it preserves the legacy exception behavior.
+`Contacts::openNewContactForm()` opens the system "new contact" form.
 
 ## Voice recording
 
-`AudioRecorder` records AAC/M4A and provides bounded amplitude updates for a
+`AudioRecorder`, in `pushinbr/pam-native-audio`, records AAC/M4A and provides bounded amplitude updates for a
 waveform. Start, stop, and other asynchronous operations accept failure
 callbacks so the composer can recover when the native recorder is unavailable.
 
 ```php
-use Pam\Native\AudioRecording;
-use Pam\Native\System\AudioRecorder;
+use Pam\Native\Audio\AudioRecorder;
+use Pam\Native\Audio\AudioRecording;
 
 AudioRecorder::start(
     function (): void {
@@ -150,32 +121,10 @@ AudioRecorder::stop(
 );
 ```
 
-Stop amplitude observation when its screen unmounts. Microphone permission and
-the iOS usage description are application responsibilities.
-
-## Files, camera, and gallery
-
-`Files::pick()` and `pickMany()` import selected content into the application
-sandbox. `FileReference::uri()` returns a `pam-file:///` source that `Image`
-can render without copying bytes through PHP or exposing an absolute path.
-
-Key guarantees:
-
-- a file is limited to 64 MiB and one multi-selection to 256 MiB;
-- multi-select returns at most 50 files in selection order;
-- failed selections remove files already copied by that operation;
-- `read()` and `write()` bridge at most 1 MiB per call;
-- `stat()`, `list()`, and `delete()` accept sandbox-relative paths only;
-- `download()` accepts HTTPS, rejects embedded credentials, and replaces the
-  destination atomically after a successful transfer; and
-- `downloadWithProgress()` validates headers and can be cancelled when its
-  owner is disposed.
-
-Android `MediaLibrary::assets()` and `albums()` query gallery metadata on a
-native worker without importing every asset. Import only the chosen URI.
-Portable applications keep the system document picker as their fallback. See
-[Files and media](../files-and-media/) for complete picker, gallery, editor, and
-download examples.
+Stop amplitude observation with `AudioRecorder::unwatch()` when its screen
+unmounts, and call `cancel()` if the user leaves mid-recording. The plugin
+adds `RECORD_AUDIO` and a default `NSMicrophoneUsageDescription`; request
+`PermissionKind::Microphone` first — see [Permissions](../permissions/).
 
 ## Links
 
@@ -198,23 +147,17 @@ covered in [Navigation](../navigation/#deep-links).
 
 ## Incoming shares
 
-Declare only accepted MIME types in `pam-native.json`:
-
-```json
-{
-  "android": {
-    "shareTargets": ["image/*", "video/*", "text/plain"]
-  }
-}
-```
+Receiving text, links, and files from other apps' share sheets is provided by
+[`pushinbr/pam-native-share-extension`](../../packages/native-share-extension/),
+which generates the Android intent filters and the iOS Share Extension.
 
 ```php
-use Pam\Native\IncomingShare;
-use Pam\Native\System\IncomingShares;
+use Pam\Native\ShareExtension\IncomingShare;
+use Pam\Native\ShareExtension\IncomingShares;
 
 $openComposer = function (IncomingShare $share): void {
     $this->draftText = $share->text;
-    $this->draftFiles = $share->files;
+    $this->draftFiles = $share->files; // FileReference values in the sandbox
 };
 
 IncomingShares::initial(function (?IncomingShare $share) use ($openComposer): void {
@@ -226,9 +169,11 @@ IncomingShares::initial(function (?IncomingShare $share) use ($openComposer): vo
 $subscription = IncomingShares::listen($openComposer);
 ```
 
-Android copies files to private cache before PHP is notified. Payloads are
-bounded to 10 files, 64 KiB of text, and 16 queued events. Unsubscribe when a
-short-lived owner no longer needs warm-start shares.
+`initial()` accepts an optional `IncomingShareLimits` (total bytes, item
+count, video items, retention hours) that bounds what is copied into the
+sandbox. Call `IncomingShares::release($share)` once you have moved the files
+you keep, and unsubscribe when a short-lived owner no longer needs warm-start
+shares.
 
 ## Background work
 
@@ -252,113 +197,30 @@ BackgroundTasks::begin(
 );
 ```
 
-Always call `end()`, including on errors. Persist resumable work before the
+Always call `end()`, including on errors. The timeout is clamped to 1–600
+seconds, and Android needs `android.permission.WAKE_LOCK` in `pam-native.json`. Persist resumable work before the
 window expires and move durable synchronization to the native sync APIs.
 
-## Local notifications
+## Timers
 
-`Notifications` requests permission and schedules or cancels local
-notifications. Use stable application identifiers so rescheduling replaces the
-intended item rather than creating duplicates.
-
-```php
-use Pam\Native\System\Notifications;
-
-Notifications::requestPermission(function (bool $granted): void {
-    if ($granted) {
-        Notifications::schedule(
-            id: 'order-ready:42',
-            title: 'Order ready',
-            body: 'Order #42 is ready for pickup.',
-            delaySeconds: 60,
-        );
-    }
-});
-```
-
-## Push notifications
-
-Android enables Firebase only when `.pam/google-services.json` or the root
-`google-services.json` exists. Projects without it do not compile or package
-Firebase Messaging.
+Timers are scheduled natively, so PHP is not kept busy while it waits.
+`timeout()` and `every()` return a `TimerHandle` you can cancel:
 
 ```php
-use Pam\Native\System\PushNotifications;
+use Pam\Native\System\Timers;
 
-PushNotifications::register(
-    fn ($token) => $this->sendTokenToServer($token),
-    fn (string $message) => $this->recordProviderFailure($message),
-);
+$hint = Timers::timeout(1_500, fn () => $this->showHint = true);
 
-$subscription = PushNotifications::listenAndRoute(
-    $navigator,
-    fn ($event) => $this->recordPushEvent($event),
-);
+$poll = Timers::every(30_000, fn () => $this->refresh());
+
+// When the screen is hidden or unmounted:
+$poll->cancel();          // or Timers::cancel($poll)
 ```
 
-The optional registration failure callback keeps expected provider or client-
-configuration failures in application control. Android persists up to 64
-unconsumed events through process startup. The data payload is bounded to 256
-KiB, and automatic routing opens only a numeric `Opened = 2` event with a
-non-empty deep link.
-
-iOS delegates forward token, foreground delivery, and open callbacks through
-`PamPushNotifications`. Provider transport and server-side FCM/APNs delivery
-remain application configuration.
-
-## SQLite
-
-```php
-use Pam\Native\Database\SQLite;
-
-SQLite::execute(
-    'app.db',
-    'CREATE TABLE IF NOT EXISTS drafts (id INTEGER PRIMARY KEY, body TEXT NOT NULL)',
-);
-SQLite::execute(
-    'app.db',
-    'INSERT INTO drafts (id, body) VALUES (?, ?)',
-    [42, 'Ready offline'],
-);
-SQLite::query(
-    'app.db',
-    'SELECT id, body FROM drafts ORDER BY id DESC LIMIT ?',
-    [50],
-    fn (array $rows) => $this->drafts = $rows,
-);
-```
-
-Databases live under the private application directory. Statements execute on
-a serial native queue with bound positional values. WAL,
-`synchronous=NORMAL`, and a bounded busy timeout are enabled. Queries stop at
-1,000 rows or 256 columns; paginate larger results. `executeMany()` reuses one
-prepared statement inside one native transaction for bulk writes.
-
-## Sensors and device state
-
-```php
-use Pam\Native\SensorType;
-use Pam\Native\System\DeviceStatus;
-use Pam\Native\System\Sensors;
-
-$sensor = Sensors::watch(
-    SensorType::Accelerometer,
-    fn ($reading) => $this->motion = $reading,
-    50,
-);
-$device = DeviceStatus::watch(
-    fn ($status) => $this->deviceStatus = $status,
-    1_000,
-);
-
-Sensors::unwatch($sensor);
-DeviceStatus::unwatch($device);
-```
-
-Supported sensor types are accelerometer, gyroscope, magnetometer, and device
-motion/attitude. Device status contains battery, charging, low-power, network
-availability, and `NetworkType`. Observation uses a four-value native queue;
-when PHP is busy, old samples are discarded in favor of recent state.
+`every()` runs at most every 16 ms until cancelled; `Timers::after()` is the
+older one-shot form (0 to 86,400,000 ms) without a handle. Start periodic
+timers only while the screen is visible and cancel them in `paused()` and
+`unmount()`.
 
 ## Device interaction utilities
 
@@ -378,7 +240,9 @@ Clipboard::hasText(function (bool $available): void {
 });
 ```
 
-Clipboard text is limited to 1 MiB. `getText()` returns `null` and `hasText()`
+Clipboard text is limited to 1 MiB. For one-time codes and other secrets, use
+`Clipboard::setSensitiveText($text, clearAfterSeconds: 60)`, which marks the
+clip as sensitive and clears it after 15–300 seconds. `getText()` returns `null` and `hasText()`
 returns `false` when the native operation fails.
 
 ### Haptics and vibration
@@ -397,6 +261,22 @@ Semantic haptic cases are `Selection`, `Light`, `Medium`, `Heavy`, `Success`,
 milliseconds. Prefer semantic haptics for product feedback and respect the
 device user's expectations; vibration is not a substitute for accessible
 visual or spoken feedback.
+
+### Toasts and the share sheet
+
+```php
+use Pam\Native\System\Share;
+use Pam\Native\Toast\Toast;
+
+Toast::show('Link copied');
+Share::text('https://example.com/invite/42', title: 'Invite a friend');
+```
+
+`Share::text()`, `Share::files()`, and `Share::fileToPackage()` open the system
+share sheet. Toasts live in the optional
+`pushinbr/pam-native-toast` plugin (`Pam\Native\Toast\Toast`, with
+`Toast::show()` and the richer `Toast::message()`); the old
+`Pam\Native\System\Toast` name remains as an alias.
 
 ### Alerts and keyboard
 
@@ -417,15 +297,17 @@ native failure to a runtime exception. `Keyboard::dismiss()` is fire-and-forget.
 
 ### SMS drafts
 
+The SMS composer ships with `pushinbr/pam-native-contacts`.
+
 ```php
-use Pam\Native\System\Sms;
+use Pam\Native\Contacts\Sms;
 
 Sms::isAvailable(
     callback: function (bool $available): void {
         if ($available) {
             Sms::compose(
-                recipients: ['+5511999990000'],
-                body: 'Vem conhecer o PAM!',
+                recipients: ['+15555550100'],
+                body: 'Join me on Acme!',
                 failed: fn (string $message) => $this->showError($message),
             );
         }
@@ -465,3 +347,9 @@ product state rather than replayed blindly.
 
 Use [DevTools](../devtools/) to inspect module latency, failures, lifecycle
 events, and runtime errors while exercising these APIs.
+
+## Next steps
+
+- [Permissions](../permissions/) — declare and request access correctly.
+- [Storage](../storage/) — where each kind of data belongs.
+- [Plugin catalog](../plugin-catalog/) — capabilities beyond the core.

@@ -1,64 +1,111 @@
 ---
-title: Package ecosystem
-description: Add official PAM capabilities while keeping standard Composer contracts.
+title: Package Ecosystem
+description: How PAM grows through ordinary Composer packages, and how to install, choose and write them.
 ---
 
-The PAM binary owns only runtime-level capabilities. Applications grow through
-ordinary Composer packages with versioned PHP contracts.
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+## Introduction
+
+The PAM binary owns only runtime-level work: the HTTP server, workers, the
+embedded PHP runtime and the native shells. Everything else, from routing to
+crawling to camera access, ships as ordinary Composer packages with versioned
+PHP contracts. There is no parallel package manager, custom lockfile or
+proprietary package format: if you know Composer, you already know how to
+extend PAM.
+
+Browse every official package in the [ecosystem catalog](/ecosystem/).
+
+## Installing Packages
+
+Run Composer through PAM. `pam composer` uses PAM's private PHP runtime, so the
+PHP version and extensions Composer sees are the ones your application runs
+with:
 
 ```bash
-pam composer require pushinbr/pam-native-auth
-pam composer require pushinbr/pam-native-observability
-```
-
-`pam composer` is the canonical package interface. Explore official packages
-in the [capability catalog](/ecosystem/) or discover any compatible package on
-Packagist.
-
-This is how PAM grows without becoming a monolith. The runtime provides the
-hard systems boundary; packages provide focused application contracts using
-the dependency manager PHP developers already trust. No parallel ecosystem,
-custom lockfile, or proprietary package format is required.
-
-| Package | Purpose |
-| --- | --- |
-| [`pushinbr/pam-http`](/packages/http/) | Express-like routing with controller method mapping, Laravel-style validation, Resources, dependency injection and middleware |
-| `pushinbr/pam-socket` | WebSocket events, rooms, broadcasts, acknowledgements, adapters, and resume support |
-| [`pushinbr/pam-http-psr`](/packages/psr/) | PSR-7, PSR-15, and PSR-17 interoperability using official interfaces |
-| [`pushinbr/pam-http-testing`](/packages/testing/) | In-memory HTTP client and fluent response assertions |
-| `pushinbr/pam-contracts` | Small contracts for packages that extend PAM |
-| `pushinbr/pam-native` | PHP authoring and protocol surface for native Android applications |
-| [`pushinbr/pam-native-nitro`](/packages/native-nitro/) | Offline-first, model-driven local data engine on PAM Native SQLite workers |
-| [`pushinbr/pam-native-ui`](/packages/mobile-ui/) | Retained-native Material 3 component system for Android and iOS |
-| `pushinbr/pam-laravel` | Laravel bridge, Octane integration and framework lifecycle contracts |
-| `pam/desktop` | Typed PHP API and worker loop for PAM Desktop |
-| [`push-in/pam-skeleton`](/packages/skeleton/) | Versioned API starter consumed by `pam init` |
-
-## PAM first. Composer remains Composer.
-
-PAM discovers the normal Composer autoloader, including projects with a custom `config.vendor-dir`. It does not introduce a package wrapper or alternate lockfile.
-
-Applications and package authors invoke Composer through PAM's private PHP
-runtime:
-
-```bash
+pam composer require pushinbr/pam-http
+pam composer require --dev pushinbr/pam-http-testing
 pam composer install
-pam composer require vendor/package
 pam composer update
 ```
 
-Compatibility with Composer does not guarantee compatibility with every package. A package may depend on an unavailable extension, assume FPM or Apache, install process-global handlers, or retain request state in a singleton.
+PAM loads the normal Composer autoloader, including projects that set a custom
+`config.vendor-dir`. Commit `composer.lock` as usual.
 
-## Extension model
+## Choosing Packages
 
-Server packages can publish providers through the versioned core contracts. Native plugins may ship PHP providers, components, themes, Android resources, manifests, Maven dependencies, AARs, JNI libraries, native modules, and native view factories.
+Official packages live under the `pushinbr` vendor on Packagist:
 
-Protocol and enum identifiers are sequential integers and append-only within a protocol version.
+| Area | Packages |
+| --- | --- |
+| HTTP & APIs | [`nimbus`](/basics/routing/), [`arcano`](/runtime/database/), [`pam-http`](/packages/http/) (maintenance), [`pam-http-psr`](/packages/psr/), [`pam-http-testing`](/packages/testing/), [`pam-socket`](/packages/socket/), [`pam-contracts`](/packages/contracts/), [`pam-skeleton`](/packages/skeleton/) |
+| Laravel | [`pam-laravel`](/laravel/overview/), [`pam-octane`](/packages/octane/) |
+| Web data | [`pam-crawl`](/packages/crawl/), [`pam-crawl-browser`](/packages/crawl-browser/), [`pam-browser`](/packages/browser/) |
+| Messaging | [`pam-telegram`](/packages/telegram/), [`pam-telegram-web`](/packages/telegram-web/), [`pam-whatsapp-web`](/packages/whatsapp-web/) |
+| Apps | [`pam-native`](/native/overview/), [`pam-native-ui`](/packages/mobile-ui/), [native plugins](/packages/native-plugins/), [`pam-desktop`](/desktop/overview/) |
 
-## Distribution repositories
+Any other Composer package works too, as long as it suits a persistent runtime.
+Composer compatibility does not guarantee runtime compatibility: a package may
+need an extension PAM does not ship, assume PHP-FPM or Apache, install
+process-global handlers, or keep request state in a static property or
+singleton. Because PAM workers live across many requests, state that leaks
+between requests is the most common problem.
+
+:::tip
+Before adopting a third-party package in a long-running worker, check whether
+it keeps per-request data in static properties or singletons. If it does, reset
+that state between requests or create the object per request.
+:::
+
+## Compatibility Packages
+
+Several packages were renamed. The old names still resolve on Packagist as
+empty packages that require the new one, so existing projects keep installing.
+Some aliases pin an older major version of the new package, which means you
+stop receiving current releases until you switch. New projects should always
+require the current name.
+
+| Old name | Requires |
+| --- | --- |
+| `pushinbr/pam-api` | [`pushinbr/pam-http`](/packages/http/) `^1.1` |
+| `pushinbr/pam-core-api` | [`pushinbr/pam-contracts`](/packages/contracts/) `^1.1` |
+| `pushinbr/pam-psr` | [`pushinbr/pam-http-psr`](/packages/psr/) `^1.0` |
+| `pushinbr/pam-psr-bridge` | `pushinbr/pam-psr` `^1.1` |
+| `pushinbr/pam-testing` | [`pushinbr/pam-http-testing`](/packages/testing/) `^1.0` |
+| `pushinbr/pam-mobile-ui` | [`pushinbr/pam-native-ui`](/packages/mobile-ui/) `^0.5` |
+| `pushinbr/pam-native-laravel-sync` | [`pushinbr/pam-native-sync-laravel`](/packages/native-laravel-sync/) `^0.2` |
+
+To migrate, swap the name in `composer.json` and run `pam composer update`:
+
+```bash
+pam composer remove pushinbr/pam-api
+pam composer require pushinbr/pam-http
+```
+
+## Writing Packages
+
+Server packages extend PAM through the small, versioned interfaces in
+[`pam-contracts`](/packages/contracts/), so they never depend on runtime
+internals. Native plugins are Composer packages too: one package can ship PHP
+providers and components, Android and iOS modules, native view factories,
+resources, manifests and Maven dependencies. See the
+[Plugin SDK](/native/plugins/) and [Plugin Kit](/packages/native-plugin-kit/).
+
+Protocol and enum identifiers are sequential integers and append-only within a
+protocol version, so a newer package never reinterprets an older identifier.
+
+## Distribution Mirrors
 
 `pam-native-php` and `pam-native-ui-php` are publication mirrors of their
-canonical source repositories. They exist so generated and packaged PHP
-artifacts can be distributed independently; they are not separate products or
-alternative installation paths. See the
-[distribution mirror contract](/packages/distribution-mirrors/).
+canonical source repositories. They exist so generated PHP artifacts can be
+distributed independently; they are not separate products or alternative
+installation paths. See the [distribution mirror contract](/packages/distribution-mirrors/).
+
+## Next Steps
+
+<CardGrid>
+  <LinkCard title="Ecosystem catalog" href="/ecosystem/" description="Every official package, grouped by category, with install commands." />
+  <LinkCard title="Nimbus routing" href="/basics/routing/" description="Build your first HTTP API on PAM." />
+  <LinkCard title="PAM Crawl" href="/packages/crawl/" description="Turn websites into clean Markdown and typed data." />
+  <LinkCard title="Native plugin catalog" href="/packages/native-plugins/" description="Add camera, maps, payments and more to a native app." />
+</CardGrid>

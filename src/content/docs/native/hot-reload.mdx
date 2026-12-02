@@ -1,110 +1,164 @@
 ---
-title: Hot reload
-description: Reload PHP source atomically during Android development without leaving the interface frozen or binding duplicate servers.
+title: Hot Reload
+description: See PHP, template and style changes on the device in about a second, keep component state across reloads, and fix sync problems.
 ---
 
-PAM Native development reload sends a bounded application bundle to the running
-Android host and remounts the PHP component tree. Local user state may reset,
-similar to a full component refresh. The Android process must remain alive and
-interactive.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Start one development session
+## Introduction
 
-```bash
-pam mobile dev
-```
+`pam dev` builds and installs the debug app once, then keeps a sync server running.
+When you save a file, only the changed files travel to the device and PHP restarts
+inside the same app process. Navigation is restored and `#[State]` properties keep
+their values, so you see the change in place instead of starting over.
 
-The command builds and installs the debug APK, starts the application, forwards
-the device connection, and listens for source changes.
+Hot reload covers everything that ships in the PHP bundle: components (`.pam`,
+`.pam.php`, PHP classes), styles, assets, and `vendor/` after a Composer update.
 
-Only one process may own the default hot reload port:
+## Start a session
+
+<Tabs>
+  <TabItem label="Android">
+    ```bash
+    pam dev
+    ```
+  </TabItem>
+  <TabItem label="iOS Simulator">
+    ```bash
+    pam ios:dev
+    ```
+  </TabItem>
+</Tabs>
+
+:::caution[iOS status]
+The iOS Simulator client shares the Android protocol and file layout, but it has
+had far less real-world use than the Android client. If a reload misbehaves on
+iOS, stop `pam ios:dev` and start it again.
+:::
+
+Keep one session per app. The terminal reports every step:
 
 ```text
-127.0.0.1:39100
+Android sync: indexed 2108 files (16.8 MiB) in 464 ms; the device fetches only files it does not hold
+Android change e7a2501762af: 1 file changed (src/Components/Inbox/InboxHeader.pam.php), 8.0 KiB to send, indexed in 42 ms
+Android sync: sent 1 file (8.0 KiB) in 0 ms
+Android reload e7a2501762af: screen updated in 305 ms, 1 file (8.0 KiB) applied; change to screen 531 ms
 ```
 
-## Fix “Address already in use”
+`screen updated` is measured on the device, from receiving the new version to the
+first committed frame. `change to screen` adds indexing and transfer, from the
+moment the CLI saw your save.
 
-Find the process that owns the port:
+## What survives a reload
 
-```bash
-ss -ltnp 'sport = :39100'
+- **Navigation** is restored as on any restart (persisted navigators and
+  restorable components).
+- **Component state** survives: just before the old PHP request shuts down, the
+  `#[State]` properties of every mounted component are recorded by position in the
+  tree. A component of the same class at the same position gets them back before
+  its `mount()` runs.
+
+What does **not** survive: props, services, objects and plain fields. A structural
+edit above a component, a renamed class, or a value the new property type rejects
+makes that component start fresh. Snapshots expire after 5 seconds, so a cold
+start never restores development state, and `App::reload()` always behaves like a
+cold start.
+
+```php
+use Pam\Native\Attributes\State;
+use Pam\Native\Component;
+
+final class Filters extends Component
+{
+    #[State]
+    public string $selected = 'all';   // kept across hot reloads
+
+    public array $results = [];        // reset on every reload
+}
 ```
 
-Stop the stale `pam mobile dev` process gracefully, then start one fresh
-session. Do not keep two watchers for the same application and port.
+## How the sync works
 
-If you intentionally run several applications, assign distinct development
-ports according to each project's mobile configuration.
+1. The CLI indexes the project (the same files a build would bundle) into a manifest
+   of digests. Unchanged files are never read twice, and `vendor/` is re-indexed only
+   when `vendor/composer/installed.json` changes.
+2. The device long-polls the CLI. The first sync downloads only the files the
+   device does not already hold, reusing those from the installed app.
+3. Each save arrives in the same long-poll response: the new version, a delta and
+   the edited files.
+4. The device writes into a stable tree, shuts the previous PHP request down, swaps
+   the files in and starts the next request. Stable paths keep OPcache and the
+   component cache warm, so only edited files recompile.
 
-## Reload contract
-
-On a valid change PAM:
-
-1. waits for the current render operation to reach a safe boundary;
-2. transfers a size-bounded bundle with safe relative paths;
-3. activates files atomically;
-4. reloads the PHP entrypoint;
-5. remounts the component and event tree; and
-6. commits the next native render.
-
-If an incremental patch and the retained native tree ever lose synchronization,
-PAM Native preserves PHP component identity and resends one complete tree
-automatically. The last valid UI remains mounted during recovery; a recoverable
-patch rejection is logged and does not open an error overlay.
-
-The reload does not promise to preserve form values, navigation history, or
-arbitrary PHP objects. It does promise not to leave buttons and other semantic
-events connected to a disposed runtime.
-
-Native asynchronous work is generation-scoped. When the PHP runtime reloads,
-PAM cancels stale long-poll waiters before the new tree mounts and ignores
-late completions from the previous generation. Deep-link, incoming-share, and
-push listeners can therefore re-arm immediately without duplicate-listener
-errors or obsolete callbacks reaching the new application instance.
+There is no size limit: large apps with thousands of files sync the same way as
+small ones.
 
 ## When a reload fails
 
-Keep the last valid UI visible and inspect:
+Saving a syntax error or code that throws opens the [error overlay](../debugging/#the-error-overlay)
+without closing the app, and the terminal prints `… failed after N ms`. Fix the
+file and save again; the overlay clears and the fixed code renders.
+
+## When you must restart
+
+Hot reload swaps PHP. It cannot change the native host. Stop `pam dev` with
+`Ctrl+C` and start it again after you:
+
+- add or remove a plugin (`pam composer require …`);
+- change permissions, deep links, icons or anything else in `pam-native.json`;
+- add a native module or native view.
+
+The CLI prints a note when one of those files changes.
+
+## Devices and ports
+
+Each app uses its own device port between 39100 and 39899, derived from its debug
+package name, so two apps on one phone never reach each other's server. `adb
+reverse` maps that port to the same port on your machine. It works the same over
+USB and over wireless debugging.
+
+| Setting | Effect |
+| --- | --- |
+| `ANDROID_SERIAL` | The device to use when several are connected. Without it, `pam dev` stops and lists them. |
+| `PAM_NATIVE_ANDROID_DEV_PORT` | A different host port (1024–65535) for this session. |
+| `PAM_NATIVE_DEV_NO_ADB=1` | Skip `adb` entirely; you provide the connection. |
+
+If the cable is replugged, the adb server restarts or Wi-Fi reconnects, the CLI
+notices within a few seconds and restores the mapping; the app reconnects by itself.
+PAM only ever adds its own mapping: if another session already maps the port
+elsewhere, it reports the conflict instead of taking it over.
+
+When `pam dev` ends (Ctrl+C, a crash, or the terminal closing), PAM first stops the
+app, so it stops reconnecting, then removes only the mapping this session created.
+It never removes other mappings or disconnects devices.
+
+### Reconnect without rebuilding
+
+If the debug app is still installed and you only lost the terminal, start the sync
+server alone, without a Gradle build or reinstall:
 
 ```bash
-adb logcat -s PamNative PamRuntime AndroidRuntime
-pam doctor
+pam native dev:serve
 ```
 
-Typical causes are:
+## Verify interactions after a reload
 
-- a PHP parse or type error;
-- a missing Composer class after changing dependencies;
-- a bundle larger than the development limit;
-- an unsafe or invalid source path;
-- an ADB forward that belongs to a stale session; or
-- an Android process crash in a native view or plugin.
-
-Dependency changes may require rebuilding the APK or application bundle. A PHP
-source edit should not.
-
-With Firebase enabled, the debug build keeps the base application ID when the
-provided `google-services.json` has no `.debug` client. `pam mobile dev` and
-`pam mobile devtools` resolve and target that same package automatically.
-Without Firebase, the development package uses the conventional `.debug`
-suffix.
-
-## Verify interactions after reload
-
-After every fix to the development pipeline, test at least:
+When you work on the development pipeline itself, check more than the redraw:
 
 1. increment a counter;
-2. edit the component source;
-3. wait for the remount;
-4. press the same button again;
-5. navigate forward and use Android back; and
-6. open and dismiss one overlay.
+2. edit the component source and wait for the reload;
+3. press the same button again and confirm the count continues;
+4. navigate forward and press Back;
+5. open and dismiss a sheet or modal.
 
-This catches the failure mode where the screen redraws but events still point
-to the old PHP runtime.
+This catches a screen that redraws while its events still point at the old runtime.
 
 :::note[Development only]
-The reload listener, broadcasts, and DevTools receiver are excluded from
-release builds.
+The sync client, its port and the DevTools receiver are excluded from release
+builds.
 :::
+
+## Next steps
+
+- [Debugging](../debugging/): logs, diagnostics and the error overlay.
+- [DevTools](../devtools/): measure render cost on the device.

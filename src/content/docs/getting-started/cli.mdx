@@ -1,182 +1,248 @@
 ---
-title: CLI & project console
-description: Use PAM as the single contextual console for APIs, Laravel, Native, and Desktop projects.
+title: The PAM CLI
+description: A tour of the pam command - running PHP, command groups, project awareness, generators, quality gates, JSON output and focused help.
 ---
 
-PAM is the only global executable an application needs. It discovers the
-nearest `pam.json` and routes the same short command to the active target, much
-like Artisan is the console for a Laravel application.
+## Introduction
+
+`pam` is the only global executable a PAM application needs. It runs PHP scripts, starts servers and clusters, runs Composer and your test suite, generates code, builds bundles and operates applications in production. If you know Laravel, think of it as Artisan, PHP's CLI and a process manager in one binary.
+
+This page is a tour. Every command, option and output format is listed in the [CLI Reference](/reference/cli/), and the installed binary is always the final authority:
 
 ```bash
-pam doctor --fix
-pam dev
-pam make:component ProfileCard
-pam format
-pam lint
-pam test
-pam build
-pam package
+pam --help          # the grouped command overview
+pam help start      # focused help with options and examples
+pam --version       # pam 2.2.27
 ```
 
-Run `pam` without arguments for the guided launcher. Every command also has a
-stable non-interactive form for scripts and CI.
+## Running PHP
 
-## Command groups
+Because PAM does not put a `php` executable on your `PATH`, you run PHP through `pam`. The flags you know from PHP's CLI work the same way:
 
-| Group | Commands |
-| --- | --- |
-| Project | `new`, `init`, `info`, `doctor` |
-| Develop | `dev`, `run`, `logs`, `devices`, `devtools`, `console`, `commands` |
-| Generate | `make:screen`, `make:component`, `make:native-view`, Laravel `make:*` |
-| Ecosystem | `packages`, `add`, `remove`, `outdated`, `composer`, `artisan` |
-| Quality | `format`, `lint`, `test`, `benchmark`, `profile` |
-| Ship | `build`, `sign`, `package`, `release` |
-| Runtime | `start`, `exec`, `inspect`, `routes`, `diagnostics`, `top` |
-| Tooling | `completion`, `editor:install`, `self-update`, `docs:generate` |
+```bash
+pam script.php arg1 arg2            # run a script; if it calls listen(), serve it
+pam exec script.php                 # run a script explicitly
+pam -r 'echo PHP_VERSION, PHP_EOL;'  # run inline code
+pam -d memory_limit=256M script.php # set a php.ini directive
+pam -c config/php.ini script.php    # use another php.ini
+pam -n script.php                   # ignore php.ini and conf.d
+```
 
-Explicit namespaces such as `pam mobile ...` and `pam desktop ...` expose the
-same operations for cross-project automation.
+Inside a project, `pam -r` and scripts see the project's `vendor/autoload.php`, so `pam -r 'var_dump(class_exists(Nimbus\App::class));'` prints `bool(true)`.
 
-## Context changes the implementation
+:::note
+An unknown command name is treated as a script path. `pam deploi` therefore fails with `cannot open deploi: No such file or directory` and exit code `66`. Check the spelling with `pam --help`.
+:::
 
-| Command | API | Laravel | PAM Native | Desktop |
+## Command Groups
+
+`pam --help` groups commands by what you are doing:
+
+| Group | Commands | Use them to |
+| --- | --- | --- |
+| Runtime | `dev`, `start`, `exec`, `composer`, `extensions`, `test`, `up`, `plan`, `apply`, `ps`, `logs`, `monit` | Run applications in development and production. |
+| Observe | `doctor`, `inspect`, `routes`, `diagnostics`, `support`, `heap`, `fibers`, `connections`, `profile`, `trace`, `top`, `dashboard`, `monit:history`, `benchmark` | Look inside a running or booting application. |
+| Project | `new`, `init`, `info`, `packages`, `add`, `remove`, `make:*`, `format`, `lint`, `outdated`, `commands`, `editor:install` | Create and maintain a project. |
+| Ship | `build`, `package`, `sign`, `release`, `production certify`, `distribution:verify`, `distribution:sign`, `desktop`, `mobile` | Produce and verify release artifacts. |
+
+The machine-readable catalog (`pam catalog --json`) also lists the process-manager and release commands that the overview folds together, such as `status`, `describe`, `reload`, `restart`, `stop`, `delete`, `scale`, `deploy`, `deploy:remote`, `rollback` and the `traffic:*` family.
+
+### Development
+
+```bash
+pam dev index.php                # one process, restarts on PHP, composer.json, composer.lock or .env changes
+pam test                         # PHPUnit or Pest, inside PAM's PHP
+pam test --filter GreetingTest   # runner arguments pass through
+pam routes index.php             # registered routes as JSON
+```
+
+### Production
+
+```bash
+pam start index.php --workers 8 --admin-address 127.0.0.1:3010   # supervised cluster in the foreground
+pam up index.php --name api --workers 8                          # detached, managed by pamd
+pam ps                                                           # list managed applications
+pam logs api --follow                                            # follow their logs
+pam reload api                                                   # zero-downtime reload
+```
+
+See [Clustering](/operations/clustering/) and [Process Management](/operations/process-management/).
+
+### Composer
+
+`pam composer` runs a verified Composer PHAR inside PAM's embedded PHP. Arguments, output and exit codes are Composer's own:
+
+```bash
+pam composer require pushinbr/nimbus
+pam composer install --no-dev --optimize-autoloader
+pam composer test
+```
+
+`pam packages` lists the project's direct requirements, and `pam outdated` shows available updates. See [Composer Integration](/runtime/composer/).
+
+## Project Awareness
+
+PAM looks for the nearest `pam.json` from the current directory. That file tells it what kind of project you are in, and the same short command does the right thing for each kind. You never need to pass the current directory: `pam build`, `pam doctor` and `pam test` all default to it. Pass a path only to target another project.
+
+`pam info` describes the active project:
+
+```bash
+pam info
+```
+
+```text
+PAM / PROJECT
+────────────────────────────────────────────────────────────
+
+  Type  API
+  Root  /home/alice/hello-api
+  Manifest  pam.json
+  PAM  2.2.27
+  Name  hello-api
+  Version  0.1.0
+
+DEVELOPMENT
+  Artifacts  205 B across 2 files
+  Dev budget  8.0 GiB · state code 1
+
+NEXT
+  pam doctor
+  pam dev
+  pam test
+  pam build
+```
+
+| Command | API / web | Laravel | PAM Native | PAM Desktop |
 | --- | --- | --- | --- | --- |
-| `pam dev` | PHP hot reload | Laravel host | device hot reload | desktop host |
-| `pam console` | app command | Tinker | app command | app command |
-| `pam make:*` | extension command | Artisan generator | screen/component/view | extension command |
-| `pam format` | installed PHP formatter | Pint | `.pam` formatter | installed PHP formatter |
-| `pam build` | production bundle | production bundle | APK | desktop build |
-| `pam package` | archive + SHA-256 | archive + SHA-256 | signed APK/AAB | platform package |
+| `pam dev` | Hot-reloading server | Laravel host | Device hot reload | Desktop host |
+| `pam make:*` | Built-in API generators | Registered commands | Screens, components, native views | Registered commands |
+| `pam build` | Production bundle | Production bundle | Native build | Desktop build |
 
-## Composer, Artisan, and custom commands
+## Generators
 
-Composer and Artisan keep their normal arguments, streams, and exit codes:
+In API and web projects, `make:*` commands create source files from templates and never overwrite existing ones:
 
 ```bash
-pam composer require vendor/package
-pam artisan migrate
-pam make:model Post --migration
+pam make:controller ProductController   # app/Controllers/ProductController.php
+pam make:request StoreProductRequest    # app/Requests/StoreProductRequest.php
+pam make:resource ProductResource       # app/Resources/ProductResource.php
+pam make:model Product                  # app/Models/Product.php
+pam make:migration CreateProducts       # database/migrations/<timestamp>_0_0_default_create_products.php
+pam make:factory ProductFactory         # database/factories/ProductFactory.php
+pam make:seeder ProductSeeder           # database/seeders/ProductSeeder.php
+pam make:service ProductService         # app/Services/ProductService.php
+pam make:repository ProductRepository   # app/Repositories/ProductRepository.php
+pam make:job SendInvoice                # app/Jobs/SendInvoice.php
+pam make:test ProductTest               # tests/ProductTest.php
+pam make:admin Product                  # app/Admin/ProductAdmin.php
+pam make:view products.index            # resources/views/products/index.nim.php
 ```
 
-Applications and Composer packages can register their own bounded commands.
-Inspect the resolved surface with `pam commands`. Product-context commands may
-be owned by an installed package; runtime-authority commands cannot be
-shadowed.
+Names must start with an uppercase letter and use only ASCII letters and digits. In other project kinds, `make:*` runs a command registered in `pam.json`, or a package-provided one; PAM Native generators come from `pushinbr/pam-native`.
 
-## Machine-readable contracts
+## Project Commands
+
+List the commands your application and its packages add with `pam commands`. You can declare your own in `pam.json`:
+
+```json title="pam.json"
+{
+  "commands": {
+    "greet": {
+      "script": "scripts/greet.php",
+      "description": "Print a greeting"
+    }
+  }
+}
+```
+
+```bash
+pam commands
+pam greet Alice
+```
+
+```text
+greet                        Print a greeting
+Hello from a project command: Alice
+```
+
+[Package Commands](/getting-started/extending-cli/) explains the rules, including how Composer packages register commands and which names they cannot shadow.
+
+## Formatting and Linting
+
+`pam format` runs the formatter the project has installed: `pam-native-format`, Laravel Pint, PHP-CS-Fixer or PHPCBF, in that order. `pam lint` runs the formatter in check mode, `composer validate --strict`, and PHPStan when `vendor/bin/phpstan` exists.
+
+```bash
+pam format app routes.php tests          # format these paths
+pam format --check app routes.php tests  # report without changing files
+pam lint
+```
+
+:::caution[Known issue in 2.2.27]
+Without paths, `pam format` and `pam lint` target `src/`. The `api` and `web` templates keep code in `app/`, so pass the paths to `pam format` explicitly; `pam lint` currently fails on those templates with `The path "src" is not readable`.
+:::
+
+## Output for Scripts and CI
+
+Most inspection commands accept `--json` and emit a versioned document with a `schema` or `schemaVersion` field:
 
 ```bash
 pam info --json
 pam doctor --json
 pam commands --json
+pam catalog --json
 ```
 
-Automation must use the exit code and reject a JSON `schema` it does not
-understand. Generate shell completion with `pam completion bash`, `zsh`,
-`fish`, or `powershell`.
-
-## Core runtime commands
-
-The contextual project console above may add generators and package commands.
-The core executable always provides these runtime operations:
-
-| Command | Purpose |
-| --- | --- |
-| `pam start [script.php]` | Run a supervised multi-worker cluster with zero-downtime reloads. |
-| `pam exec <script.php>` | Execute one PHP script explicitly through PAM's Embed SAPI. |
-| `pam composer [args...]` | Run the embedded Composer toolchain. |
-| `pam <script.php> [args...]` | Execute a PHP entry directly; if it registers a server, start serving it. |
-
-### Supervised production start
+Put `--json-errors` before the command to receive failures as a JSON document on standard output instead of the colored message:
 
 ```bash
-pam start public/index.php \
-  --workers 8 \
-  --max-requests 10000 \
-  --admin-address 127.0.0.1:3010 \
-  --admin-token-env PAM_ADMIN_TOKEN \
-  --graceful-timeout 30000 \
-  --startup-timeout 10000
+pam --json-errors deploi
 ```
 
-Additional restart controls are `--restart-backoff` and `--watchdog-grace`, in
-milliseconds. Put script arguments after `--` so they cannot be parsed as PAM
-options.
+```json
+{
+  "errorCode": 1,
+  "exitCode": 66,
+  "message": "cannot open deploi: No such file or directory (os error 2)",
+  "remediation": "check that the path exists and points to the intended file",
+  "schema": 1,
+  "verificationCommand": "pam doctor"
+}
+```
 
-## Observe and diagnose
+Human-readable errors carry a stable code, a fix and a verification command:
 
-| Command | Output or action |
-| --- | --- |
-| `pam doctor [path]` | Validate PHP, Composer, extension, and runtime compatibility. |
-| `pam inspect [index.php]` | Print resolved runtime capabilities as JSON. |
-| `pam routes [index.php]` | Print registered routes as JSON. |
-| `pam diagnostics [index.php]` | Print the complete bounded runtime snapshot. |
-| `pam heap` | Inspect heap and memory diagnostics. |
-| `pam fibers` | Inspect active fiber diagnostics. |
-| `pam connections` | Inspect runtime connection diagnostics. |
-| `pam profile` | Capture a runtime profiling report. |
-| `pam trace` | Capture trace diagnostics. |
-| `pam top [admin-url]` | Stream live metrics from the admin endpoint. |
-| `pam benchmark <url>` | Measure throughput and latency. |
+```text
+× ERROR [PAM-E005] completion requires bash, zsh, fish, or powershell
+  Fix: run `pam --help` or `pam help <command>` for valid usage
+  Verify: pam --help
+```
 
-Examples:
+Automation should rely on exit codes and reject a `schema` version it does not understand. The [Error Codes](/reference/errors/) reference lists every `PAM-E###` code. Disable colors with `NO_COLOR=1` or `PAM_COLOR=never`.
+
+## Shell Completion and Editors
 
 ```bash
-pam diagnostics public/index.php
-pam top http://127.0.0.1:3010
+pam completion bash > ~/.local/share/bash-completion/completions/pam
+pam completion zsh
+pam completion fish
+pam completion powershell
 ```
 
-The focused diagnostics commands select one section of the same bounded
-snapshot. `profile` and `trace` enable their capture mode before booting the
-selected application entry.
+Completions include your project commands, because they call `pam commands --names` at completion time.
 
-## Laravel operations
+`pam editor:install vscode`, `neovim` or `helix` installs or prints PAM language support for your editor.
 
-Core Laravel commands run through `pam artisan`. The optional
-`pushinbr/pam-laravel` package registers its production commands with Artisan:
+## Staying Up to Date
 
 ```bash
-pam artisan pam:check-production
-pam artisan pam:process status
-pam artisan pam:health
-pam artisan pam:deploy production
+pam self-update --check
+pam self-update
 ```
 
-See the [Laravel command reference](../../laravel/api-reference/). PAM 1.0 does
-not create unnamespaced aliases such as `pam health` or `pam deploy`; scripts
-must use the explicit `pam artisan pam:*` form.
+See [Installation](/getting-started/installation/#updating-pam) for signed updates and downgrades.
 
-## Ship commands
+## Next Steps
 
-```bash
-pam init hello-api --template http
-pam build --entry public/index.php --output dist
-pam release --check
-pam package --entry public/index.php --output artifacts
-```
-
-| Command | Contract |
-| --- | --- |
-| `pam init [directory]` | Create `raw`, `api`, `laravel`, `desktop`, `mobile`, or `mobile-ui`. |
-| `pam build [directory]` | Produce a new self-contained bundle plus integrity manifest. |
-| `pam package` | Create the target-specific distributable and checksum. |
-| `pam release [--check]` | Run doctor, lint and tests; package unless check-only. |
-| `pam sign` | Validate Native release-signing configuration. |
-| `pam desktop <command>` | Route development, diagnosis, plugins, and packaging to Desktop. |
-| `pam mobile <command>` | Route prepare/dev/run/build/profile/plugins/runtime operations to Native. |
-
-`pam build` defaults to the current project and `dist`; it never needs a
-trailing `.`. Use a directory argument only for another project.
-
-## Focused help is authoritative
-
-```bash
-pam help start
-pam help build
-pam help package
-pam --version
-```
-
-Focused help prints accepted options and runnable examples for the installed
-version. Scripts should prefer stable flags and exit codes over parsing the
-human-oriented root launcher.
+- [CLI Reference](/reference/cli/): every command and option.
+- [Configuration](/getting-started/configuration/): what the CLI reads from your project.
+- [Deployment](/getting-started/deployment/): `build`, `start`, `up`, `plan` and `apply` in context.

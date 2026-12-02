@@ -1,125 +1,207 @@
 ---
-title: pushinbr/pam-http-testing
-description: Test pushinbr/pam-http applications in memory with fluent response assertions.
+title: HTTP Testing
+description: Test PAM HTTP applications in memory with pushinbr/pam-http-testing and fluent response assertions.
 ---
 
-`pushinbr/pam-http-testing` invokes a `pushinbr/pam-http` application pipeline without opening a network port.
+## Introduction
 
-## Start here
-
-Install and verify the PAM runtime first, create an HTTP application, and add
-the test helpers as a development dependency through PAM Composer:
-
-```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
-pam doctor
-pam init my-api --template http
-cd my-api
-pam composer require --dev pushinbr/pam-http-testing
-```
-
-:::note[Migrating from the old name]
-`pushinbr/pam-testing` 2.x is an abandoned compatibility package that installs
-`pushinbr/pam-http-testing` and preserves the legacy `Pam\Testing` aliases.
-New code should import `Pam\Http\Testing` and require the permanent package name.
-:::
-
-## Create a client
+`pushinbr/pam-http-testing` sends requests straight into your application's pipeline, without opening a network
+port. Routing, middleware, validation, resources, error handling and provider boot all run exactly as they do in
+production, so tests are fast and deterministic.
 
 ```php
-use Pam\App;
-use Pam\Http\Testing\TestClient;
-
-$app = new App();
-$app->get('/users/{id}', static fn ($request, $response) =>
-    $response->json(['id' => $request->route('id')])
-);
-
-$client = new TestClient($app);
-
-$client->get('/users/42')
+(new TestClient($app))
+    ->get('/users/42')
     ->assertSuccessful()
     ->assertJsonPath('id', '42');
 ```
 
-## Requests
+The client works with any application that implements `Pam\Contracts\Http\ApplicationInterface`, including
+[`Pam\App`](/packages/http/) from `pushinbr/pam-http`.
 
-Use `get()`, `postJson()`, or the general request method:
+## Installation
+
+Add the package as a development dependency through PAM's Composer:
+
+```bash
+pam composer require --dev pushinbr/pam-http-testing
+```
+
+Tests run inside PAM's embedded PHP, so the runtime classes (`Pam\Http\Request`, `Pam\Http\Response`) are
+available. Use [`pam test`](/getting-started/cli/) to run PHPUnit or Pest:
+
+```bash
+pam test . --phpunit -c phpunit.xml
+```
+
+:::note[Coming from `pushinbr/pam-testing`?]
+`pushinbr/pam-testing` 2.x is a compatibility package that installs `pushinbr/pam-http-testing`. The package keeps
+`Pam\Testing\TestClient` and `Pam\Testing\TestResponse` as class aliases. Require `pushinbr/pam-http-testing` and
+import `Pam\Http\Testing` in new code.
+:::
+
+## Writing Tests
+
+Build the application in the test, without package discovery so the test controls every provider:
+
+```php title="tests/UserApiTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\App;
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Testing\TestClient;
+use PHPUnit\Framework\TestCase;
+
+final class UserApiTest extends TestCase
+{
+    public function testShowsAUser(): void
+    {
+        $app = new App(discoverPackages: false);
+        $app->get('/users/{id}', static fn (Request $request, Response $response): Response =>
+            $response->json(['id' => $request->route('id'), 'notify' => $request->getQuery('notify')]));
+
+        (new TestClient($app))
+            ->get('/users/42?notify=1')
+            ->assertSuccessful()
+            ->assertHeader('content-type', 'application/json; charset=utf-8')
+            ->assertJson(['id' => '42', 'notify' => '1']);
+
+        $this->addToAssertionCount(1);
+    }
+}
+```
+
+Assertions throw a `RuntimeException` when they fail, which PHPUnit reports as an error. Because they are not
+PHPUnit assertions, add `addToAssertionCount()` (or a final `assert*` call) so PHPUnit does not flag the test as
+risky.
+
+:::tip
+Share the route definitions between `index.php` and your tests by returning the configured `App` from a file
+such as `bootstrap/app.php`, and call `listen()` only in `index.php`.
+:::
+
+## Making Requests
 
 ```php
-$response = $client->request(
+$client = new TestClient($app);
+
+$client->get('/orders?status=1', ['authorization' => 'Bearer test-token']);
+
+$client->postJson('/orders', ['sku' => 'ABC-1', 'quantity' => 2]);
+
+$client->request(
     method: 'PATCH',
-    target: '/users/42?notify=1',
-    headers: [
-        'authorization' => 'Bearer test-token',
-        'x-request-id' => 'request-1',
-    ],
-    body: '{"name":"Ada"}',
+    target: '/orders/42',
+    headers: ['content-type' => 'application/json', 'idempotency-key' => 'retry-1'],
+    body: '{"quantity":3}',
 );
 ```
 
-The target must contain an absolute path. Query parameters are parsed into the PAM request, header names are normalized, and the application receives a fresh response.
-
-## JSON requests
-
-```php
-$client->postJson('/users', [
-    'name' => 'Ada',
-])->assertStatus(201);
-```
-
-`postJson()` serializes with `JSON_THROW_ON_ERROR`, preserves Unicode, and sets `content-type: application/json`.
+- `target` must be an absolute path. Its query string is parsed into the request.
+- Header names are lowercased; a header value can be a string or a list of strings.
+- `postJson()` encodes the payload with `JSON_THROW_ON_ERROR`, keeps Unicode unescaped and sets
+  `content-type: application/json`.
+- Every request gets a fresh `Pam\Http\Response`, and the application's request scope is opened and closed as in
+  production.
 
 ## Assertions
 
+| Method | Passes when |
+| --- | --- |
+| `assertStatus(int $expected)` | The status equals `$expected`. |
+| `assertSuccessful()` | The status is in the `2xx` range. |
+| `assertHeader(string $name, ?string $expected = null)` | The header exists and, when given, equals `$expected`. |
+| `assertJson(array $expected)` | The decoded body is strictly equal to `$expected` (same keys, order and types). |
+| `assertJsonPath(string $path, mixed $expected)` | The value at a dot-separated path, such as `data.0.name`, is strictly equal to `$expected`. |
+
+Every assertion returns the response, so you can chain them.
+
+### Inspecting the Response
+
+`TestResponse` exposes readonly `status`, `headers` (lowercased names, each a list of values), `body` and
+`chunks` (for streamed responses), plus:
+
 ```php
-$response
-    ->assertStatus(200)
-    ->assertSuccessful()
-    ->assertHeader('content-type')
-    ->assertHeader('x-runtime', 'pam')
-    ->assertJson(['id' => '42'])
-    ->assertJsonPath('profile.name', 'Ada');
+$response = $client->get('/api/products');
+
+$response->header('content-type');          // values joined with ", ", or null
+$response->header('x-missing', 'default');
+$response->json();                          // decoded body; throws JsonException on invalid JSON
 ```
 
-`assertJson()` performs an exact array comparison. `assertJsonPath()` traverses dot-separated array keys and uses strict comparison.
+## Testing Errors and Middleware
 
-## What in-memory tests cover
+Error responses go through the same boundary as in production:
 
-- route matching and parameters;
-- middleware order;
-- application error boundaries;
-- PAM request and response composition;
-- status, headers, body, chunks, and JSON assertions; and
-- provider boot and configuration freeze.
+```php
+$client->postJson('/api/products', ['name' => 10])
+    ->assertStatus(422)
+    ->assertHeader('content-type', 'application/problem+json; charset=utf-8')
+    ->assertJsonPath('code', 1);
 
-## What they do not cover
+$client->request('DELETE', '/api/ping')
+    ->assertStatus(405)
+    ->assertHeader('allow', 'GET, HEAD, OPTIONS');
+```
 
-In-memory tests do not open a socket and therefore do not prove:
+## Testing With a Database
 
-- HTTP parser behavior;
-- TLS, HTTP/2, or HTTP/3;
-- native request limits;
-- transport streaming and backpressure;
-- timeouts and slow clients;
-- client disconnection cancellation;
-- worker supervision; or
-- WebSocket framing.
+Give each test its own SQLite file and run the migrations after `boot()`:
 
-Use PAM's Rust integration suite for the runtime boundary.
+```php title="tests/ProductApiTest.php"
+private function application(): App
+{
+    $app = new App(discoverPackages: false);
+    $app->provider(new ArcanoServiceProvider(
+        new DatabaseConfig('default', [
+            'default' => ['driver' => 'sqlite', 'database' => $this->database, 'prefix' => ''],
+        ]),
+        new ArcanoSchemaCompiler(dirname(__DIR__) . '/src/Models'),
+        migrations: dirname(__DIR__) . '/database/migrations',
+    ));
+    $app->post('/api/products', [ProductController::class, 'store']);
+    $app->boot();
 
-## Complete PHP surface
+    $app->container()->get(ArcanoMigrationManager::class)->migrate();
 
-| Type | Public surface |
+    return $app;
+}
+```
+
+The [starter application](/packages/skeleton/) ships this test.
+
+## The Built-in Client
+
+`pushinbr/pam-http` also contains `Pam\Api\Testing\TestClient`, which accepts only `Pam\App` and has a slightly
+different `request()` signature:
+
+```php
+use Pam\Api\Testing\TestClient;
+
+(new TestClient($app))->request('GET', '/users', query: ['page' => 2], headers: ['x-request-id' => 'abc']);
+```
+
+Both clients offer `get()`, `postJson()` and the same assertions. Prefer `Pam\Http\Testing\TestClient` for new
+tests: it works with any PAM application contract and parses query strings from the target.
+
+## What In-Memory Tests Cover
+
+In-memory tests exercise routing and parameters, middleware order, the error boundary, request and response
+composition, provider boot and configuration freeze.
+
+They do not open a socket, so they do not cover the HTTP parser, TLS, HTTP/2 or HTTP/3, listener limits, streaming
+backpressure, timeouts, slow clients, client disconnects, worker supervision or WebSocket framing. Cover those by
+running the application with `pam dev` or `pam start` and sending real requests.
+
+## API Reference
+
+| Type | Members |
 | --- | --- |
-| `TestClient` | Constructor accepts `ApplicationInterface`; `request()`, `get()`, `postJson()` return `TestResponse` |
-| `TestResponse` | Readonly `status`, normalized `headers`, `body`, and streamed `chunks`; `header()`, `json()` and fluent assertions |
+| `Pam\Http\Testing\TestClient` | `__construct(ApplicationInterface $application)`; `request(string $method, string $target, array $headers = [], string $body = '')`; `get(string $target, array $headers = [])`; `postJson(string $target, array $payload, array $headers = [])` |
+| `Pam\Http\Testing\TestResponse` | Readonly `status`, `headers`, `body`, `chunks`; `header()`, `json()`, `assertStatus()`, `assertSuccessful()`, `assertHeader()`, `assertJson()`, `assertJsonPath()` |
 
-`request()` accepts method, target, headers and string body. `header()` joins
-multiple values with `, ` and can return a supplied default. `json()` uses
-`JSON_THROW_ON_ERROR`; invalid JSON raises `JsonException`. All assertions throw
-`RuntimeException` on failure and return the same response on success.
-
-:::note[License]
-`pushinbr/pam-http-testing` uses the Apache License 2.0.
-:::
+`pushinbr/pam-http-testing` requires PHP 8.4 and `pushinbr/pam-contracts` ^1.0, and is licensed under the Apache
+License 2.0.

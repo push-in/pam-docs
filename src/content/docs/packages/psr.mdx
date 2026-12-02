@@ -1,116 +1,177 @@
 ---
-title: pushinbr/pam-http-psr
-description: Run PSR-7 requests, PSR-15 middleware and handlers, and PSR-17 factories on PAM.
+title: PSR Interoperability
+description: Serve PSR-15 handlers and middleware on PAM and build PSR-7 messages with the PSR-17 factories of pushinbr/pam-http-psr.
 ---
 
-`pushinbr/pam-http-psr` provides PSR-7, PSR-15, and PSR-17 interoperability using the official PHP-FIG interfaces.
 
-## Start here
+## Introduction
 
-Install and verify the PAM runtime first, create an HTTP application, and add
-the PSR bridge through PAM's Composer passthrough:
+`pushinbr/pam-http-psr` lets standard PHP-FIG code run on PAM. It provides PSR-7 message implementations, PSR-17
+factories and a PSR-15 pipeline. When an application registers a PSR-15 request handler, PAM converts each native
+request into a PSR-7 `ServerRequestInterface`, runs your PSR-15 middleware and handler, and converts the
+`ResponseInterface` back.
+
+Use it to reuse existing PSR-15 middleware and handlers, or to keep framework-neutral code portable between PAM
+and other runtimes.
+
+## Installation
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
-pam doctor
-pam init my-api --template http
-cd my-api
 pam composer require pushinbr/pam-http-psr
 ```
 
-:::note[Migrating from the old name]
-`pushinbr/pam-psr` 2.x is an abandoned compatibility package that installs
-`pushinbr/pam-http-psr`. Existing applications keep working, but new manifests
-must use the permanent HTTP-family name shown above.
+The package requires PHP 8.4 and the official interfaces `psr/http-message` ^2.0, `psr/http-factory` ^1.1,
+`psr/http-server-handler` ^1.0 and `psr/http-server-middleware` ^1.0, which Composer installs for you.
+
+:::note[Coming from `pushinbr/pam-psr` or `pushinbr/pam-psr-bridge`?]
+Both are compatibility packages: `pushinbr/pam-psr` 2.x installs `pushinbr/pam-http-psr`, and
+`pushinbr/pam-psr-bridge` installs `pushinbr/pam-psr`. The PHP namespaces are unchanged. Require
+`pushinbr/pam-http-psr` directly in new projects.
 :::
 
-## Use a PSR-15 handler
+## Serving a PSR-15 Handler
 
-Pass a PSR-15 handler to the application:
+Register the handler with `handler()` and PSR-15 middleware with `middleware()`. The example uses
+[`Pam\App`](/packages/http/); [Nimbus](/basics/routing/) exposes the same two methods.
 
-```php
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
 use Pam\App;
+use Pam\Http\Psr7\Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\MiddlewareInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 
-final class HealthHandler implements RequestHandlerInterface
+final class HelloHandler implements RequestHandlerInterface
 {
+    public function __construct(private Factory $factory = new Factory()) {}
+
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        $factory = new Pam\Http\Psr7\Factory();
-        $response = $factory->createResponse(200);
-        $response->getBody()->write('healthy');
+        $name = $request->getQueryParams()['name'] ?? 'world';
 
-        return $response;
+        return $this->factory->createResponse(200)
+            ->withHeader('content-type', 'text/plain')
+            ->withBody($this->factory->createStream("Hello, {$name}!"));
+    }
+}
+
+final class RequestIdMiddleware implements MiddlewareInterface
+{
+    public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface
+    {
+        $id = bin2hex(random_bytes(4));
+
+        return $handler
+            ->handle($request->withAttribute('request-id', $id))
+            ->withHeader('x-request-id', $id);
     }
 }
 
 $app = new App();
-$app->handler(new HealthHandler());
-$app->listen(3000);
+$app->middleware(new RequestIdMiddleware());
+$app->handler(new HelloHandler());
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
 ```
 
-When a PSR handler is configured, PAM registers it at the runtime boundary and converts the native request and response.
+```bash
+pam dev index.php
+curl -i 'http://127.0.0.1:3000/anything?name=Alice'
+# HTTP/1.1 200 OK
+# x-request-id: 8943e27a
+# content-type: text/plain
+#
+# Hello, Alice!
+```
 
-## Add PSR-15 middleware
+The handler can also be a callable that receives a `ServerRequestInterface` and returns a `ResponseInterface`.
+Middleware runs in registration order around the handler.
+
+### What the Request Contains
+
+PAM builds the `ServerRequest` from the native request: the method, an absolute URI from the `Host` header and the
+request target, all headers, the body as a stream, `$_SERVER` as server params, query params, cookies, the parsed
+body for form submissions and uploaded files as `UploadedFileInterface` objects.
+
+### Mixing With PAM HTTP Routes
+
+A PSR-15 handler takes over the listener. When `handler()` is set, `listen()` serves every request through the
+PSR-15 pipeline and the application's own routes and PAM middleware are not used. PSR-15 middleware registered with
+`middleware()` runs only in front of that handler.
+
+To combine both styles, keep the PAM HTTP application and call PSR-15 components from a route handler with the
+`Pipeline` class described below.
+
+## Building Messages
+
+The `Pam\Http\Psr7` namespace contains the implementations. Type your code against the PSR interfaces and create
+instances through the factory:
 
 ```php
-$app->middleware(new RequestIdMiddleware());
-$app->middleware(new AuthenticationMiddleware());
+use Pam\Http\Psr7\Factory;
+
+$factory = new Factory();
+
+$request = $factory->createServerRequest('POST', 'https://api.example.com/orders')
+    ->withHeader('content-type', 'application/json')
+    ->withBody($factory->createStream('{"sku":"ABC-1"}'));
+
+$response = $factory->createResponse(201)->withHeader('location', '/orders/42');
 ```
 
-Objects implementing `Psr\Http\Server\MiddlewareInterface` enter the PSR middleware chain. PAM-native middleware continues to use the PAM request, response, and handler contracts.
+`Factory` implements every PSR-17 interface: `RequestFactoryInterface`, `ResponseFactoryInterface`,
+`ServerRequestFactoryInterface`, `StreamFactoryInterface`, `UploadedFileFactoryInterface` and
+`UriFactoryInterface`.
 
-## Implemented PSR-7 surface
+Messages are immutable: `with*()` methods return a modified clone.
 
-The package includes implementations for:
+## Running PSR-15 Pipelines Yourself
 
-- streams;
-- URIs;
-- requests and server requests;
-- responses;
-- uploaded files; and
-- PSR-17 factories.
+`Pam\Http\Psr15\Pipeline` is a `RequestHandlerInterface` that runs middleware before a destination handler. It
+accepts `MiddlewareInterface` objects or callables with the signature `(ServerRequestInterface, RequestHandlerInterface)`:
 
-Messages follow PSR immutability: `with*()` methods return cloned values.
+```php
+use Pam\Http\Psr15\Pipeline;
 
-## Boundary and limitations
+$pipeline = new Pipeline(new HelloHandler(), [
+    new RequestIdMiddleware(),
+]);
 
-The bridge makes standards-based handlers interoperable. It does not make a synchronous PSR middleware asynchronous, and it does not guarantee that middleware written for FPM is free of long-lived global state.
+$response = $pipeline->handle($request);
+```
 
-Check:
+This is handy in unit tests: you exercise PSR-15 components without starting a server.
 
-- stream ownership and closing behavior;
-- uploaded-file lifetime;
-- middleware statics and singletons;
-- body size and buffering assumptions;
-- SAPI checks; and
-- exception and cancellation cleanup.
+## Classes
 
-Use the native PAM transport suite for protocol, timeout, disconnect, and streaming behavior. Unit tests that call a PSR handler directly do not cover that boundary.
-
-## Concrete implementations
-
-The `Pam\Http\Psr7` namespace provides the complete PSR implementation set:
-
-| Type | Interfaces/role |
+| Class | Implements |
 | --- | --- |
-| `Stream` | `StreamInterface`; string or resource-backed body |
-| `Uri` | `UriInterface`; immutable URI components and normalization |
-| `Message` | Shared abstract immutable headers, protocol and body behavior |
-| `Request` | `RequestInterface` |
-| `ServerRequest` | `ServerRequestInterface`; server, cookie, query, upload, parsed-body and attribute state |
-| `Response` | `ResponseInterface` |
-| `UploadedFile` | `UploadedFileInterface` |
-| `Factory` | Request, response, server-request, stream, uploaded-file and URI PSR-17 factories |
-| `Pipeline` | `RequestHandlerInterface`; executes PSR-15 middleware before the destination handler |
+| `Pam\Http\Psr7\Stream` | `StreamInterface`; wraps a string or a stream resource. |
+| `Pam\Http\Psr7\Uri` | `UriInterface`. |
+| `Pam\Http\Psr7\Message` | Abstract base for headers, protocol version and body. |
+| `Pam\Http\Psr7\ServerRequest` | `ServerRequestInterface`: server params, cookies, query, uploads, parsed body and attributes. |
+| `Pam\Http\Psr7\Request` | A `ServerRequest` used for client-side requests. |
+| `Pam\Http\Psr7\Response` | `ResponseInterface`; `__construct(int $statusCode = 200, array $headers = [], StreamInterface\|string $body = '', string $reasonPhrase = '')`. |
+| `Pam\Http\Psr7\UploadedFile` | `UploadedFileInterface`. |
+| `Pam\Http\Psr7\Factory` | All PSR-17 factories. |
+| `Pam\Http\Psr15\Pipeline` | `RequestHandlerInterface`; `__construct(RequestHandlerInterface\|Closure $handler, array $middleware = [])`. |
 
-These classes are declared only when the official PHP-FIG message interfaces
-are installed. Prefer the interfaces in application signatures. Streams may be
-detached or closed; immutable `with*()` operations clone messages rather than
-mutating the original.
+The classes are declared only when the matching PSR interfaces are installed, so the package is safe to load in
+any project.
 
-:::note[License]
-`pushinbr/pam-http-psr` uses the Apache License 2.0.
-:::
+## Limits and Caveats
+
+- The response body is read into memory when the handler returns. For streaming or server-sent events, use the
+  native [PAM response](/runtime/http/#streaming) instead.
+- PSR-15 middleware is synchronous. The bridge does not make blocking code cooperative.
+- Middleware written for PHP-FPM may keep state in static properties or singletons. In a persistent worker that
+  state survives between requests; review third-party middleware before using it.
+- Close or detach streams you open, and do not rely on uploaded files after the request ends.
+
+`pushinbr/pam-http-psr` is licensed under the Apache License 2.0.

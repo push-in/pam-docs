@@ -1,5 +1,5 @@
 ---
-title: Responsive layout
+title: Responsive Layout
 description: Build twelve-column grids, flex layouts, rich list cells, and integer repetitions without manual two-column row logic.
 ---
 
@@ -127,35 +127,38 @@ rows. It deliberately does not run a PHP render callback while scrolling.
 
 ## Custom chrome and safe-area metrics
 
-`SafeAreaView` is the default for ordinary screen content. When a custom tab
-bar, player, or floating control must calculate its own geometry, read the
-platform insets through `DeviceInfo`:
+Screens, routes, modals and sheets clear the system bars by default, and
+`SafeAreaView` gives you explicit control of a surface (see
+[Safe Areas](/native/safe-areas/)). When a custom tab bar, player or floating
+control must compute its own geometry, read the insets synchronously from the
+window metrics. They are available from the first render and update whenever
+the insets change:
 
 ```php
-use Pam\Native\System\DeviceInfo;
+use Pam\Native\App;
 
-DeviceInfo::get(function (DeviceInfo $device): void {
-    $this->bottomSpacing = max($device->safeAreaBottom + 12.0, 20.0);
-});
+$bottomSpacing = max(App::windowMetrics()->safeAreaBottom + 12.0, 20.0);
 ```
 
-`safeAreaTop`, `safeAreaRight`, `safeAreaBottom`, and `safeAreaLeft` are
-reported in logical points on Android and iOS. PAM reads the active window on
-the native UI thread, including system bars and display cutouts, so application
-code does not need model-specific status-bar or navigation-bar guesses.
+In CSS, use `env(safe-area-inset-bottom, 0px)` inside `calc()`.
 
-Keep a sensible initial value in component state because the native result is
-asynchronous. Let the custom chrome own the corresponding edge instead of also
-applying that edge through an ancestor `SafeAreaView`; otherwise the inset
-would be counted twice.
+`safeAreaTop`, `safeAreaRight`, `safeAreaBottom` and `safeAreaLeft` are
+logical points that already combine system bars and display cutouts, so
+application code never needs model-specific status-bar or navigation-bar
+guesses. `DeviceInfo::get()` reports the same values asynchronously together
+with other device data.
+
+Let the custom chrome own the corresponding edge instead of also applying that
+edge through an ancestor `SafeAreaView`; otherwise the inset would be counted
+twice.
 
 ## Layout checklist
 
-- Wrap edge-to-edge screens in `SafeAreaView`.
-- Use `DeviceInfo` safe-area metrics when custom chrome owns an inset edge.
+- Keep text and controls out of the system bars ([Safe Areas](/native/safe-areas/)).
+- Use `App::windowMetrics()` safe-area values when custom chrome owns an inset edge.
 - Use grid gutters or flex gaps instead of per-item negative margins.
 - Give images an intrinsic size or `aspectRatio`.
 - Allow text to wrap unless truncation is intentional.
-- Keep touch targets at least 44×44 points.
+- Keep touch targets at least 48 dp on Android and 44 pt on iOS.
 - Test the smallest supported width, font scaling, landscape, and keyboard-open
   state.

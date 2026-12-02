@@ -1,77 +1,129 @@
 ---
 title: DevTools
-description: Inspect FPS, render cost, commits, nodes, batches, and native heap on a device.
+description: Inspect frame rate, render cost, commits, nodes, native heap and capability events on a device, and turn them into repeatable measurements.
 ---
 
-Debug builds include an on-device performance overlay.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+## Introduction
+
+Debug builds of every PAM Native app include an on-device performance overlay.
+Use it while you interact with a screen to see what a tap, a scroll or a reload
+costs: how long PHP's frame took to decode and mount, how many native nodes
+changed, and whether the commit was a small patch or a full tree. It is the
+quickest way to find an expensive path before you measure it properly.
+
+The overlay and its receiver are not registered in release builds.
 
 ## Toggle the overlay
 
-Start the development application:
+Start the app with `pam dev`, then toggle the overlay from another terminal:
 
-```bash
-pam mobile dev
-```
+<Tabs>
+  <TabItem label="Android">
+    ```bash
+    pam devtools
+    ```
+  </TabItem>
+  <TabItem label="iOS Simulator">
+    ```bash
+    pam ios:devtools
+    ```
+  </TabItem>
+</Tabs>
 
-From another terminal:
+Run the same command again to hide it. The app must be running; otherwise the
+command tells you to start it first.
 
-```bash
-pam mobile devtools
-```
+## What it shows
 
-Run the DevTools command again to hide it.
+| Metric | What to look for |
+| --- | --- |
+| Frame rate (smoothed) | Drops while scrolling or animating point to work on the UI thread. |
+| Decode and mount time | The cost of applying PHP's frame natively. Large values mean large patches. |
+| Nodes and batches | How many native nodes the last commit touched. A small state change should touch few nodes. |
+| Patch vs. full commits | Full commits after every change mean component identity is unstable (check `key`s in lists). |
+| Native heap | Memory held by the renderer. It should return to its baseline after you leave a screen. |
+| Capability timeline | The last eight events: module latency and failures, lifecycle changes, runtime errors and HTTP method, status and byte counts. |
 
-The receiver and overlay are excluded from release builds.
+On iOS the overlay reports the same metrics, with retained renderer memory in place
+of the Android native heap.
 
-## Metrics
+## Profiling workflow
 
-The overlay reports:
+1. **Find it.** Toggle the overlay and repeat the slow interaction. Note the frame
+   rate and which metric jumps.
+2. **Capture it.** Take a diagnostics snapshot while the app is in that state and
+   turn it into a trace:
 
-- smoothed frame rate;
-- decode time;
-- mount and commit time;
-- rendered node count;
-- mutation batch count;
-- patch versus full commits; and
-- native heap use.
+   ```bash
+   pam diagnostics > artifacts/snapshot.json
+   pam timeline artifacts/snapshot.json --output artifacts/timeline.json
+   ```
 
-Use it to identify an expensive interactive path, not as the final benchmark artifact.
+3. **Measure it.** Run the repeatable Android suites on a real device:
 
-## Raw Android command
+   ```bash
+   pam benchmark   # macrobenchmark of a separate, release-optimized build
+   pam profile     # generates a baseline profile for faster startup
+   ```
 
-Integrations can send the broadcast directly:
+   `pam benchmark` installs a minified benchmark build and its instrumentation, so
+   it never measures the `.debug` app that `pam dev` installed.
+
+4. **Fix and compare.** Apply the change and run the same suite again on the same
+   device.
+
+Common fixes: give list rows stable keys, virtualize long lists, size images to
+their display size, and move work that does not need to run per render out of
+`render()`. See [Performance](../performance/).
+
+:::caution[Debug numbers are not release numbers]
+The overlay runs inside a debug build with extra instrumentation. Use it to find
+problems. Publish performance numbers only from release-optimized builds measured
+with `pam benchmark` on a named device.
+:::
+
+## Raw Android broadcast
+
+Integrations can toggle the overlay without the CLI:
 
 ```bash
 adb shell am broadcast \
   -a dev.pam.nativeapp.action.TOGGLE_DEVTOOLS \
-  -p your.application.id.debug
+  -p com.example.acme.debug
 ```
 
-When Firebase is enabled with a production-only `google-services.json`, Gradle
-keeps the base application ID for debug builds. In that case, omit `.debug`.
-The `pam mobile devtools` command detects the correct package automatically.
+The debug package normally ends in `.debug`. When Firebase is enabled with a
+`google-services.json` that has no debug client, debug builds keep the base
+application id; `pam devtools` resolves the right package for you.
 
-## Profiling workflow
+## Custom iOS hosts
 
-```bash
-pam mobile devtools
-pam mobile profile
-pam mobile benchmark
+If you embed PAM Native in your own UIKit app, install the reusable
+`PamDevToolsOverlay` over the PAM host view and forward the runtime callbacks. The
+generated host already does this.
+
+```swift
+let devTools = PamDevToolsOverlay()
+let runtime = PamRuntime(
+    hostView: hostView,
+    reportError: reportError,
+    onFrameCommitted: { [weak devTools] metrics in
+        devTools?.update(metrics)
+    },
+    onDiagnostic: { [weak devTools] diagnostic in
+        devTools?.record(diagnostic)
+    },
+)
+
+devTools.toggle()
 ```
 
-DevTools shows live symptoms. The profile and benchmark commands produce repeatable evidence suitable for comparison and CI.
+Keep it out of the release view hierarchy.
 
-On Android, `pam mobile benchmark` installs a separate, minified benchmark
-target together with its instrumentation APK. It does not measure the
-hot-reload `.debug` process that may already be open. A missing target fails
-the run instead of producing a misleading startup result.
+## Next steps
 
-Watch the native buffer count after an update. It must return to zero after the frame finishes; a retained non-zero count indicates an ownership or release bug.
-
-When the development app redraws but buttons stop responding, or the reload
-port is already occupied, follow the [hot reload guide](../hot-reload/). It
-includes the single-listener contract and an interaction test after remount.
-
-:::caution[Debug numbers are not release claims]
-Debug overlays add instrumentation and run under a different optimization profile. Publish performance claims only from a documented device, build type, warm-up, payload, sample count, and matched harness.
-:::
+- [Debugging](../debugging/): logs, the error overlay and diagnostics snapshots.
+- [Performance](../performance/): the rules that keep frames smooth.
+- [DevTools package](../../packages/native-devtools/): an optional in-app inspector plugin.

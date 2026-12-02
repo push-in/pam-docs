@@ -1,108 +1,235 @@
 ---
 title: Observability
-description: Export bounded OpenTelemetry traces, integrate Nightwatch, and monitor PAM's native control plane.
+description: Health, readiness, Prometheus metrics, application metrics, OpenTelemetry traces, and Laravel Nightwatch for Laravel on PAM.
 ---
 
-PAM exposes native health and metrics without entering PHP, and
-`pushinbr/pam-laravel` instruments the framework lifecycle. The intended
-production design keeps vendor credentials and retry queues outside HTTP
-workers.
+## Introduction
 
-## Native health and metrics
+A Laravel application on PAM has two observability layers:
 
-Start an administrative listener on loopback or a protected network:
+- **The runtime** (always on): the PAM master exposes liveness, readiness, and
+  Prometheus metrics on a private admin listener, without entering PHP.
+- **The application** (with `pushinbr/pam-laravel`): health and metrics routes
+  inside Laravel, slow-query and N+1 detection, state-leak reports, and
+  OpenTelemetry traces for requests, queries, jobs, cache, and HTTP calls.
+
+## The Admin Listener
+
+Start the cluster with `--admin-address`:
 
 ```bash
-pam start pam.php \
-  --workers 8 \
-  --admin-address 127.0.0.1:3011
+pam start pam.php --workers 8 --admin-address 127.0.0.1:3010
 ```
 
-| Endpoint | Meaning |
+| Endpoint | Returns `200` when |
 | --- | --- |
-| `/live` | The supervisor process is alive |
-| `/startup` | The first worker generation completed boot |
-| `/ready` | Desired workers are ready or busy and within deadlines |
-| `/metrics` | Worker, HTTP, Socket, memory, loop, and generation metrics |
+| `/live` | The master process is alive |
+| `/startup` | The first worker generation finished booting |
+| `/ready` | The desired workers are ready and within their deadlines |
+| `/metrics` | Always: Prometheus text format |
 
-Use `/ready` for traffic admission. Application health may complement it but
-should not replace the supervisor contract.
+Use `/ready` for load-balancer and Kubernetes readiness, `/live` for liveness.
 
-## OpenTelemetry over OTLP
+:::danger
+Keep the admin listener on loopback or a private network. If you bind it to a
+non-loopback address, PAM requires a bearer token from `PAM_ADMIN_TOKEN` or
+`PAM_ADMIN_TOKEN_FILE`.
+:::
 
-PAM emits W3C-trace-context-compatible spans for:
+### Runtime Metrics
 
-- incoming HTTP requests;
-- database queries;
-- queued jobs and Laravel commands;
-- cache operations;
-- outgoing HTTP calls; and
-- reported exceptions.
+A selection of what `/metrics` reports (real output, trimmed):
 
-Enable native OTLP/HTTP JSON export:
+```text
+pam_cluster_ready 1
+pam_cluster_workers 1
+pam_http_requests_total 5
+pam_http_errors_total 0
+pam_http_active_requests 0
+pam_http_client_disconnect_cancellations_total 0
+pam_event_loop_lag_max_seconds 0.001023
+pam_process_resident_memory_bytes 94793728
+pam_php_memory_bytes 16777216
+pam_php_peak_memory_bytes 16777216
+pam_http_request_duration_seconds_bucket{le="0.01"} 3
+pam_http_response_cache_hits_total 0
+```
+
+Stream them live in a terminal:
+
+```bash
+pam top http://127.0.0.1:3010
+```
+
+## Application Health and Metrics
+
+`pushinbr/pam-laravel` registers two routes:
+
+```bash
+curl http://127.0.0.1:3000/__pam/health
+curl http://127.0.0.1:3000/__pam/metrics
+```
+
+`/__pam/health` returns `200` when the default database connection answers,
+`503` otherwise:
+
+```json
+{
+    "ok": true,
+    "runtime": "pam",
+    "environment": "production",
+    "database": true,
+    "memory_bytes": 16777216,
+    "peak_memory_bytes": 16777216,
+    "observability": { "requests": 4, "errors": 0, "queries": 3 }
+}
+```
+
+Protect `/__pam/metrics` with a bearer token:
+
+```dotenv
+PAM_LARAVEL_OBSERVABILITY_TOKEN=a-long-random-value
+```
+
+```bash
+curl -H "Authorization: Bearer $PAM_LARAVEL_OBSERVABILITY_TOKEN" http://127.0.0.1:3000/__pam/metrics
+```
+
+Change the paths with `PAM_LARAVEL_HEALTH_PATH` and `PAM_LARAVEL_METRICS_PATH`,
+or disable both with `PAM_LARAVEL_HEALTH_ENABLED=false`.
+
+### Application Metrics
+
+`/__pam/metrics` reports, for the worker that answered:
+
+- request and error counts, and per-route `count`, `errors`, `totalNs`, `maxNs`
+  (at most 256 routes);
+- query count and total time, plus the last 128 slow queries (≥ 100 ms);
+- `stateViolations`: leaked transactions and N+1 patterns (the same normalized
+  query repeated 8 times in one request);
+- the last 128 queue job events; and
+- current and peak PHP memory.
+
+```json
+{
+    "requests": 4,
+    "errors": 0,
+    "queries": 3,
+    "queryMilliseconds": 1.18,
+    "routes": {
+        "api/users": { "count": 3, "errors": 0, "totalNs": 12650103, "maxNs": 11500207 },
+        "api/tx": { "count": 1, "errors": 0, "totalNs": 748512, "maxNs": 748512 }
+    },
+    "slowQueries": [],
+    "stateViolations": [
+        {
+            "kind": "transaction",
+            "detail": "Rolled back leaked transaction on connection `sqlite`.",
+            "observedAt": "2026-12-02T18:41:33+00:00"
+        }
+    ],
+    "jobs": []
+}
+```
+
+:::caution[Resolve the registry at boot]
+In `pushinbr/pam-laravel` 0.1.49 the metrics registry is created lazily. If it
+is first created inside a request, it lives in that request's sandbox and is
+discarded, so `/__pam/metrics` always shows zero requests. Resolve it once
+while the worker boots:
+
+```php title="app/Providers/AppServiceProvider.php"
+public function boot(): void
+{
+    $this->app->make(\Pam\Laravel\Services\ObservabilityRegistry::class);
+}
+```
+
+With that line, the output above accumulates across requests as expected.
+:::
+
+Metrics are per worker process, kept in memory, and bounded. Prefer the admin
+`/metrics` endpoint for fleet-wide dashboards and use `/__pam/metrics` to
+inspect a worker.
+
+Add a `Server-Timing: pam-laravel;dur=…` header to every response with
+`PAM_LARAVEL_TIMING_HEADERS=true`.
+
+### From the Command Line
+
+```bash
+pam artisan pam:health   # JSON report; exit code 1 when unhealthy
+pam artisan pam:leaks    # memory, state violations, slow queries; exit 1 on violations
+```
+
+These commands run in a fresh console process, so they report that process,
+not your HTTP workers. Use them for the database check and in CI after a test
+run; query `/__pam/metrics` for live workers.
+
+## OpenTelemetry Traces
+
+Enable the built-in OTLP/HTTP JSON exporter:
 
 ```dotenv
 PAM_OTLP_ENABLED=true
-OTEL_SERVICE_NAME=billing-api
-OTEL_SERVICE_VERSION=2026.07.25
-OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-collector.internal:4318
-OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20secret,X-Tenant=production
+OTEL_SERVICE_NAME=example-api
+OTEL_SERVICE_VERSION=2026.12.02
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20secret
 OTEL_EXPORTER_OTLP_COMPRESSION=gzip
 ```
 
-The signal-specific standard variables take precedence:
+PAM then records:
 
-```text
-OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
-OTEL_EXPORTER_OTLP_TRACES_HEADERS
-OTEL_EXPORTER_OTLP_TRACES_TIMEOUT
-OTEL_EXPORTER_OTLP_TRACES_COMPRESSION
-```
+| Span | Kind | Attributes |
+| --- | --- | --- |
+| `GET api/users` | server | method, path, status, route |
+| `db.query` | client | connection, SQL summary with literals replaced by `?` |
+| `job App\Jobs\SendInvoice` | consumer | queue connection and name |
+| `cache hit` / `miss` / `write` / `forget` | internal | store, SHA-256 of the key |
+| `http.client` | client | method, host, status |
+| `command reports:daily` | internal | exit code |
+| `exception` | internal | exception class |
 
-The exporter appends `/v1/traces` when needed, keeps a bounded in-process
-buffer, and fails open by default. Use `PAM_OTLP_FAIL_HARD=true` only in
-validation environments.
+Incoming `traceparent` headers are continued. The exporter appends `/v1/traces`
+when needed, buffers at most `PAM_OTLP_BUFFER_LIMIT` spans, times out after
+500 ms, and fails open: export errors never fail a request unless
+`PAM_OTLP_FAIL_HARD=true`. The `OTEL_EXPORTER_OTLP_TRACES_*` variants take
+precedence over the generic ones.
 
-Raw cache keys are never exported. SQL summaries replace string and numeric
-literals, and outgoing HTTP spans keep only the destination host. Place an
-OpenTelemetry Collector beside the application and let it own retries,
-sampling, and vendor credentials.
-
-Run the isolated smoke contract:
-
-```bash
-php compat/laravel-smoke/telemetry-smoke.php
-```
+:::tip
+Run an OpenTelemetry Collector next to the application and point PAM at it on
+loopback. Let the collector own retries, sampling, and vendor credentials.
+:::
 
 ## Laravel Nightwatch
 
-Nightwatch runs as a dedicated managed process, never inside an HTTP worker:
+Nightwatch's agent is a long-running process; run it beside your workers, never
+inside one:
 
 ```bash
 pam composer require laravel/nightwatch
-export NIGHTWATCH_TOKEN=...
 pam artisan pam:nightwatch --install-process
-pam artisan pam:process up
 pam artisan pam:nightwatch
 ```
 
-The diagnostic verifies package discovery, the `nightwatch:agent` command,
-secret presence, and a separate process definition.
+`--install-process` adds this entry to `pam.processes.json`:
 
-Store `NIGHTWATCH_TOKEN` in the deployment secret store. Do not place it in a
-committed process manifest or image layer.
+```json
+"nightwatch": { "command": ["pam", "artisan", "nightwatch:agent"], "instances": 1 }
+```
 
-## What to alert on
+The check verifies the package is installed, the `nightwatch:agent` command
+exists, `NIGHTWATCH_TOKEN` is set, and the manifest has a `nightwatch` process.
+It exits `1` until all four pass. Keep the token in your secret store, not in a
+committed file.
 
-Start with:
+## What to Alert On
 
-- readiness loss and unexpected worker restarts;
-- HTTP error rate and p95/p99 latency;
-- event-loop lag and queue pressure;
-- worker RSS and PHP memory drift;
-- queue depth, age, failures, and retry growth;
-- trace export drops; and
-- generation changes that do not become ready.
-
-Structured access logs are useful for individual requests. Use metrics for
-aggregate traffic and sample high-volume access logs.
+- `/ready` failing, or `pam_cluster_ready` dropping to `0`;
+- HTTP error rate and p95/p99 from `pam_http_request_duration_seconds`;
+- `pam_event_loop_lag_max_seconds` growing;
+- `pam_process_resident_memory_bytes` climbing between recycles;
+- non-empty `stateViolations`;
+- queue age and failed jobs; and
+- a new worker generation that never becomes ready.

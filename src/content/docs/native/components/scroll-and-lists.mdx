@@ -1,5 +1,5 @@
 ---
-title: Scroll and lists
+title: Scroll and Lists
 description: Build native scrolling surfaces, recycled lists, grids, sections, pagination, snapping, and pull-to-refresh.
 ---
 
@@ -203,6 +203,103 @@ way, while `rowHeight` remains a compatibility alias.
 The list viewport and each recycled holder are hard native paint boundaries.
 Media cannot draw over headers, neighboring rows, or tab bars while scrolling.
 Inside the cell, component-level `overflow` still controls descendant clipping.
+
+## Data-driven lists
+
+For anything that can grow (a feed, a chat, search results), build rows from
+data with `VirtualizedList::of()`. The row closure runs only for rows that are
+on screen (plus a margin around them), never for the whole collection up front,
+like React Native's `FlatList` `data` + `renderItem` + `keyExtractor`:
+
+```php title="src/Screens/OrdersScreen.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Screens;
+
+use App\Components\OrderRow;
+use Pam\Native\Component;
+use Pam\Native\Element;
+use Pam\Native\Style;
+use Pam\Native\UI\Screen;
+use Pam\Native\UI\VirtualizedList;
+
+final class OrdersScreen extends Component
+{
+    /** @var list<array{id: int, title: string, total: string}> */
+    public array $orders = [];
+
+    public function render(): Element
+    {
+        return Screen::make(
+            VirtualizedList::of(
+                $this->orders,
+                fn (array $order) => new OrderRow($order['title'], $order['total']),
+                fn (array $order) => "order:{$order['id']}",
+            )
+                ->estimatedRowHeight(72)
+                ->prefetch(6)
+                ->contentContainerStyle(new Style(paddingVertical: 12))
+                ->onEndReached(fn () => $this->loadNextPage(), threshold: 0.4)
+                ->style(new Style(flexGrow: 1)),
+        )->style(new Style(flexGrow: 1));
+    }
+
+    public function loadNextPage(): void
+    {
+        // Append the next page to $this->orders.
+    }
+}
+```
+
+Keys default to the item's `key` or `id` (array key or public property), then
+to the index. Pass a key closure whenever items can be inserted, removed or
+reordered so row state and recycled views follow the right item.
+
+In Language 2 templates, every loop inside `VirtualizedList` or `VirtualGrid`
+must declare `p-key`; a missing, duplicate or non-scalar key is a compile error
+(`PAM2201`):
+
+```html
+<VirtualizedList estimatedRowHeight="72">
+    <OrderRow p-for="$order in $orders" p-key="$order->id" :order="$order" />
+</VirtualizedList>
+```
+
+### List window
+
+`windowSize($n)` (template `windowSize="5"`) keeps only the rows within
+`(n - 1) / 2` screens above and below the visible ones built and mounted. The
+others become placeholders with their last measured (or estimated) height, so
+the scroll position never jumps. Rows that leave the window unmount their
+components and lose local state, as in React Native. `5` suits tall media
+rows. Without `windowSize`, vertical lists of more than 96 rows are windowed
+automatically.
+
+```php
+VirtualizedList::of($posts, fn (array $post) => new PostCard($post))
+    ->estimatedRowHeight(600)
+    ->windowSize(5);
+```
+
+### Lean list rules
+
+- Never render a growing collection as a `Column` inside a `Scroll`: every row
+  stays mounted, measured and in memory. Use a recycled list.
+- Give rows an authored height, or a good `estimatedRowHeight`, so scrolling
+  never waits for measurement.
+- Keep `prefetch` small (it is capped at 32 rows); prefetching many rows of
+  media wastes memory and network.
+- Size every image in a row to its box
+  ([Images and cache](/native/components/images-and-cache/#size-images-to-their-box)).
+- Pause row video and animations that scroll out of view; autoplay only what
+  is visible.
+- Load pages on `onEndReached` instead of fetching everything at once.
+- Put the list's top and bottom spacing in `contentContainerStyle()`. It uses
+  native scroll insets (no extra wrapper or rows), and the last row still
+  ends above the navigation bar or home indicator; see
+  [Safe Areas](/native/safe-areas/#lists-and-scroll-views).
 
 ## Pull to refresh
 

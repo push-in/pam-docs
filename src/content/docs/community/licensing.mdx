@@ -1,46 +1,67 @@
 ---
 title: Licensing
-description: Understand the Apache 2.0 license used by PAM and its first-party ecosystem.
+description: PAM is free and open-source software under the Apache License 2.0. Here is what that lets you do.
 ---
 
-PAM, PAM Native, the first-party Composer packages, examples, and publication
-metadata are licensed under the **Apache License 2.0**. PAM Desktop keeps the
-license declared by its own repository.
+## Introduction
 
-The complete `LICENSE`, `NOTICE`, and third-party notice files shipped by each
-repository and release control. This page is a practical summary, not legal
-advice.
+PAM is free and open-source software licensed under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) (`Apache-2.0`).
+The same license covers the runtime, the native SDK, the official Composer
+packages, and the examples. This page explains the license in plain language; the
+[`LICENSE`](https://github.com/push-in/pam/blob/main/LICENSE) file in each
+repository contains the complete and controlling terms.
 
-## What Apache 2.0 permits
+:::note
+This page is a summary, not legal advice, and it does not replace the license.
+:::
 
-Subject to the license terms, you may:
+## What You May Do
 
-- use PAM for personal, internal, commercial, or public applications;
-- build and sell proprietary software with PAM;
-- modify and redistribute PAM;
-- create plugins, components, integrations, hosting, support, and training;
-- fork the project; and
-- include PAM in a larger product or service.
+The Apache License 2.0 lets you:
 
-There is no PAM revenue share, application royalty, company-size limit, or
-seat limit in Apache 2.0.
+- use PAM for personal, internal, academic, or commercial purposes;
+- build, operate, market, and sell proprietary or open-source applications with
+  PAM;
+- copy, modify, and distribute PAM in source or binary form;
+- create and distribute forks, competing runtimes, plugins, integrations, and
+  developer tools;
+- offer paid hosting, consulting, support, training, or other services.
 
-## Your obligations
+There is no revenue, company-size, seat, or field-of-use limit.
 
-When you redistribute PAM or a derivative containing PAM code, preserve the
-license and required notices, mark significant modifications, and follow the
-Apache 2.0 patent and attribution terms. Third-party dependencies retain their
-own licenses.
+## Conditions
 
-Application code authored against PAM's public APIs belongs to its author and
-may use different terms. Generated starter code should retain any notices that
-the generated files or their source package explicitly require.
+When you redistribute PAM or a modified version, you must:
 
-## Older releases
+- include a copy of the Apache License 2.0;
+- keep the applicable copyright, patent, trademark, and attribution notices;
+- mark the files you changed;
+- preserve the applicable notices of the `NOTICE` file, which for the runtime
+  reads:
 
-Licenses are granted per released copy. A later license change does not revoke
-terms already received with an older release. Consult the `LICENSE` distributed
-with the exact version you use.
+```text title="NOTICE"
+PAM
+Copyright 2026 Pushin
 
-For unusual redistribution, trademark, or patent questions, rely on the
-controlling license text and obtain qualified legal advice.
+This product includes software developed by Pushin and PAM contributors.
+```
+
+## Patents and Trademarks
+
+The license includes an express patent grant from contributors. It does not grant
+rights to the Pushin or PAM trademarks beyond reasonable use to describe where the
+software comes from.
+
+## Earlier Releases and Third-Party Software
+
+PAM adopted Apache-2.0 in release 1.0.0. Copies received earlier under another
+license keep the rights that license granted.
+
+Third-party dependencies and the components bundled in PAM's runtime archives,
+such as PHP and its extensions, remain under their own licenses.
+
+## Contributions
+
+By contributing to PAM, you agree that your contribution is licensed under
+Apache-2.0. See the [Contribution Guide](/community/contributing/).

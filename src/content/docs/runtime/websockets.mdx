@@ -1,72 +1,259 @@
 ---
 title: WebSockets
-description: Serve RFC 6455 connections, rooms, acknowledgements, and distributed adapters.
+description: Serve RFC 6455 WebSockets from the same PAM listener as HTTP, with events, rooms, acknowledgements, authentication and cross-worker adapters.
 ---
 
-PAM's WebSocket transport shares the native listener with HTTP. The optional `pushinbr/pam-socket` package adds event-oriented APIs, authentication, rooms, broadcasts, acknowledgements, adapters, and session resume support.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Create a realtime project
+## Introduction
+
+PAM serves WebSockets from the same port as your HTTP application. The Rust layer accepts the upgrade at `/ws`, keeps the connection alive with heartbeats, applies limits and compression, and calls your PHP handlers only when something happens: a client connects, sends an event, sends binary data or leaves.
+
+The API is event-oriented. Clients send JSON objects with an `event` name and `data`; you register a handler per event, reply with `emit()`, group sockets into rooms, and confirm messages with acknowledgements.
+
+:::caution[Not Socket.IO]
+PAM speaks standard RFC 6455 WebSockets with a small JSON envelope. It is **not** wire-compatible with Engine.IO or Socket.IO clients; use the browser's `WebSocket` (or any RFC 6455 client) instead.
+:::
+
+## Getting Started
+
+The fastest way to start is a project with socket support:
 
 ```bash
-pam init realtime-api --template http --socket
+pam init realtime-api --template api --socket
 cd realtime-api
 pam dev index.php
 ```
 
-Or add the package to an existing project:
+Or add the package to an existing application:
 
 ```bash
 pam composer require pushinbr/pam-socket
 ```
 
+`pushinbr/pam-socket` provides `Pam\Socket\Server`, a thin wrapper that checks the runtime supports WebSockets and forwards to the built-in `Pam\WS\Server`. Both expose the same methods, so you can also use the runtime class directly:
+
+<Tabs>
+<TabItem label="pam-socket">
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\WS\Socket;
+
+/** @var \Nimbus\App $app */
+$app = require __DIR__ . '/bootstrap/app.php';
+
+$socket = \Pam\Socket\Server::create();
+$socket->on('connection', static function (Socket $client): void {
+    $client->emit('welcome', ['message' => 'Connected to Pam Socket']);
+});
+
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+</TabItem>
+<TabItem label="Runtime only">
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+use Pam\WS\Server as Sockets;
+use Pam\WS\Socket;
+
+$io = new Sockets();
+$io->on('connection', static function (Socket $client): void {
+    $client->emit('welcome', ['message' => 'Connected']);
+});
+
+Server::create(static fn (Request $request, Response $response): Response => $response->send('ok'))
+    ->listen(3000, '127.0.0.1');
+```
+
+</TabItem>
+</Tabs>
+
+Register socket handlers before `listen()`. Clients connect to `ws://host:port/ws` (or `wss://` behind TLS).
+
+## The Wire Format
+
+Clients send UTF-8 JSON text frames:
+
+```json
+{"event": "chat", "data": {"text": "hi"}, "id": 7}
+```
+
+`event` is required, `data` is optional and `id` (a string or integer) asks for an acknowledgement. The server sends events as `{"event": ..., "data": ...}` and acknowledgements as `{"ack": "<id>", "data": ...}`.
+
+## Events, Rooms and Acknowledgements
+
+A complete chat server:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+use Pam\WS\Acknowledgement;
+use Pam\WS\Server as Sockets;
+use Pam\WS\Socket;
+
+$io = new Sockets();
+
+$io->auth(static function (array $context): bool {
+    parse_str($context['query'], $query);
+
+    return hash_equals('secret-token', (string) ($query['token'] ?? ''));
+});
+
+$io->on('connection', static function (Socket $socket, array $context) use ($io): void {
+    $socket->join('lobby');
+    $socket->emit('welcome', ['id' => $socket->id]);
+
+    $socket->on('chat', static function (mixed $data, Acknowledgement $ack) use ($io): void {
+        $io->to('lobby')->emit('chat', ['text' => (string) ($data['text'] ?? '')]);
+        $ack->send(['stored' => true]);
+    });
+
+    $socket->on('disconnect', static function () use ($socket): void {
+        error_log("socket {$socket->id} left");
+    });
+});
+
+Server::create(static fn (Request $request, Response $response): Response => $response->send('ok'))
+    ->listen(3000, '127.0.0.1');
+```
+
+```js title="public/chat.js"
+const ws = new WebSocket('ws://127.0.0.1:3000/ws?token=secret-token');
+ws.onopen = () => ws.send(JSON.stringify({ event: 'chat', data: { text: 'hi' }, id: 7 }));
+ws.onmessage = (message) => console.log(message.data);
+```
+
+The client receives:
+
+```text
+{"event":"welcome","data":{"id":"socket-1"}}
+{"event":"chat","data":{"text":"hi"}}
+{"ack":"7","data":{"stored":true}}
+```
+
+### Server Methods
+
+| Method | Description |
+| --- | --- |
+| `on('connection', fn (Socket $socket, array $context))` | The only server-level event. `$context` holds `headers`, `query`, `path`, `sessionId` and, when resume is enabled, `resumeToken`. |
+| `emit($event, $data = null)` | Broadcast to every connected socket |
+| `to($room)->emit($event, $data = null)` | Send to every socket in a room |
+| `auth(callable $authenticator)` | Accept or reject a connection before `connection` runs |
+| `adapter(Adapter $adapter)` | Share broadcasts across workers (see [Adapters](#scaling-across-workers)) |
+
+### Socket Methods
+
+| Method | Description |
+| --- | --- |
+| `$socket->id` | Server-assigned socket ID |
+| `on($event, $handler)` | Handle a client event. Handlers receive `(mixed $data, Acknowledgement $ack)`. Two names are special: `binary` receives the raw bytes of a binary frame, and `disconnect` runs (with no arguments) when the socket closes. |
+| `emit($event, $data = null)` | Send an event to this socket |
+| `emitBinary(string $data)` | Send a binary frame |
+| `join($room)` / `leave($room)` | Manage room membership |
+| `close($reason = 'closed by application')` | Close the connection |
+
+`Acknowledgement::send($data = null)` replies once; further calls, or calls for a message without an `id`, do nothing.
+
+If a handler throws, PAM logs the exception and sends the client an `error` event with the message `The WebSocket event failed.` (or the real message when `exposeErrors` is on). An event with no registered handler is reported the same way.
+
+## Authentication
+
+The authenticator receives the connection context and returns `true` to accept or `false` to close the socket with `authentication rejected`. It runs before your `connection` handler, so a rejected client never reaches your event handlers.
+
 ```php
-use Pam\Socket\Server;
+$io->auth(static function (array $context) use ($tokens): bool {
+    $header = $context['headers']['authorization'] ?? '';
 
-$io = Server::create();
-
-$io->on('connection', static function ($socket): void {
-    $socket->emit('ready', ['connected' => true]);
+    return str_starts_with($header, 'Bearer ')
+        && $tokens->isValid(substr($header, 7));
 });
 ```
 
-## Protocol compatibility
+Browsers cannot set custom headers on a WebSocket, so browser clients usually pass a short-lived token in the query string or rely on a session cookie (available in `$context['headers']['cookie']`).
 
-PAM uses standard RFC 6455 WebSockets. It is **not** wire-compatible with Engine.IO or Socket.IO clients. A Socket.IO client cannot connect by changing only the URL.
+### Origin Checks
 
-## Authenticate before handlers
+A browser on another site could otherwise open a socket carrying your user's cookies. PAM rejects an upgrade with `403` when the `Origin` header is neither the request's own host nor listed in `websocketOrigins` (when that list is empty, `corsOrigins` is used). Clients that send no `Origin` (servers, mobile apps) are not affected.
 
-Authenticate the connection before registering privileged event handlers or joining rooms. CORS is not authentication, and browser origin checks do not protect non-browser clients.
+```php
+$server->listen(3000, '0.0.0.0', [
+    'websocketOrigins' => ['https://app.example.com'],
+]);
+```
 
-Treat event names and payloads as an external API:
+`PAM_WEBSOCKET_ORIGINS` (comma separated), when set, takes precedence over the option, so you can change the list without touching code. `*` allows any origin. Origin checks are not authentication: always authenticate as well.
 
-- validate every payload;
-- authorize room membership and target resources;
-- bound message size and event rate;
-- avoid exposing internal exception details; and
-- use integer-backed enums for coded variants in public contracts.
+## Scaling Across Workers
 
-## Rooms and broadcasts
+Rooms and broadcasts live in each worker's memory. With [`pam start --workers N`](/operations/clustering/), a client connected to worker 1 does not see a broadcast emitted on worker 2 unless you install an adapter that relays messages:
 
-Rooms organize sockets inside a process. With several workers or nodes, use a Redis Streams or NATS adapter so membership and broadcasts cross process boundaries.
+| Adapter | Constructor (main arguments) | Notes |
+| --- | --- | --- |
+| `Pam\WS\InMemoryAdapter` | `capacity: 10_000` | Single process; useful in tests |
+| `Pam\WS\RedisStreamsAdapter` | `host`, `port: 6379`, `stream: 'pam:ws'`, `password`, `database`, `tls`, `maxStreamLength: 100_000` | Requires the `redis` PHP extension |
+| `Pam\WS\NatsAdapter` | `host`, `port: 4222`, `subject: 'pam.ws'`, `token`, `username`, `password`, `tls` | Speaks the NATS protocol directly |
 
-An in-memory room is not a durable message queue. Persist domain events separately when delivery must survive process failure or client disconnection.
+```php
+use Pam\WS\NatsAdapter;
 
-## Acknowledgements
+$io->adapter(new NatsAdapter(host: 'nats.internal', subject: 'acme.ws'));
+```
 
-Acknowledgements confirm application-level handling, not durable exactly-once delivery. Design idempotent event handlers and use a domain identifier when retrying a meaningful operation.
+You can implement `Pam\WS\Adapter` yourself: it has `publish(string $channel, string $payload): void` and `poll(): iterable`.
 
-## Resume support
+An adapter relays live messages. It is not a durable queue: messages sent while a worker is down, or before a client reconnects, are lost. Persist events that must not be missed.
 
-PAM can issue a signed `sessionId` and `resumeToken`. Configure `websocketResumeSecret` through a secret manager with at least 32 bytes.
+## Resuming Sessions
 
-Rotating the secret invalidates existing resume tokens. A resumed transport cannot recover events that were never persisted; use an application event log when missed events must be replayed.
+When you set `websocketResumeSecret` (at least 32 bytes, from a secret manager), PAM signs each connection's session ID and passes `sessionId` and `resumeToken` in the connection context. A client that reconnects with `?sessionId=...&resumeToken=...` keeps its socket ID; an invalid pair is refused with `401`. Tokens expire after `websocketResumeTtlSeconds` (86400 by default), and rotating the secret invalidates them all.
 
-## Backpressure and limits
+Resuming restores the identity, not missed messages. Replay those from your own event log.
 
-Configure maximum message size, queue capacity, timeouts, and connection count. Observe WebSocket connections, messages, queue pressure, and event-loop lag through PAM metrics.
+## Limits and Options
 
-During a generational reload, old connections drain or close with the old generation. Clients must reconnect and resend resume credentials. Domain events that require guarantees need persistence and acknowledgement above the socket layer.
+All options go in the `listen()` options array:
 
-:::note[Laravel callbacks share the Laravel execution slot]
-In a Laravel host, Socket callbacks and HTTP requests share the enforced one-at-a-time worker slot. Increase the worker count for concurrency.
+| Option | Default | Description |
+| --- | --- | --- |
+| `websocketMaxConnections` | `10000` | Connections per worker; extra upgrades get `503` |
+| `websocketMaxMessageBytes` | `1048576` | Largest inbound message |
+| `websocketQueueCapacity` | `256` | Outbound messages buffered per socket |
+| `websocketHeartbeatMs` | `15000` | Ping interval |
+| `websocketTimeoutMs` | `45000` | Close a connection that stops answering |
+| `websocketCompression` | `true` | permessage-deflate |
+| `websocketOrigins` | `[]` | Allowed browser origins (see above) |
+| `websocketResumeSecret` | none | Enables signed session resume |
+| `websocketResumeTtlSeconds` | `86400` | Resume token lifetime |
+
+Watch `pam_websocket_connections`, `pam_websocket_messages_total` and `pam_websocket_backpressure_total` in [`/metrics`](/runtime/observability/#prometheus-metrics).
+
+## Reloads and Deploys
+
+During a zero-downtime reload, old workers drain and their sockets close. Clients must reconnect (with resume credentials if you use them). Design handlers to be idempotent and use a domain identifier when a retried event must not be applied twice.
+
+:::note[Laravel]
+In a Laravel host, socket callbacks and HTTP requests share the one-request-at-a-time Laravel slot of each worker. Add workers for more concurrency.
 :::
+
+## Next Steps
+
+- [Streams & SSE](/runtime/streams/): one-way server push over plain HTTP.
+- [Production](/runtime/production/): proxies, TLS and limits.
+- [`pushinbr/pam-socket`](/packages/socket/): the package reference.

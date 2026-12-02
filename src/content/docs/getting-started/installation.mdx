@@ -1,79 +1,257 @@
 ---
-title: Install PAM
-description: Install the single PAM CLI before creating server, Laravel, native, or desktop projects.
+title: Installation
+description: Install the pam command on Linux, macOS or Windows (WSL 2), verify it with pam doctor, and keep it up to date.
 ---
 
-Every PAM product starts with the `pam` command. Install the CLI first; it then
-manages the private PHP runtime, verified Composer toolchain, project creation,
-development, diagnostics, generators, native hosts, and release builds.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-PAM 2.2.4 ships prebuilt Linux and macOS releases for x86_64 and ARM64. Linux
-archives target glibc 2.35 or newer. The Apple Silicon archive also includes
-the verified iOS PHP and engine XCFrameworks.
+## Introduction
 
-## Install a release
+Every PAM project starts with one command: `pam`. You install it once per machine, and it brings everything a PHP application needs to run: a private PHP 8.5 build with the Embed SAPI, a curated set of extensions, its own `php.ini`, and a verified Composer toolchain. You do **not** need a system PHP, a global Composer, PHP-FPM, Rust or PHP development headers.
+
+After installation the same `pam` command creates projects, runs the development server, executes tests, builds production bundles and supervises workers.
+
+## Requirements
+
+Official releases are prebuilt for these hosts:
+
+| Host | Architecture | Notes |
+| --- | --- | --- |
+| Linux | x86_64, ARM64 | Built on Ubuntu 22.04, so glibc 2.35 or newer is required. |
+| macOS | Apple Silicon (arm64), Intel (x86_64) | The Apple Silicon archive also carries the iOS PHP runtimes. |
+| Windows | x86_64 via WSL 2 | There is no native Windows server runtime; use the Linux build inside WSL 2. |
+
+The installer itself only needs standard tools that every supported system ships: `curl`, `tar`, `sha256sum` (Linux) or `shasum` (macOS), `awk`, `sed` and `find`.
+
+## Installing PAM
+
+<Tabs>
+<TabItem label="Linux">
 
 ```bash
-curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
-  --output pam-install.sh \
-  https://github.com/push-in/pam/releases/latest/download/install.sh
+curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+```
 
-sh pam-install.sh
-rm pam-install.sh
+The installer detects `x86_64` or `aarch64`, downloads the matching archive and installs it without root.
 
+</TabItem>
+<TabItem label="macOS">
+
+```bash
+curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+```
+
+The same script detects Apple Silicon or Intel. If you have a checkout of the PAM repository, `./install-macos.sh` runs the same installer and refuses to run on anything other than macOS.
+
+</TabItem>
+<TabItem label="Windows (WSL 2)">
+
+Open your WSL 2 distribution (Ubuntu 22.04 or newer) and run the Linux installer there:
+
+```bash
+curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+```
+
+Keep your projects inside the Linux file system (for example `~/code`), not under `/mnt/c`, so file watching in `pam dev` and Composer stay fast.
+
+</TabItem>
+</Tabs>
+
+When it finishes, the installer prints the installed version and the release directory:
+
+```text
+pam 2.2.27
+PAM installed at /home/alice/.local/share/pam/v2.2.27-linux-x86_64
+```
+
+If the script also prints `Add /home/alice/.local/bin to PATH`, add that directory to your shell profile and open a new terminal:
+
+```bash title="~/.bashrc"
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+Then confirm the command works:
+
+```bash
 pam --version
 pam doctor
 ```
 
-The installer verifies the release SHA-256, rejects unsafe archive paths, and installs without root under `~/.local`.
+:::note[There is no php on your PATH]
+PAM does not install a `php` executable. Run scripts with `pam script.php`, one-liners with `pam -r 'echo PHP_VERSION;'` and Composer with `pam composer ...`. Package commands run as `pam <command>`.
+:::
 
-The `latest` URL follows the current public tag. Pin a release in CI or a
-reproducible image:
+### Where Files Go
 
-```text
-https://github.com/push-in/pam/releases/download/v2.2.4/install.sh
+The installer follows the XDG base directories and never writes outside your home directory:
+
+| Path | Contents |
+| --- | --- |
+| `~/.local/share/pam/vX.Y.Z-<target>/` | One directory per installed release: `bin/`, `lib/` (PHP and its shared libraries), `lib/php/extensions/`, `etc/php.ini`, `etc/conf.d/`. |
+| `~/.local/bin/pam` | A symlink to the active release's `bin/pam-run` launcher. |
+| `~/.cache/pam/` | The verified Composer PHAR and other caches. |
+| `~/.local/state/pam/` | Process-manager state and logs, created the first time you use `pam up`. |
+
+After a successful install PAM keeps the active release plus the two newest previous releases, so you can roll back, and removes older ones for the same platform.
+
+### Installer Options
+
+The installer accepts a release tag as its only argument and reads a few environment variables:
+
+| Variable | Purpose |
+| --- | --- |
+| `PAM_VERSION` | Release tag to install, such as `v2.2.27`. Defaults to the latest GitHub release. |
+| `PAM_INSTALL_DIR` | Directory that holds the versioned release directories. Defaults to `$XDG_DATA_HOME/pam` or `~/.local/share/pam`. |
+| `PAM_BIN_DIR` | Directory for the `pam` symlink. Defaults to `$XDG_BIN_HOME` or `~/.local/bin`. |
+| `PAM_RELEASE_BASE_URL` | Alternate download base for a controlled mirror. |
+
+Pin an exact version in CI and container builds so every run installs the same bits:
+
+```bash
+curl -fsSL https://github.com/push-in/pam/releases/download/v2.2.27/install.sh \
+  | PAM_VERSION=v2.2.27 sh
 ```
 
-An official bundle includes:
+Print the built-in help with `sh install.sh --help`.
 
-- the PAM binary;
-- its exact private PHP Embed library;
-- a reviewed set of common PHP extensions;
-- an isolated PHP INI tree; and
-- the non-system shared libraries required by the runtime.
+### What the Installer Verifies
 
-You do **not** need a system PHP installation, global Composer, Rust, PHP development headers, or an FPM service to use an official release.
+You can pipe the installer into `sh` because it is defensive by design:
 
-Inside an Android project, `pam doctor --fix` downloads the attested Android
-bundle, verifies its SHA-256, and installs the PHP 8.4/8.5 runtimes and prebuilt
-ARM64/x86_64 native engines. Rust is only required when rebuilding the engine
-itself.
+- downloads are HTTPS-only and size-bounded (1 MiB metadata, 16 KiB checksum, 1 GiB archive);
+- the archive must match the single SHA-256 entry published next to it;
+- extraction rejects paths outside the archive root, links, special files and archives that expand past 4 GiB or 100,000 entries;
+- the new runtime must report exactly the requested version before the `pam` symlink is switched, and the switch is an atomic rename.
 
-## Platform support
+## Verifying Your Machine With `pam doctor`
 
-| Target | Current support |
+`pam doctor` checks the embedded PHP, its `php.ini`, the loaded extensions and, inside a project, Composer's autoloader and platform requirements:
+
+```bash
+pam doctor
+```
+
+```text
+PAM / SYSTEM DIAGNOSTICS
+────────────────────────────────────────────────────────────
+● [ok] PHP Embed version: 8.5.13
+◆ [info] Embed SAPI: embed
+◆ [info] Zend Engine: 4.5.13
+◆ [info] Embed php.ini: /home/alice/.local/share/pam/v2.2.27-linux-x86_64/etc/php.ini
+◆ [info] Embed scanned INI files: 38
+◆ [info] Xdebug=false · OPcache=true
+```
+
+Useful options:
+
+| Option | Effect |
 | --- | --- |
-| Linux server, x86_64 | Available; glibc 2.35+ |
-| Linux server, ARM64 | Available; glibc 2.35+ |
-| macOS CLI, Apple Silicon | Available; includes iOS runtimes |
-| macOS CLI, Intel | Available; verified PHP 8.4/8.5 macOS runtime |
-| Android native | API 26–36 |
-| iOS native | Generated UIKit host; PHP 8.4/8.5 simulator certification; signed IPA tooling |
-| Linux desktop | Experimental bundle and Debian package |
-| macOS desktop | Planned |
-| Windows desktop | Planned |
+| `--fix` | Apply safe repairs after a dependency preflight (for example, install the Android runtimes in a PAM Native project). |
+| `--ci` | Disable interactive and colored output for automation. |
+| `--json` | Emit a stable, structured report. |
+| `--schema` | Print the JSON Schema of that report. |
+| `--validate FILE` | Validate a saved report offline. |
 
-## Build the runtime from source
+Pass a directory to check another project: `pam doctor ../billing-api --ci`.
 
-Runtime contributors need Rust 1.88 or newer, a C toolchain, PHP 8.5 development
-headers, and the matching Embed library. End users do not need this toolchain.
+:::tip
+Run `pam doctor` after every dependency change and before every release. In CI, prefer `pam doctor --ci` or `pam doctor --json` and rely on the exit code.
+:::
+
+## Updating PAM
+
+`pam self-update` installs a newer release, but only one that is signed by PAM's pinned distribution key and built for your exact platform:
+
+```bash
+pam self-update --check   # verify and report a newer release, change nothing
+pam self-update           # install the latest authorized release
+pam self-update v2.2.27   # install one exact version
+```
+
+Downgrades are refused unless you name the version and opt in explicitly:
+
+```bash
+pam self-update v2.2.26 --allow-downgrade
+```
+
+Re-running the installer script also works and is the simplest way to update inside container builds.
+
+## Choosing the PHP Version
+
+Each PAM release embeds exactly one PHP build for the server runtime. PAM 2.2.27 ships **PHP 8.5.13**, and new projects require `php: ^8.5`. To move to a newer PHP patch release, update PAM; there is no separate PHP to manage.
+
+```bash
+pam -r 'echo PHP_VERSION, PHP_EOL;'
+```
+
+PAM Native and PAM Desktop builds pick their PHP runtime from a versioned catalog instead. See the [PHP Runtime Manager](/runtime/php-runtime-manager/) for `pam mobile runtime:use` and runtime locks.
+
+## Running PAM in Docker
+
+Server applications usually ship as a container. The official Nimbus skeleton includes a production `Dockerfile` that installs a pinned, checksum-verified PAM release into a distroless image:
+
+```dockerfile title="Dockerfile (excerpt)"
+ARG PAM_VERSION=v2.2.26
+
+FROM debian:bookworm-slim AS pam
+ARG PAM_VERSION
+ARG TARGETARCH
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+        amd64) target=linux-x86_64 ;; \
+        arm64) target=linux-aarch64 ;; \
+    esac; \
+    archive="pam-${PAM_VERSION}-${target}.tar.gz"; \
+    base="https://github.com/push-in/pam/releases/download/${PAM_VERSION}"; \
+    cd /tmp; \
+    curl --proto '=https' --tlsv1.2 -fsSLO "${base}/${archive}"; \
+    curl --proto '=https' --tlsv1.2 -fsSLO "${base}/${archive}.sha256"; \
+    sha256sum -c "${archive}.sha256"; \
+    mkdir -p /opt/pam; \
+    tar --no-same-owner -xzf "${archive}" -C /opt/pam --strip-components=1; \
+    /opt/pam/bin/pam --version
+```
+
+When you call the `pam` binary directly (without the `pam-run` launcher), export the same variables the launcher sets so PHP finds its extensions and `php.ini`:
+
+```dockerfile
+ENV PAM_HOME=/opt/pam/share/pam \
+    PAM_EXTENSION_DIR=/opt/pam/lib/php/extensions \
+    PHPRC=/opt/pam/etc/php.ini \
+    PHP_INI_SCAN_DIR=/opt/pam/etc/conf.d \
+    PATH=/opt/pam/bin:$PATH
+```
+
+A ready-made image of the skeleton is published as `ghcr.io/push-in/nimbus-skeleton` for amd64 and arm64 on every release. The [Deployment](/getting-started/deployment/) guide walks through the full image and the Helm chart.
+
+## Uninstalling
+
+Remove the symlink and the release directories. Delete the cache and process-manager state too if you no longer need them:
+
+```bash
+pam ps                      # make sure no managed application is still running
+rm ~/.local/bin/pam
+rm -rf ~/.local/share/pam ~/.cache/pam ~/.local/state/pam
+```
+
+If you installed with `PAM_INSTALL_DIR` or `PAM_BIN_DIR`, remove those directories instead.
+
+## Building From Source
+
+Only runtime contributors need this. You need Rust 1.88 or newer, a C toolchain, and PHP 8.5 development headers plus the Embed library:
 
 ```bash
 sudo apt-get install -y build-essential php8.5-dev libphp8.5-embed
 cargo build --locked --release
 ```
 
-Use `PHP_CONFIG` and `PAM_PHP_LIB_DIR` when working with a custom build toolchain. These are build-time settings, not end-user requirements.
+The repository's own `Dockerfile` builds the same way on Debian bookworm. See the [Contribution Guide](/community/contributing/) for the full workflow.
 
-See [release 2.2.4](../../project/release-2-2-4/) for the exact artifacts,
-clean-project evidence, verification commands, and public package records.
+## Next Steps
+
+- [Your First Application](/getting-started/first-app/): create, run, test and build an API.
+- [Configuration](/getting-started/configuration/): environment variables, `pam.json`, `php.ini` and extensions.
+- [The PAM CLI](/getting-started/cli/): a tour of every command group.

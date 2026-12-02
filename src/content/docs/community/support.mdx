@@ -1,0 +1,76 @@
+---
+title: Support
+description: Where to ask questions, where to report bugs, and what to include so someone can help you quickly.
+---
+
+## Introduction
+
+PAM's community support happens on GitHub. Use the channel that matches your
+question, include the diagnostics below, and you will usually get a useful answer
+much faster.
+
+| You want to… | Go to |
+| --- | --- |
+| Ask about installation, architecture, or usage | [GitHub Discussions](https://github.com/push-in/pam/discussions) |
+| Report a reproducible defect or compatibility gap | [GitHub Issues](https://github.com/push-in/pam/issues) |
+| Report a security vulnerability | [Private advisory](https://github.com/push-in/pam/security/advisories/new), see the [Security Policy](/community/security/) |
+| Fix or improve the documentation | [Writing Documentation](/community/documentation/) |
+
+:::note
+Community support is best-effort and does not come with a service-level
+agreement.
+:::
+
+## Before You Ask
+
+Many problems are solved by the built-in doctor. Run it in your project
+directory first:
+
+```bash
+pam --version
+pam doctor
+```
+
+`pam doctor` validates PHP Embed, its INI files, the Composer autoloader, and
+Composer's platform check inside PAM, and compares against a host PHP CLI when
+one exists. It can repair common problems for you:
+
+```bash
+pam doctor --fix
+```
+
+Also search existing issues and discussions, and check the
+[Upgrade Guide](/project/upgrade/) if the problem started after an update.
+
+## What to Include
+
+A good question or report contains:
+
+- the operating system and CPU architecture;
+- PAM, PHP, and, when relevant, Laravel and Octane versions;
+- the smallest reproduction you can make;
+- what you expected, and what happened instead;
+- sanitized logs.
+
+### Creating a Support Report
+
+`pam support` collects a bounded, redacted report for you. It does not collect
+file contents, environment variables, or network data, and it redacts paths:
+
+```bash
+pam support --output pam-support.json
+```
+
+With `--output`, the file is written once with private permissions; without it,
+the report goes to standard output. Read the file before you attach it.
+
+:::caution
+Remove tokens, credentials, cookies, private URLs, and application data from
+everything you post. Security vulnerabilities must never be disclosed in issues
+or discussions.
+:::
+
+## Next Steps
+
+- [Contribution Guide](/community/contributing/)
+- [Code of Conduct](/community/code-of-conduct/)

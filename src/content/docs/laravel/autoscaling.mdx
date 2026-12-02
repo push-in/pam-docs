@@ -1,84 +1,108 @@
 ---
 title: Autoscaling
-description: Scale HTTP workers and independent Laravel process roles without mixing their lifecycle boundaries.
+description: Scale HTTP workers and queue processes for a Laravel application on PAM, manually or from CPU and p95 latency metrics.
 ---
 
-PAM has two independent scaling boundaries:
+## Introduction
 
-- `pam start pam.php --workers N` owns isolated HTTP workers behind one
-  listener; and
-- `pam.processes.json` owns queue, scheduler, Nightwatch, Horizon, and custom
-  process instances.
+A Laravel application on PAM has two independent things to scale:
 
-Do not scale a queue consumer by increasing HTTP workers, and do not run queue
-work inside a request.
+| What | Scaled with | Unit |
+| --- | --- | --- |
+| HTTP concurrency | `pam start pam.php --workers N`, replicas, or servers | Workers (one Laravel request each) |
+| Background work | `pam.processes.json`, `pam:process scale`, `pam:autoscale` | Process instances (queue workers, Horizon, custom daemons) |
 
-## Estimate initial capacity
+Do not add HTTP workers to drain a queue, and never process a queue inside a
+request.
+
+## Scaling HTTP Workers
+
+On one server, change `--workers` and reload:
 
 ```bash
-pam artisan pam:capacity --memory-mb=2048 --worker-mb=110
+pam start pam.php --workers 12 --admin-address 127.0.0.1:3010
 ```
 
-Treat the result as a starting estimate. Final capacity depends on p95/p99
-latency, database connections, downstream rate limits, worker RSS after warm-up,
-and the blocking behavior of Composer packages.
+Size it with [Performance Tuning](/laravel/performance/#choosing-the-worker-count).
+Across servers, put several PAM instances behind a load balancer that checks
+each instance's `/ready`, and add instances when CPU or p95 latency stays high.
+On PAM Cloud:
 
-## Reconcile a managed process
+```bash
+pam artisan pam:remote scale production --process=http --instances=8
+```
+
+## Scaling Queue Workers Manually
+
+```bash
+pam artisan pam:process scale queue 4
+pam artisan pam:process status
+```
+
+The override is saved in `storage/pam/processes/scale.json` and survives
+restarts of the manifest. Instances are limited to `1..128`.
+
+## Scaling From Metrics
+
+`pam:autoscale` compares CPU and p95 latency with your targets and scales a
+manifest process:
 
 ```bash
 pam artisan pam:autoscale queue --cpu=80 --p95=400
 ```
 
-Configure bounds and targets:
+```text
+queue desired instances: 2
+```
+
+The rules:
+
+- **Scale up** by `max(1, ceil(current × 25%))` when CPU is above
+  `PAM_AUTOSCALE_TARGET_CPU` **or** p95 is above `PAM_AUTOSCALE_TARGET_P95_MS`.
+- **Scale down** by one instance when CPU **and** p95 are both below half of
+  their targets.
+- Stay within `PAM_AUTOSCALE_MIN..PAM_AUTOSCALE_MAX` (and never above `128`).
+- Wait `PAM_AUTOSCALE_COOLDOWN` seconds between changes to the same process;
+  the last change is recorded in `storage/pam/processes/autoscale.json`.
 
 ```dotenv
 PAM_AUTOSCALE_MIN=1
 PAM_AUTOSCALE_MAX=16
-PAM_AUTOSCALE_TARGET_CPU=80
-PAM_AUTOSCALE_TARGET_P95_MS=400
+PAM_AUTOSCALE_TARGET_CPU=65
+PAM_AUTOSCALE_TARGET_P95_MS=250
 PAM_AUTOSCALE_COOLDOWN=60
 ```
 
-PAM scales up by 25% when CPU exceeds its target or p95 latency exceeds its
-target. It scales down by one instance only when both values are below half
-their target. Bounds and cooldown prevent runaway growth and rapid oscillation.
+Scaling restarts the process with the new instance count, so queue workers
+must handle `SIGTERM` gracefully (Laravel's workers finish the current job).
 
-## Continuous metrics
+### Continuous Reconciliation
 
-Point the reconciler at a trusted JSON endpoint:
+Point the command at an endpoint that returns the current numbers:
 
 ```dotenv
-PAM_AUTOSCALE_METRICS_URL=https://metrics.internal/pam/capacity
-PAM_AUTOSCALE_METRICS_TOKEN=...
+PAM_AUTOSCALE_METRICS_URL=https://metrics.example.com/pam/queue-capacity
+PAM_AUTOSCALE_METRICS_TOKEN=your-token
 ```
 
-The response must contain numeric `cpuPercent` and `p95Milliseconds`. `--watch`
-is rejected without a live metrics endpoint:
+```json title="Expected response"
+{ "cpuPercent": 72.5, "p95Milliseconds": 310 }
+```
 
 ```bash
-pam artisan pam:autoscale queue --watch
+pam artisan pam:autoscale queue --watch --interval=30
 ```
 
-Authenticate the endpoint, keep the payload bounded, and make stale or invalid
-metrics fail safely.
+- The URL must be HTTPS, or HTTP on `127.0.0.1`, `localhost`, or `::1`.
+- The token is sent as `Authorization: Bearer …`.
+- `--interval` is clamped to `5..300` seconds (default `15`).
+- `--watch` without a metrics URL is rejected; any fetch error stops the
+  command with exit code `1`, so run it under a supervisor that restarts it.
 
-## Remote HTTP scaling
+## Guardrails
 
-Use PAM Cloud for the HTTP or remote process plane:
-
-```bash
-pam artisan pam:remote scale production --process=http --instances=8
-pam artisan pam:remote scale production --process=queue --instances=12
-```
-
-Scale accepts `1..128` instances.
-
-## Operational guardrails
-
-- Cap database and Redis connections before raising worker count.
-- Alert on queue age, not only queue depth.
-- Use job idempotency and bounded retries.
-- Respect external API concurrency and rate limits.
-- Keep scheduler singleton behavior explicit.
-- Run a load step after scale-up before admitting full traffic.
-- Record why a scaling decision happened and its previous/next instance count.
+- Cap database and Redis connections before you raise instance counts.
+- Alert on queue **age**, not only depth.
+- Make jobs idempotent and bound their retries.
+- Respect third-party API rate limits; more workers can mean more `429`s.
+- Keep the scheduler at exactly one instance.

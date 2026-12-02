@@ -1,44 +1,109 @@
 ---
-title: Choose a target
-description: Pick the PAM runtime surface that matches the application you want to build.
+title: Choose a Target
+description: Pick the pam init template that matches what you are building - an HTTP service, a web app, Laravel, a mobile app, a desktop app or a product workspace.
 ---
 
-PAM uses the same persistent PHP foundation across several application targets, but each target has a different maturity and deployment model.
+## Introduction
 
-Whichever target you choose, the thesis is the same: PHP should be allowed to
-own complete applications while purpose-built Rust and native layers handle
-the boundaries that demand them. Choose by product need and verified maturity,
-not by fear that PHP can only live behind a request-response server.
+PAM keeps PHP in memory, and that foundation powers several kinds of applications: HTTP APIs and web apps, Laravel, native mobile apps and native desktop apps. They share the same `pam` command and the same PHP 8.5 runtime, but each target has its own template, its own development loop and its own maturity.
 
-| You want to build | Start with | Current boundary |
-| --- | --- | --- |
-| HTTP service | `pam init my-api --template http` | PAM 1.0 on Linux x86_64/ARM64 |
-| Laravel application | `pam init my-app --template laravel` | Laravel 12 and 13 executable matrix |
-| Real-time server | Add `--socket` to API or Laravel | Native RFC 6455 transport |
-| Native application, low-level UI | `pam init my-app --template native` | Android API 26–36; generated iOS host and simulator certification |
-| Desktop application | `pam init my-app --template desktop` | Linux experimental; macOS/Windows planned |
+Pick a target by what you need to ship, then check its current boundary in the table below before you commit to it.
 
-## Server runtime
+## At a Glance
 
-Choose the server runtime when you need persistent HTTP, streaming, WebSockets, background I/O, or high-throughput APIs without leaving PHP and Composer.
+| You want to build | Create it with | Then run | Current boundary |
+| --- | --- | --- | --- |
+| A minimal service on the bare runtime | `pam init my-service --template raw` | `pam dev index.php` | Linux x86_64/ARM64 and macOS hosts. |
+| A JSON API | `pam init my-api --template api` | `pam dev index.php` | Nimbus 0.7 on the server runtime. |
+| A web app with login | `pam init my-app --template web` | `pam bin/migrate`, then `pam dev index.php` | Nimbus views, sessions and authentication. |
+| A Laravel application | `pam init my-app --template laravel` | `pam dev pam.php` | Laravel 13 skeleton; one request per worker. |
+| Real-time features | Add `--socket` to `api` (or `laravel`) | as above | Native WebSocket transport on the same listener. |
+| A native mobile app | `pam init my-app --template native-ui` | `pam dev` | Android API 26–36; iOS through a generated UIKit host. |
+| A desktop app | `pam init my-app --template desktop` | `pam desktop dev` | Linux is the reference; macOS and Windows are still being validated. |
+| Server, mobile and desktop together | `pam init my-product --template product` | see its `README.md` | One workspace with a shared contracts package. |
+
+Run `pam` or `pam new` without arguments for a guided choice. In scripts, `--no-interaction` falls back to the API template when you omit `--template`.
+
+## Server Runtime
+
+Choose the server runtime when you want a persistent HTTP service: APIs, streaming responses and Server-Sent Events, WebSockets, background tasks and high-throughput I/O, all in PHP and Composer. You have three starting points:
+
+- **`raw`** gives you one `index.php` and the [HTTP Server](/runtime/http/) contract, with no framework and no Composer dependencies. Good for small services and for learning how PAM works.
+- **`api`** gives you [Nimbus](/basics/routing/): routing, controllers, validation, resources, the Arcano ORM and in-memory tests. This is the recommended start for most services. `--template http` is an alias.
+- **`web`** extends the API layout with server-rendered views, sessions, translations, a SQLite database and complete login, registration and password-reset screens.
+
+```bash
+pam init my-api --template api --socket
+cd my-api
+pam dev index.php
+```
+
+Server hosts are Linux and macOS. On Windows, use WSL 2. See [Installation](/getting-started/installation/) and [Compatibility](/runtime/compatibility/).
+
+:::note[pam-http is frozen]
+Earlier PAM releases generated projects on `pushinbr/pam-http`. That package stays at 2.2.x and is replaced by `pushinbr/nimbus`; see the [Upgrade Guide](/project/upgrade/).
+:::
 
 ## Laravel
 
-Choose Laravel when you want the Laravel application model and ecosystem. PAM boots the framework once, creates an isolated application sandbox for each request, and limits the host to one concurrent request per worker because Laravel and many packages keep mutable process-global state.
+Choose Laravel when you want the Laravel application model and its ecosystem. The template creates a regular Laravel 13 skeleton plus a `pam.php` entry point. PAM boots the framework once per worker and gives each request an isolated application sandbox. Because Laravel's managers and facades are process-global, each worker runs **one request at a time**; you scale with more workers (`pam start pam.php --workers 8`).
+
+```bash
+pam init my-app --template laravel
+cd my-app
+pam dev pam.php
+```
+
+If you already use Laravel Octane, PAM can also be its server. The [Laravel](/laravel/overview/) section covers both paths.
 
 ## PAM Native
 
-Choose PAM Native when you want real platform controls while keeping
-application state and composition in PHP. It is not a WebView and does not
-include React's JavaScript runtime.
+Choose PAM Native when you want a mobile app with real platform controls while application state and composition stay in PHP. It is not a WebView and it does not embed a JavaScript runtime.
 
-:::note[iOS signing belongs to the application]
-PAM generates, compiles, installs, and launches the UIKit host and can archive
-and export an IPA. App Store delivery still requires your Apple Developer team,
-certificates, provisioning profiles, entitlements, and physical-device QA. See
-[the iOS renderer](../../native/ios-renderer/) for the verified boundary.
+```bash
+pam init my-app --template native-ui --platform all
+cd my-app
+pam dev
+```
+
+`native-ui` starts from the official component library; `native` starts from the lower-level core. Useful options are `--platform android|ios|android-tv|all`, `--starter blank|tabs|auth|ecommerce|chat|showcase`, `--name` and `--application-id`. Change targets later with `pam add target ios` or `pam remove target android-tv`.
+
+:::note[iOS signing belongs to your application]
+PAM generates, compiles, installs and launches the UIKit host and can archive and export an IPA. App Store delivery still needs your Apple Developer team, certificates, provisioning profiles, entitlements and physical-device QA. See the [iOS renderer](/native/ios-renderer/).
 :::
+
+Start with the [PAM Native overview](/native/overview/).
 
 ## PAM Desktop
 
-Choose Desktop for controlled prototypes where PHP owns the application and Servo renders local HTML, CSS, and JavaScript. The native bridge is capability-based and disabled by default. Linux packaging exists today; Windows, macOS, signing, and automatic updates remain roadmap work.
+Choose PAM Desktop to write desktop applications in PHP. Components, state and styles are rendered by a Rust host into real platform views: GTK 4 on Linux, AppKit on macOS and Win32 with Direct2D on Windows. There is no Electron and no web view in the rendering path.
+
+```bash
+pam init my-app --template desktop
+cd my-app
+pam composer install
+pam desktop init
+pam desktop dev
+```
+
+Linux is the reference backend. macOS has been run in a virtual machine, and the Windows backend has not yet run on real hardware. Check the [Desktop overview](/desktop/overview/) for the current status of each platform before you plan a release.
+
+## Product Workspaces
+
+The `product` template creates one workspace with three independently runnable applications (server, native and desktop) and a local `packages/contracts` package that all three share:
+
+```text
+my-product/
+├── apps/
+├── packages/
+├── pam.json
+└── README.md
+```
+
+Use it when the same domain types must flow through an API, a mobile app and a desktop app. Its `README.md` lists the commands for each application.
+
+## Next Steps
+
+- [Your First Application](/getting-started/first-app/): build and test an API end to end.
+- [Directory Structure](/getting-started/directory-structure/): what each server template creates.
+- [Capability Catalog](/ecosystem/): official packages for maps, authentication, payments, media and more.

@@ -1,0 +1,35 @@
+---
+title: Responsible Use
+description: Rules for automating a personal Telegram account with PAM Telegram Web safely and within Telegram's limits.
+---
+
+## Introduction
+
+PAM Telegram Web acts as **you**: every message it sends comes from your personal account. That is useful for personal tools and dangerous when misused. Follow these rules to protect the people you talk to and your account.
+
+:::danger
+This is an unofficial library, not affiliated with Telegram. Telegram may change Telegram Web at any time, and it limits or bans accounts that send spam or bulk messages. You are responsible for how you use it.
+:::
+
+## Use a bot when you can
+
+If your use case is notifications, customer support, commands, or anything other people interact with as a service, build a bot with [PAM Telegram](/packages/telegram/) and the official Bot API instead. Bots are the supported way to automate Telegram.
+
+Good fits for a user-account client are personal: archiving your own chats, searching your history, a personal assistant that drafts or forwards messages, or tests in your own Saved Messages.
+
+## Messaging rules
+
+- **Only message people who expect it.** Never send unsolicited or bulk messages, and never add people to groups or channels without their consent.
+- **Do not scrape.** Do not harvest members, usernames, or phone numbers from groups and channels.
+- **Respect flood limits.** When Telegram answers `FLOOD_WAIT_N`, wait `N` seconds. Do not retry in a tight loop.
+- **Avoid loops.** `onMessage()` also fires for your own messages; check `$message->outgoing` before replying.
+
+## Protect the session
+
+- **The session directory is your account.** Anyone who copies it can read and send your messages. It is created with `0700` permissions; keep it out of Git, container images, and backups you do not control.
+- Never show the login QR code or two-step password to anyone else, and never write them to logs.
+- Call `$client->logout()` when you stop using a session, so it disappears from **Settings > Devices**. Review that list regularly.
+
+## Protect personal data
+
+Messages, names, and phone numbers of the people you talk to are personal data under laws such as the GDPR and Brazil's LGPD. Store only what you need and keep it secure.

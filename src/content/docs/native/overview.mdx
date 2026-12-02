@@ -23,6 +23,15 @@ production example.
 
 ## Start here
 
+New to PAM Native? Follow the getting-started guides in order:
+
+1. [Installation](../installation/): the PAM CLI, Java and the Android SDK, Xcode for iOS, and `pam doctor --fix`.
+2. [Your First App](../your-first-app/): create a project, run it on a device, emulator or iOS Simulator, and edit it live.
+3. [Project Structure](../project-structure/): every generated file and the complete `pam-native.json` reference.
+4. [Architecture](../architecture/): how PHP, the Rust engine and the native views work together.
+
+The short version:
+
 <Steps>
 1. Install PAM and verify the machine.
 
@@ -33,20 +42,19 @@ production example.
    pam doctor
    ```
 
-2. Create a complete mobile project. Android and iOS hosts come by default.
+2. Create a project. `pam init` installs `pushinbr/pam-native` with Composer.
 
    ```bash
    pam init my-app --template native
    cd my-app
-   pam composer require pushinbr/pam-native
    pam doctor --fix
    ```
 
-3. Launch it.
+3. Launch it on a connected Android device or emulator, or on a booted iOS Simulator.
 
    ```bash
-   pam dev
-   # or: pam run android / pam run ios
+   pam dev        # Android
+   pam ios:dev    # iOS Simulator (macOS)
    ```
 </Steps>
 
@@ -55,7 +63,9 @@ outputs and evidence, then removes regenerable Gradle, Xcode, SwiftPM, Rust, and
 generated-host intermediates even when the command fails. Read the mandatory
 [build hygiene contract](../build-hygiene/) for the exact retention boundary.
 
-`pam doctor --fix` handles SDK licenses and installs required, checksum-verified runtime artifacts. Production builds do not require a local Rust toolchain.
+`pam doctor --fix` accepts the Android SDK licenses, installs the required SDK
+components, and downloads the checksum-verified PHP runtimes and the prebuilt
+renderer. Building an app does not require a local Rust toolchain.
 
 ## The first run is a release contract
 
@@ -565,7 +575,7 @@ pam composer require pushinbr/pam-native-camera
 
 | Capability | What it does | Complete reference |
 | --- | --- | --- |
-| One project console | `pam init`, contextual Composer, `pam dev`, `pam run android`, `pam run ios`, tests, diagnostics, builds, and releases | [CLI and project console](../../getting-started/cli/) |
+| One project console | `pam init`, contextual Composer, `pam dev`, `pam run`, `pam ios:run`, tests, diagnostics, builds, and releases | [CLI and project console](../../getting-started/cli/) |
 | Zero-setup doctor | Detects and safely repairs PHP, Composer, Android SDK/NDK/licenses, Gradle, runtime artifacts, and project requirements | [Start here](#start-here) |
 | Hot reload | Atomic PHP source reload without frozen UI, stale processes, or duplicate server bindings | [Hot reload](../hot-reload/) |
 | Editor intelligence | Formatting, completion, hover, diagnostics, go-to-definition, and navigation for `.pam` in LSP editors | [Editor setup](../editor-tooling/) |

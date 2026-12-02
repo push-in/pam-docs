@@ -1,0 +1,173 @@
+---
+title: API Reference
+description: The public classes, methods and enums of pushinbr/pam-http 2.2, its versioning policy and upgrade notes.
+---
+
+## Introduction
+
+This page summarizes the public surface of `pushinbr/pam-http` 2.2. The complete, generated reference with every
+constructor, parameter, property and enum case is
+[`docs/PUBLIC-API.md`](https://github.com/push-in/pam-http/blob/v2.2.1/docs/PUBLIC-API.md) in the repository. It is
+produced from the same reviewed `api-surface.json` baseline that guards Semantic Versioning, and CI rejects stale
+output.
+
+All classes live under `Pam\Api`, except the application class `Pam\App`.
+
+## Application and Routing
+
+| Type | Members |
+| --- | --- |
+| `Pam\App` | `__construct(bool $discoverPackages = true, ?Container $container = null)`; `get`, `post`, `put`, `patch`, `delete`, `head`, `options` return `PendingRoute`; `route($method, $path, $handler)`; `prefix($prefix): RouteRegistrar`; `group(callable)`; `middleware($middleware)`; `provider(ServiceProviderInterface)`; `observe(RequestLifecycleObserver)`; `onError(callable)`; `handler($psrHandler)`; `container()`; `boot()`; `openApi($title, $version)`; `listen($port, $host = '127.0.0.1', $options = [])`; `handle(Request, Response): Response` |
+| `PendingRoute` | `where($parameter, RouteConstraint\|string)`, `name()`, `middleware()`, `summary()`, `tags()`, `input()`, `output()`, `definition(): Route` |
+| `RouteRegistrar` | `prefix()`, `middleware(array\|callable\|string\|MiddlewareInterface)`, `group(callable)`, `apiResource($path, $controller)`, HTTP verb methods |
+| `Router` | `__construct(?Container, int $maximumRoutes = 10000)`, `add()`, `register()`, `match($method, $path): RoutingResult`, `constrain()`, `name()`, `routes()`, `container()` |
+| `Route` | `method`, `path`, `pattern`, `parameterNames`, `handler`, `middleware`, `name`, `summary`, `tags`, `input`, `output` |
+| `RoutingResult` | Readonly `type`, `route`, `parameters`, `allowedMethods` |
+| `Routing\RouteBindable` | `static resolveRouteBinding(string $value): static` |
+| `Pipeline` | `__construct(array $middleware, RequestHandlerInterface $destination)`, `handle()` |
+| `CallableRequestHandler`, `ControllerHandler`, `ContainerMiddleware`, `HandlerResolver` | Adapters used by the router; usable in custom pipelines |
+| `PackageDiscovery` | `static providers(string $projectRoot): array` |
+
+## Container and Configuration
+
+| Type | Members |
+| --- | --- |
+| `Container\Container` | `bind()`, `singleton()`, `scoped()`, `instance()`, `scopedInstance()`, `scopedValue()`, `bindRoute()`, `get()`, `call()`, `beginScope()`, `endScope()`, `diagnostics()` |
+| `Config\Configuration` | `static fromEnvironment(array $definitions)`, `static fromArray(array $definitions, array $environment)`, `string()`, `integer()`, `boolean()`, `float()`, `redacted()` |
+| `Config\ConfigDefinition` | `__construct($key, $environment, ConfigType $type = ConfigType::String, bool $required = true, $default = null, bool $sensitive = false)` |
+| `Config\ConfigurationException` | Readonly `errors` |
+
+## Requests, Validation and Responses
+
+| Type | Members |
+| --- | --- |
+| `Validation\FormRequest` | Abstract `rules()`; `authorize()`; `validated()`; `input($key, $default = null)`; `dto(string $class)` |
+| `Validation\Rule` | `static enum(string $enum): EnumRule` |
+| `Validation\ValidationRule` | `validate(string $field, mixed $value): ?string` |
+| `Validation\DtoHydrator` | `hydrate(string $class, array $data): object` |
+| `Validation\ValidationException` | Readonly `errors`; renders as `422` |
+| `Http\JsonResource` | `__construct(mixed $resource, int $status = 200)`, abstract `toArray(Request)`, `static collection(iterable)`, `toResponse()` |
+| `Http\ResourceCollection` | `__construct(array $resources, array $meta = [])`, `withMeta(array)`, `toResponse()` |
+| `Http\Responsable` | `toResponse(Request, Response): Response` |
+| `Http\HttpException` | `__construct(int $status, ProblemCode $problemCode, string $message, array $details = [], ?Throwable $previous = null)` |
+| `Http\ResponseSnapshot` | `static capture(Response)`, `restore(Response)` |
+| `Http\ClientIpResolver` | `__construct(array $trustedProxies = [])`, `resolve(Request): string` |
+
+## Middleware
+
+| Type | Constructor |
+| --- | --- |
+| `Middleware\CorsMiddleware` | `(array $origins, array $methods = [...], array $headers = ['content-type', 'authorization'], bool $credentials = false, int $maxAge = 600)` |
+| `Middleware\RateLimitMiddleware` | `(int $requestsPerSecond, int $burst = 0, int $maxBuckets = 65536, float $idleTtlSeconds = 300, ?RateLimitStore $store = null, ?callable $keyResolver = null)` |
+| `Middleware\SecurityHeadersMiddleware` | `(bool $hsts = true)` |
+| `Middleware\IdempotencyMiddleware` | `(IdempotencyStore $store, int $ttlSeconds = 86400, bool $required = true)` |
+| `Middleware\ResponseCacheMiddleware` | `(ResponseCacheStore $store, int $ttlSeconds = 60, ?callable $keyResolver = null)` |
+| `Middleware\DeadlineMiddleware` | `(Container $container, float $seconds)` |
+| `Middleware\TransactionalMiddleware` | `(TransactionManager $transactions)` |
+| `Middleware\AuthenticateMiddleware` | `(Authenticator $authenticator, Container $container)` |
+| `Middleware\AuthorizeMiddleware` | `(Container $container, string $ability)` |
+| `Middleware\ResolveTenantMiddleware` | `(TenantResolver $resolver, Container $container, bool $required = true)` |
+| `Middleware\QueryBudgetMiddleware` | `(QueryMonitor $monitor, QueryBudget $budget = new QueryBudget(), bool $failOnViolation = false)` |
+| `Middleware\ObserveRequestMiddleware` | `(RequestObserver $observer, ?Container $container = null)` |
+| `Middleware\ArcanoLifecycleMiddleware` | `(ArcanoManager $arcano)`; registered by `ArcanoServiceProvider` |
+
+Store contracts: `RateLimit\RateLimitStore`, `Idempotency\IdempotencyStore`, `Cache\ResponseCacheStore`,
+`Auth\TokenRevocationStore`, each with a bounded `Memory*` implementation.
+
+## Authentication and Tenancy
+
+| Type | Members |
+| --- | --- |
+| `Auth\HmacTokenCodec` | `__construct($secret, $issuer, $audience, int $leewaySeconds = 5, ?callable $clock = null, string $keyIdentifier = 'primary', array $verificationKeys = [])`, `issue($subject, array $abilities, int $ttlSeconds = 900)`, `verify($token): ?TokenPrincipal` |
+| `Auth\BearerTokenAuthenticator` | `__construct(HmacTokenCodec, ?TokenRevocationStore = null, ?callable $clock = null)` |
+| `Auth\Authenticator` | `authenticate(Request): ?Principal` |
+| `Auth\Principal` | `identifier(): string`, `can(string $ability): bool` |
+| `Auth\TokenPrincipal` | Readonly `abilities`, `tokenIdentifier` |
+| `Auth\AuthContext` | Readonly `principal` |
+| `Tenancy\TenantResolver`, `Tenancy\Tenant`, `Tenancy\TenantContext` | `resolve(Request): ?Tenant`; `identifier(): string`; readonly `tenant` |
+
+## Database
+
+| Type | Members |
+| --- | --- |
+| `Database\ArcanoServiceProvider` | `__construct(DatabaseConfig, Schema\|ArcanoSchemaCompiler\|array $schema, ?string $migrations = null)` |
+| `Database\ArcanoManager` | `select()`, `repository()`, `entityManager()`, `orm()`, `database(?string)`, `transaction(callable)`, `protectTenant($role, $column = 'tenant_id')`, `releaseCurrentRequest()` |
+| `Database\ArcanoSchemaCompiler` | `__construct(array\|string $directories, ?string $cacheFile = null, bool $refresh = true)`, `schema()`, `compile()`, `clear()` |
+| `Database\ArcanoMigrationManager` | `generate()`, `migrate()`, `rollback(int $steps = 1)`, `status()` |
+| `Database\DatabaseConfig` | `__construct(string $defaultConnection, array $connections)`, `static fromEnvironment()` |
+| `Database\DatabaseHealthCheck` | `__construct(ArcanoManager, ?string $connection = null)` |
+| `Database\QueryMonitor`, `QueryBudget`, `QueryReport` | `static forArcano()`, `begin()`, `finish()`; budget limits; `withinBudget()` |
+| `Transactions\TransactionManager` | `transaction(callable $operation): mixed` |
+
+## Operations
+
+| Type | Members |
+| --- | --- |
+| `Events\SyncEventDispatcher` | `listen(string $event, callable\|string $listener)`, `dispatch(object): object` |
+| `Jobs\MemoryJobDispatcher` | `dispatch()`, `reserve()`, `complete()`, `release()`, `deadLetter()`, `pending()`, `deadLetters()` |
+| `Jobs\JobWorker` | `__construct(JobQueue, JobHandler\|callable, int $leaseSeconds = 30, int $retryDelaySeconds = 5)`, `runOne(?int $now = null): JobRunResult` |
+| `Jobs\JobCodec` | `__construct(array $jobs)`, `encode(SerializableJob)`, `decode(string)` |
+| `Health\HealthRegistry` | `add(string $name, HealthCheck)`, `run(): array` |
+| `Resilience\RetryPolicy` | `__construct(int $attempts = 3, int $initialDelayMilliseconds = 10, ?callable $when = null)`, `run(callable)` |
+| `Resilience\CircuitBreaker` | `__construct(int $failureThreshold = 5, int $cooldownSeconds = 30)`, `call(callable)`, `state()` |
+| `Runtime\Deadline` | `__construct(float $seconds)`, `expired()`, `throwIfExpired()` |
+| `Lifecycle\RequestLifecycleObserver` | `starting(Request)`, `finished(Request, Response, ?Throwable)` |
+| `Profiler\MemoryProfiler` | `__construct(ProfilerMode $mode = ProfilerMode::Disabled, int $maximumProfiles = 500)`, `find()`, `recent(int $limit = 50)` |
+| `OpenApi\OpenApiGenerator` | `generate()`, `toJson()`, `client(ClientLanguage)` |
+| `OpenApi\CompatibilityChecker` | `breakingChanges(array $previous, array $current): array` |
+| `Testing\TestClient`, `Testing\TestResponse` | Built-in test client; see [Testing](/packages/testing/#the-built-in-client) |
+
+## Enums
+
+Every enum is integer-backed with sequential values.
+
+| Enum | Cases |
+| --- | --- |
+| `RouteConstraint` | `Integer` 1, `Uuid` 2, `Ulid` 3, `Slug` 4, `Alpha` 5, `AlphaNumeric` 6 |
+| `RoutingResultType` | `Found` 1, `MethodNotAllowed` 2, `NotFound` 3 |
+| `Http\ProblemCode` | `ValidationFailed` 1, `Unauthenticated` 2, `Forbidden` 3, `NotFound` 4, `Conflict` 5, `RateLimited` 6, `Timeout` 7, `InternalError` 8, `MethodNotAllowed` 9 |
+| `Container\BindingLifetime` | `Transient` 1, `Singleton` 2, `Scoped` 3 |
+| `Container\ContainerState` | `Idle` 1, `RequestActive` 2 |
+| `Config\ConfigType` | `String` 1, `Integer` 2, `Boolean` 3, `Float` 4 |
+| `Health\HealthState` | `Healthy` 1, `Degraded` 2, `Unhealthy` 3 |
+| `Jobs\JobOutcome` | `Complete` 1, `Retry` 2, `DeadLetter` 3 |
+| `Jobs\JobRunResult` | `Idle` 1, `Completed` 2, `Retried` 3, `DeadLettered` 4 |
+| `Jobs\JobState` | `Pending` 1, `Processing` 2, `Completed` 3, `Failed` 4, `DeadLetter` 5 |
+| `Resilience\CircuitState` | `Closed` 1, `Open` 2, `HalfOpen` 3 |
+| `Profiler\ProfilerMode` | `Disabled` 1, `Development` 2, `Testing` 3 |
+| `Database\QueryBudgetViolation` | `QueryCount` 1, `ElapsedTime` 2, `DuplicateQuery` 3 |
+| `OpenApi\ClientLanguage` | `TypeScript` 1, `Kotlin` 2, `Swift` 3 |
+| `OpenApi\CompatibilityChangeCode` | `PathRemoved` 1, `OperationRemoved` 2, `RequiredInputAdded` 3 |
+
+## Versioning
+
+PAM HTTP follows Semantic Versioning. Patch releases fix defects; minor releases add compatible API; majors remove
+API only after a documented deprecation window. Classes and methods marked `@internal` are outside the
+compatibility promise.
+
+The package's `composer verify` gate compares the reflection-derived public surface with `api-surface.json`.
+Removed symbols, signature changes, new interface methods, newly final or abstract types and enum changes fail as
+incompatibilities; unreviewed additions fail as baseline drift.
+
+### Upgrading From 1.x
+
+1. Upgrade the PAM runtime and PHP first.
+2. Prefer named controller actions, such as `[LoginController::class, 'onLogin']`, over invokable-only routes
+   when they read better.
+3. Register the database with `ArcanoServiceProvider` and move connection settings to `DatabaseConfig`.
+4. Keep request, auth, tenant and transaction state in scoped bindings.
+5. Move validation to form requests and output to resources.
+
+:::caution[Eloquent integration removed in 2.2]
+Versions 2.0 and 2.1 shipped an Eloquent integration (`EloquentServiceProvider`, `EloquentManager`,
+`MigrationManager`, `TenantModelGuard`). Version 2.2.0 replaced it with the [Arcano integration](/packages/http/database/)
+and those classes no longer exist. Applications that depend on them must stay on `^2.1` or migrate their models to
+Arcano entities.
+:::
+
+### Compatibility Packages
+
+| Old package | Installs | Status |
+| --- | --- | --- |
+| `pushinbr/pam-api` | `pushinbr/pam-http` | Compatibility alias; require `pushinbr/pam-http` directly. |
+| `pushinbr/pam-http` | | Abandoned in favour of [Nimbus](/basics/routing/); security fixes only. |

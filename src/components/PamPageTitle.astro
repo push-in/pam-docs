@@ -1,0 +1,38 @@
+---
+/**
+ * Page title with an optional status badge. A page opts in through the standard
+ * Starlight frontmatter, which also badges the sidebar entry:
+ *   sidebar:
+ *     badge: { text: Experimental, variant: caution }
+ */
+import { Badge } from '@astrojs/starlight/components';
+
+const { entry } = Astro.locals.starlightRoute;
+const rawBadge = entry.data.sidebar?.badge;
+const badge = typeof rawBadge === 'string' ? { text: rawBadge, variant: 'default' as const } : rawBadge;
+---
+
+<div class="pam-title">
+  <h1 id="_top">{entry.data.title}</h1>
+  {badge && <Badge text={badge.text} variant={badge.variant ?? 'default'} size="medium" />}
+</div>
+
+<style>
+  .pam-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.85rem;
+  }
+
+  h1 {
+    margin: 0;
+    color: var(--pam-text);
+    font-family: var(--pam-font-display);
+    font-size: var(--sl-text-h1);
+    font-weight: 750;
+    letter-spacing: -0.035em;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+</style>

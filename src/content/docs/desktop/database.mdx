@@ -1,87 +1,145 @@
 ---
-title: Native SQLite
-description: Declare capability-scoped SQLite databases and run bounded queries, mutations, and atomic transactions from PAM Desktop.
+title: SQLite
+description: Use local SQLite databases in PAM Desktop with parameterized queries, batches, atomic and guarded transactions, and versioned migrations, all run off the UI thread.
 ---
 
-PAM Desktop compiles SQLite into the Rust host. Production bundles therefore
-need neither a system SQLite installation nor a JavaScript database runtime.
-The renderer can access only databases declared by PHP policy.
+## Introduction
 
-## Declare databases
+`Pam\Desktop\Database\SQLite` gives your application local databases. SQLite is compiled into the host, so nothing has to be installed. Each database is a file under `pam-databases/` in the data directory, opened on first use, and every call runs on one dedicated host thread, so results arrive in call order and a slow query never blocks the interface or PHP. Like all [modules](/desktop/system-services/#how-module-calls-work), calls are asynchronous and answer through callbacks.
+
+## Running statements
 
 ```php
-use Pam\Desktop\Capabilities;
-use Pam\Desktop\Database;
+use Pam\Desktop\Database\SQLite;
+use Pam\Desktop\Modules\NativeModuleException;
 
-$app->capabilities(
-    Capabilities::none()
-        ->database(Database::readWrite('app', 'storage/app.sqlite'))
-        ->database(Database::read('catalog', 'resources/catalog.sqlite')),
+SQLite::execute('app.db', 'INSERT INTO notes (body) VALUES (?)', [$this->draft]);
+
+SQLite::query(
+    'app.db',
+    'SELECT id, body FROM notes ORDER BY id DESC LIMIT ?',
+    [50],
+    function (array $rows): void {
+        $this->notes = $rows;
+    },
+    function (NativeModuleException $error): void {
+        $this->error = $error->getMessage();
+    },
 );
 ```
 
-Names use PAM's identifier grammar. Paths are project-relative, cannot contain
-parent components, and cannot be symbolic links. A read-write database creates
-its parent directory when needed; a read-only database must already exist.
+| Call | Meaning |
+| --- | --- |
+| `execute($database, $sql, $arguments, $callback, $onError)` | One statement. |
+| `query($database, $sql, $arguments, $callback, $onError)` | Rows as a list of associative arrays. |
+| `executeMany($database, $sql, $argumentSets, $callback, $onError)` | One prepared statement for every argument set, in one transaction. |
+| `transaction($database, $statements, $callback, $onError)` | Several statements atomically. |
+| `transactionIf($database, $guardSql, $guardArguments, $statements, $callback, $onError)` | Several statements atomically, only when a guard query says so. |
 
-## Query and mutate
+Arguments are scalars or `null`, bound with their types. Always pass values as arguments, never by concatenating them into the SQL.
 
-```js
-await pam.database.execute(
-  "app",
-  "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL)",
-);
+**Failures** go to `$onError` as a `NativeModuleException` whose message is the SQLite error; without `$onError` the exception is thrown. Invalid arguments throw `InvalidArgumentException` before the call.
 
-const inserted = await pam.database.execute(
-  "app",
-  "INSERT INTO notes (body) VALUES (?)",
-  ["Ship it"],
-);
+## Limits
 
-const notes = await pam.database.query(
-  "app",
-  "SELECT id, body FROM notes ORDER BY id DESC LIMIT ?",
-  [50],
+- A database name matches `[A-Za-z0-9_.-]{1,128}`.
+- A query returns at most 1000 rows, 256 columns and about one mebibyte. Beyond that the call fails with a message telling you to paginate: use `LIMIT` and `OFFSET`, which pairs naturally with a [virtualized list](/desktop/lists/#pagination).
+- A batch holds 1 to 10,000 statements or argument sets.
+
+## Migrations
+
+`Migrations::run()` brings a schema up to date. Each migration has a version from 1 and one statement or a list of them. The version lives in the database (`PRAGMA user_version`), so a fresh install runs every migration and an update runs only the new ones:
+
+```php title="src/Services/Database.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services;
+
+use Closure;
+use Pam\Desktop\Database\Migrations;
+
+final class Database
+{
+    public const NAME = 'board.db';
+
+    public static function migrate(Closure $ready): void
+    {
+        Migrations::run(self::NAME, [
+            1 => 'CREATE TABLE boards (id TEXT PRIMARY KEY, title TEXT NOT NULL)',
+            2 => [
+                'CREATE TABLE cards (id TEXT PRIMARY KEY, board_id TEXT NOT NULL REFERENCES boards(id), title TEXT)',
+                'CREATE INDEX cards_board ON cards (board_id)',
+            ],
+            3 => 'ALTER TABLE cards ADD COLUMN due_at INTEGER',
+        ], function (int $version, array $applied) use ($ready): void {
+            $ready($version, $applied);
+        });
+    }
+}
+```
+
+```php title="src/Screens/Board/BoardScreen.pam.php"
+public function mount(): void
+{
+    Database::migrate(fn () => $this->load());
+}
+```
+
+- Every pending migration and the new version are written in one transaction. When one fails, the error callback receives it and the database stays at its previous version.
+- The version is checked again inside the transaction, so two windows starting together never run a migration twice.
+- Keep old migrations as they are and only add new versions. A database already past the last version (opened by a newer build) is left alone.
+
+## Batches
+
+Insert many rows with one prepared statement and one transaction:
+
+```php
+SQLite::executeMany(
+    'shop.db',
+    'INSERT INTO products (sku, name, price) VALUES (?, ?, ?)',
+    array_map(static fn (array $p): array => [$p['sku'], $p['name'], $p['price']], $catalog),
+    fn () => $this->imported = true,
+    fn (NativeModuleException $error) => $this->error = $error->getMessage(),
 );
 ```
 
-Parameters may be `null`, booleans, signed 64-bit integers, finite numbers, or
-strings. Objects and arrays are rejected. Bind values with parameters; never
-concatenate user input into SQL.
+## Transactions
 
-Binary columns are deliberately absent from the JSON query API. Use an
-authorized file or streaming plugin for large binary data.
+`transaction()` takes a list of statements with their arguments and applies them all or none:
 
-## Atomic transactions
-
-```js
-await pam.database.transaction("app", [
-  {
-    sql: "UPDATE accounts SET balance = balance - ? WHERE id = ?",
-    parameters: [50, 1],
-  },
-  {
-    sql: "UPDATE accounts SET balance = balance + ? WHERE id = ?",
-    parameters: [50, 2],
-  },
-]);
+```php
+SQLite::transaction('shop.db', [
+    ['sql' => 'UPDATE accounts SET balance = balance - ? WHERE id = ?', 'arguments' => [$amount, $from]],
+    ['sql' => 'UPDATE accounts SET balance = balance + ? WHERE id = ?', 'arguments' => [$amount, $to]],
+], fn () => $this->status = 'Transferred.');
 ```
 
-Every statement succeeds and the transaction commits, or SQLite rolls the
-whole operation back. Read-write databases enable WAL, foreign keys, and a
-five-second busy timeout.
+### Guarded transactions
 
-## Limits and failure behavior
+`transactionIf()` opens a `BEGIN IMMEDIATE` transaction, runs a read-only guard that must return one row with one integer column of 0 or 1, and runs the statements only when it is 1. Because the guard and the writes share the transaction, nothing can change the guarded rows in between:
 
-| Resource | Limit |
-| --- | ---: |
-| SQL statement | 64 KiB |
-| Parameters per statement | 1,024 |
-| Rows per query | 10,000 |
-| Columns per query | 256 |
-| Statements per transaction | 256 |
+```php
+SQLite::transactionIf(
+    'shop.db',
+    'SELECT COUNT(*) = 0 FROM payments WHERE order_id = ?',
+    [$orderId],
+    [
+        ['sql' => 'INSERT INTO payments (order_id, amount) VALUES (?, ?)', 'arguments' => [$orderId, $amount]],
+        ['sql' => 'UPDATE orders SET paid = 1 WHERE id = ?', 'arguments' => [$orderId]],
+    ],
+    function (bool $applied): void {
+        $this->message = $applied ? 'Paid.' : 'This order was already paid.';
+    },
+);
+```
 
-The frontend selects a declared database name, never a path. Hot reload prepares
-the full replacement database service before swapping it into the gateway; an
-invalid replacement configuration cannot partially mutate the active
-capability set.
+## Syncing with a server
+
+For data that must reach a server reliably, the bundled `pushinbr/pam-desktop-sync` package keeps a durable SQLite outbox with leases and bounded retries. See [Bundled Packages](/desktop/packages/#sync).
+
+## Next steps
+
+- [Lists](/desktop/lists/) to show query results.
+- [Storage & Files](/desktop/storage/) for preferences and documents.
