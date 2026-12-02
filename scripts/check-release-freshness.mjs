@@ -28,8 +28,8 @@ if (!/^v\d+\.\d+\.\d+$/.test(tag)) {
 
 const version = tag.slice(1);
 const files = [
-  'astro.config.mjs',
-  'src/components/PamHeader.astro',
+  // Pinned fallback for the header version badge (PamHeader.astro, PamHome.astro).
+  'src/components/pam-version.ts',
   'src/content/docs/getting-started/installation.mdx',
   `src/content/docs/project/release-${version.replaceAll('.', '-')}.mdx`,
 ];
