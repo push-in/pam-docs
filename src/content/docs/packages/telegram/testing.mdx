@@ -3,8 +3,6 @@ title: Testing
 description: Test PAM Telegram bots without the network by feeding updates to the bot and recording Bot API calls with a fake transport.
 ---
 
-## Introduction
-
 A bot is a function from updates to Bot API calls, which makes it pleasant to test. Give the bot a fake transport that records requests and returns canned responses, feed it update arrays with `$bot->handle()`, and assert on the calls it made. No token, network, or Telegram account is needed.
 
 ## A recording transport

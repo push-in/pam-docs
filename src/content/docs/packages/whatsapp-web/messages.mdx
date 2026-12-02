@@ -3,8 +3,6 @@ title: Sending Messages
 description: Send, reply to, edit, react to, and track WhatsApp messages from PHP, including polls, locations, contacts, and mentions.
 ---
 
-## Introduction
-
 Once the client is ready, every message operation is a method call. You can send to a chat ID you already know, or to a phone number that the client resolves for you. Incoming and sent messages are `Pam\WhatsApp\Message` objects with methods to reply, edit, react, forward, and more.
 
 All sending methods require the client to be in the `Ready` state. Calling them earlier throws `LogicException`, so send from an `onReady()` listener or after `Ready` has fired.

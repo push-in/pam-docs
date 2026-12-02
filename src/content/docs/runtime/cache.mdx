@@ -3,8 +3,6 @@ title: Shared Memory & Caching
 description: Share counters and records between workers with shared memory tables, and serve whole pages from PAM's edge cache without running PHP.
 ---
 
-## Introduction
-
 Because PAM workers stay in memory, you have caching options that do not exist under PHP-FPM:
 
 - **Worker memory.** A static array survives between requests, so it is the fastest cache there is. It is private to one worker and lost when the worker restarts.

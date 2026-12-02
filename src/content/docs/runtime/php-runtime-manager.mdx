@@ -3,8 +3,6 @@ title: PHP Runtime Manager
 description: How PAM ships, configures and pins one exact PHP runtime for servers, Native apps and Desktop apps.
 ---
 
-## Introduction
-
 PAM brings its own PHP. You do not install PHP, compile extensions or keep a system `php` binary in sync with production: every PAM release embeds one exact PHP build, with its `php.ini`, its extensions and its version, and every PAM command uses that build. Native and Desktop targets inherit their PHP from PAM too, through a pinned runtime catalog.
 
 This page shows where that runtime lives, how to configure it, and how mobile projects pin a PHP series.

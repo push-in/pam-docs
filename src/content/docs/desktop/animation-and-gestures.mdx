@@ -3,8 +3,6 @@ title: Animation & Gestures
 description: Declare transitions, entrance presets, spring programs, drags, swipeable rows and pan-and-zoom in PHP, and let the PAM Desktop host run them on its frame clock.
 ---
 
-## Introduction
-
 In PAM Desktop, PHP describes motion and the host runs it. Animations, gesture tracking and the transforms that follow the pointer are sampled by the host's frame clock and never wait for PHP; PHP hears only the result: an animation completed, a gesture began or ended, a drag settled. A slow handler therefore never makes an animation stutter, and an application with nothing moving has no frame clock running at all.
 
 ## Implicit transitions

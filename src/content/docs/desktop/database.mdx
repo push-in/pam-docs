@@ -3,8 +3,6 @@ title: SQLite
 description: Use local SQLite databases in PAM Desktop with parameterized queries, batches, atomic and guarded transactions, and versioned migrations, all run off the UI thread.
 ---
 
-## Introduction
-
 `Pam\Desktop\Database\SQLite` gives your application local databases. SQLite is compiled into the host, so nothing has to be installed. Each database is a file under `pam-databases/` in the data directory, opened on first use, and every call runs on one dedicated host thread, so results arrive in call order and a slow query never blocks the interface or PHP. Like all [modules](/desktop/system-services/#how-module-calls-work), calls are asynchronous and answer through callbacks.
 
 ## Running statements

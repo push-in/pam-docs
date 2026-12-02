@@ -4,8 +4,6 @@ description: Serve PSR-15 handlers and middleware on PAM and build PSR-7 message
 ---
 
 
-## Introduction
-
 `pushinbr/pam-http-psr` lets standard PHP-FIG code run on PAM. It provides PSR-7 message implementations, PSR-17
 factories and a PSR-15 pipeline. When an application registers a PSR-15 request handler, PAM converts each native
 request into a PSR-7 `ServerRequestInterface`, runs your PSR-15 middleware and handler, and converts the

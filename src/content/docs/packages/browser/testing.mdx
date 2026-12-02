@@ -3,8 +3,6 @@ title: Testing
 description: Unit test code that uses PAM Browser with a fake transport, and run integration tests against a real headless Chrome.
 ---
 
-## Introduction
-
 Code that drives a browser is easiest to trust when most of it is tested without one. PAM Browser is built around a small `Transport` interface, so you can replace the WebSocket with an in-memory fake, script the CDP responses, and assert on the commands your code sends. Keep a few integration tests that launch a real headless Chrome for the end-to-end path.
 
 ## Unit tests with a fake transport

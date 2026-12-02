@@ -3,8 +3,6 @@ title: Scheduling
 description: Run recurring tasks inside a PAM cluster with task-worker ticks and the Nimbus scheduler, without cron or an extra process.
 ---
 
-## Introduction
-
 Most applications need recurring work: pruning expired sessions, sending a daily report, syncing a feed every five minutes. PAM's approach is to run that work inside the cluster you already have. When you start a cluster with task workers, the PAM master sends them one **tick** per second. A scheduler listens for those ticks and runs whatever is due, so you need no system cron entry and no separate long-running process.
 
 PAM itself provides the tick, not the cron syntax. The scheduler with frequencies, overlap protection and distributed locks lives in [Nimbus](https://github.com/push-in/nimbus#queues-and-the-scheduler), PAM's HTTP framework. Laravel applications keep using Laravel's scheduler.

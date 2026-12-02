@@ -5,8 +5,6 @@ description: Write PAM Desktop components in PHP or as templates, and use the bu
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Introduction
-
 The interface of a PAM Desktop application is a tree of elements returned by components. A component is a PHP class with reactive state; its `render()` method returns elements such as `Column`, `Text` and `Button`, which the host turns into native views. You can build that tree in plain PHP or write it as a `.pam.php` template with tags and scoped CSS. Both compile to the same immutable elements.
 
 ## Writing a component

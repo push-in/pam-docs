@@ -3,8 +3,6 @@ title: System Services
 description: How PAM Desktop module calls work, and the timers, device information and status, deep links, alerts, toasts and screen capture protection the host provides.
 ---
 
-## Introduction
-
 Modules are the services the host offers to PHP: storage, files, the network, databases, timers and system dialogs. They all share one contract: a call returns at once, blocking work runs on host threads, and the answer arrives later in a callback. This page explains that contract and covers the system services not described elsewhere. Storage and files, SQLite and the network have their own pages.
 
 ## How module calls work

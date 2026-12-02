@@ -3,8 +3,6 @@ title: Declarative Deploys
 description: Describe applications in pam.toml, preview changes with pam plan, reconcile with pam apply, and ship releases with pam deploy, rollbacks, remote deploys and weighted canaries.
 ---
 
-## Introduction
-
 Instead of remembering a long `pam up` command for every application on a server, you can describe them once in a `pam.toml` file and let PAM reconcile the machine to match it. `pam plan` shows what would change without touching anything; `pam apply` makes it so. The same file is safe to keep in version control: it holds names, paths and policies, while secrets stay in private environment files.
 
 This page also covers the commands that move an application from one release to the next: `pam deploy` and `pam rollback` for local release directories, `pam deploy:remote` to ship to a server over SSH, and the `traffic:*` commands for weighted canary releases.

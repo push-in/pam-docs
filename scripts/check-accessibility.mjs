@@ -34,7 +34,7 @@ for (const file of htmlFiles) {
     }
     continue;
   }
-  const h1Count = (html.match(/<h1(?:\s|>)/g) ?? []).length;
+  const h1Count = (headingSource(html).match(/<h1(?:\s|>)/g) ?? []).length;
   const mainCount = (html.match(/<main(?:\s|>)/g) ?? []).length;
 
   if (h1Count !== 1) failures.push(`${relativeFile}: expected one h1, found ${h1Count}`);
@@ -72,3 +72,9 @@ if (failures.length > 0) {
 }
 
 console.log(`Accessibility validation passed for ${htmlFiles.length} HTML files.`);
+
+// Code samples (and the copy button's data-code attribute) may contain literal
+// <h1> markup; only count headings outside them.
+function headingSource(html) {
+  return html.replace(/data-code="[^"]*"/g, '').replace(/<pre[\s\S]*?<\/pre>/g, '');
+}

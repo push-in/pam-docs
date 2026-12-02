@@ -3,8 +3,6 @@ title: Routing
 description: Map HTTP methods and paths to closures and controllers with Nimbus, the HTTP framework of PAM applications.
 ---
 
-## Introduction
-
 Routes connect an HTTP method and a path to the code that answers it. PAM applications route with [Nimbus](https://github.com/push-in/nimbus) (`pushinbr/nimbus`), the API-first framework that `pam init --template api` installs. Its router is compiled once when the worker boots and then reused for every request, so matching a route costs a hash lookup for static paths and a bounded regular expression for dynamic ones.
 
 :::note[Coming from pam-http?]

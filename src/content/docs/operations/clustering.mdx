@@ -3,8 +3,6 @@ title: Clustering
 description: Run a supervised multi-worker PAM cluster with pam start, prefork, connection balancing, pools, task workers and zero-downtime reloads.
 ---
 
-## Introduction
-
 `pam start` turns one PHP entry point into a supervised cluster: a **master** process that owns the listening sockets and a set of **workers** that each boot your application once and serve requests from memory. The master restarts crashed workers with backoff, recycles workers after a request budget, reloads the whole cluster without dropping connections, and exposes a health and metrics control plane that never enters PHP.
 
 Use `pam start` directly under systemd, Docker or Kubernetes. When you want PAM itself to keep the cluster online, use [`pam up`](/operations/process-management/), which runs `pam start` under the PAM process manager.

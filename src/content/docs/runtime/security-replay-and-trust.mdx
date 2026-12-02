@@ -3,8 +3,6 @@ title: Security & Bundle Integrity
 description: How PAM protects running applications, how to verify the runtime you install, and how to build, check, package and sign what you ship.
 ---
 
-## Introduction
-
 Security in PAM has three layers. The **runtime** ships hardened defaults for everything it controls: client addresses, error output, request limits, metrics, WebSocket origins and the control plane. The **installer and self-updater** verify every PAM release before it replaces the binary you run. And the **build tools** (`pam build`, `pam package`, `pam release`) produce bundles with a SHA-256 manifest and checksums you can verify anywhere.
 
 A bundle proves the integrity of the files it records. It does not replace a trusted release channel, secret management or operating-system isolation; you still need those.

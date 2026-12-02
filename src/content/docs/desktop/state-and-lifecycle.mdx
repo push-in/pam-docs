@@ -3,8 +3,6 @@ title: State & Lifecycle
 description: Reactive state, props, component events, lifecycle hooks, timers that pause in the background and the application state of a PAM Desktop app.
 ---
 
-## Introduction
-
 A PAM Desktop component is a long-lived PHP object. The worker process keeps it in memory between events, so its properties are ordinary PHP state: no serialization, no request cycle. Properties marked `#[State]` are reactive: assigning to one schedules a render, and the framework sends the host only what changed. This page covers how state flows, what each lifecycle hook is for and how to keep background work from running when nobody is looking.
 
 ## Reactive state

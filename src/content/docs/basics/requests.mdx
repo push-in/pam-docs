@@ -3,8 +3,6 @@ title: Requests
 description: Read the method, path, headers, query string, body, cookies and uploaded files of the current HTTP request in a PAM application.
 ---
 
-## Introduction
-
 Every request your application receives is a `Pam\Http\Request`, built by the PAM runtime and passed to your route handler. It is a small, immutable value object: the method, the path, the query string, the headers, the raw body and the route parameters. Nimbus adds helpers for form fields, cookies and Laravel-style input access on top of it.
 
 Most of the time you will not read raw input at all. Declare a [form request or a typed input](/basics/validation/) and receive validated data instead; this page covers everything underneath.

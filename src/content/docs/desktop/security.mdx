@@ -3,8 +3,6 @@ title: Security
 description: The PAM Desktop 2 trust model — what the PHP worker can do, the limits the host enforces on network, files, web views and secrets, and how downloads and updates are verified.
 ---
 
-## Introduction
-
 A PAM Desktop 2 application is a native program: its PHP worker runs with the rights of the user who started it, like any desktop application written in C++, Rust or Swift. There is no web content in the rendering path, so the browser-style sandbox of PAM Desktop 1.x (capabilities off by default, a command gateway between web content and PHP) no longer exists. Security comes from the limits the host enforces on its own services, from verified downloads and updates, and from how you handle untrusted input. This page states those boundaries plainly.
 
 ## The process model

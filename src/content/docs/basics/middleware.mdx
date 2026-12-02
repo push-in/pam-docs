@@ -3,8 +3,6 @@ title: Middleware
 description: Inspect and filter HTTP requests before and after your route handlers run, with global, group and route middleware.
 ---
 
-## Introduction
-
 Middleware wraps your route handlers. Each layer receives the request, can stop it early (for example, to reject a missing API key), or pass it on and then change the response that comes back (for example, to add a header). Authentication, CORS, rate limiting, security headers and request timing are all middleware in a Nimbus application.
 
 Because PAM workers stay in memory, Nimbus builds the middleware pipeline once, when the application boots, and reuses it for every request. Writing middleware for PAM is the same as anywhere else, with one extra rule: [keep request data out of middleware properties](#middleware-and-persistent-workers).

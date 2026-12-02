@@ -3,8 +3,6 @@ title: Database
 description: Use the Arcano ORM with PAM HTTP, including per-request connections, entities, migrations, transactions, tenant protection, health checks and query budgets.
 ---
 
-## Introduction
-
 PAM HTTP keeps its kernel independent of any database. When your application needs one, the optional Arcano
 integration (`pushinbr/arcano`) gives you a data mapper ORM that is safe in a persistent worker: every request
 Fiber gets its own connections and identity map, and request cleanup rolls back unfinished transactions and

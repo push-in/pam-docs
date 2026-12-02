@@ -5,8 +5,6 @@ description: Animate PAM Native interfaces on the UI thread with CSS transitions
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Introduction
-
 In PAM Native, PHP **describes** motion once and the platform **runs** it. Every animation is encoded into the render tree, handed to the native renderer and played on the UI thread (Android Choreographer, iOS `CADisplayLink` and Core Animation). No frame ever waits for PHP, so animations stay smooth while PHP is busy, and an idle PHP worker costs no CPU.
 
 Pick the smallest tool that does the job:

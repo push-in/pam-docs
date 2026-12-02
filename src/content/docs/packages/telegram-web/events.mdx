@@ -3,8 +3,6 @@ title: Events & the Event Loop
 description: React to new, edited, and deleted Telegram messages and drive PAM Telegram Web with run() or your own pump() loop.
 ---
 
-## Introduction
-
 Telegram Web pushes updates to the page as they happen. PAM Telegram Web turns them into typed events and calls your listeners while its event loop runs. Register listeners first, then start the loop with `run()`, or call `pump()` from a loop you already own.
 
 ## Listeners

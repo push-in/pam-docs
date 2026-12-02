@@ -3,8 +3,6 @@ title: PAM HTTP Starter
 description: Create, understand, test and ship the pushinbr/pam-skeleton starter, a PAM HTTP API with Arcano, validation, resources and tests.
 ---
 
-## Introduction
-
 `pushinbr/pam-skeleton` is a ready-to-run API built with [PAM HTTP](/packages/http/). It shows the structure the
 package recommends, end to end: a thin controller, a form request that hydrates a DTO, a service, a repository
 backed by the Arcano ORM, a JSON resource, an explicit migration and an in-memory test.
@@ -129,7 +127,7 @@ Running `migrate` again is safe; it reports that the database is already up to d
 pam composer test
 ```
 
-The script runs PHPUnit inside PAM (`pam test . --phpunit -c phpunit.xml`). `tests/ApplicationTest.php` checks the
+The script runs PHPUnit inside PAM (`pam test --phpunit -c phpunit.xml`). `tests/ApplicationTest.php` checks the
 ping endpoint and the full product flow against a temporary SQLite database, including a `422` response. See
 [HTTP Testing](/packages/testing/).
 

@@ -3,8 +3,6 @@ title: Testing
 description: Test PAM Desktop components without a window, force the environment, check templates in CI and drive the real window with end-to-end scripts.
 ---
 
-## Introduction
-
 Most of a PAM Desktop application is plain PHP, so most of it can be tested without a host or a window. The `Pam\Desktop\Testing` helpers mount components through their real lifecycle, render them and read back their text; `pam desktop check` validates every template and route statically; and end-to-end scripts drive the real window through the same input path as a user. Use the cheapest layer that proves the behavior.
 
 | Layer | Needs | Use it for |

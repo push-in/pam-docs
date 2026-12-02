@@ -3,8 +3,6 @@ title: Async I/O
 description: Run timers, sockets, DNS, files and processes concurrently inside a PAM worker with Fibers, futures, deadlines and cancellation tokens.
 ---
 
-## Introduction
-
 Every HTTP request in PAM runs inside its own PHP [Fiber](https://www.php.net/manual/en/language.fibers.php). When your code waits for something (a timer, a socket, a DNS lookup, a file, a child process), PAM suspends that Fiber and hands the wait to its Rust/Tokio event loop. The worker is free to run other requests in the meantime, and your Fiber resumes exactly where it stopped, with its local variables and `try`/`finally` blocks intact.
 
 You keep writing ordinary, top-to-bottom PHP. There are no promises to chain and no callbacks to nest: the functions in the `Pam\Async` namespace and the native I/O classes simply return their result when it is ready.

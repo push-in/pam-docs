@@ -3,8 +3,6 @@ title: Package Commands
 description: Add your own commands to the pam CLI from an application or a Composer package, without installing another global executable.
 ---
 
-## Introduction
-
 Applications usually need a few commands of their own: reconcile invoices, warm a cache, import a file. Packages often want to ship commands too. Instead of asking you to install another global tool, PAM lets both register commands that you run as `pam <name>`, executed by the same embedded PHP as your application.
 
 PAM validates every registration before it runs anything: command names are checked, script paths are resolved and must stay inside their owner, and built-in or duplicate commands cannot be shadowed.

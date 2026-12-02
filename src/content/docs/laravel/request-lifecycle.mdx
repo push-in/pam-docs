@@ -5,8 +5,6 @@ description: What PAM boots once, what it isolates per request, what survives be
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Introduction
-
 Under PHP-FPM, every request starts from nothing: PHP loads Laravel, runs the
 request, and throws everything away. Under PAM, a worker boots Laravel **once**
 and then serves thousands of requests from the same process. That is where the

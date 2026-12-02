@@ -7,15 +7,23 @@
  */
 import { Badge } from '@astrojs/starlight/components';
 
-const { entry } = Astro.locals.starlightRoute;
+const { entry, id } = Astro.locals.starlightRoute;
+// The home and 404 pages render their own h1 and hide this panel.
+const ownHeading = id === '' || id === 'index' || id === '404';
 const rawBadge = entry.data.sidebar?.badge;
 const badge = typeof rawBadge === 'string' ? { text: rawBadge, variant: 'default' as const } : rawBadge;
 ---
 
-<div class="pam-title">
-  <h1 id="_top">{entry.data.title}</h1>
-  {badge && <Badge text={badge.text} variant={badge.variant ?? 'default'} size="medium" />}
-</div>
+{
+  ownHeading ? (
+    <span id="_top" />
+  ) : (
+    <div class="pam-title">
+      <h1 id="_top">{entry.data.title}</h1>
+      {badge && <Badge text={badge.text} variant={badge.variant ?? 'default'} size="medium" />}
+    </div>
+  )
+}
 
 <style>
   .pam-title {

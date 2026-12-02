@@ -3,8 +3,6 @@ title: Architecture
 description: How the PHP worker and the Rust host cooperate over binary frames, what runs without PHP, and the threading and idle rules that keep an application cheap.
 ---
 
-## Introduction
-
 PAM Desktop is two processes and a contract. A PHP worker describes the interface; a Rust host lays it out, keeps a retained scene and drives the views of the platform. Knowing how they talk explains most of what you see while building an application: why a slow handler never freezes a scroll, why module calls take callbacks, and why an idle application costs nothing.
 
 ```text

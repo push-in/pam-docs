@@ -4,7 +4,7 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const content = join(root, 'src', 'content', 'docs');
 const failures = [];
-const explicitCurrentDirectory = /\bpam\b[^\n`]*\s+\.(?=\s*(?:\\|`|$)|\s+--)/;
+const explicitCurrentDirectory = /(?:^|[\s`$(])pam\s[^\n`]*\s+\.(?=\s*(?:\\|`|$)|\s+--)/;
 const directComposerCommand = /^\s*composer\s+(?:install|update|require|remove|audit|validate|test|benchmark)\b/;
 
 for (const example of [
@@ -15,6 +15,12 @@ for (const example of [
 ]) {
   if (!explicitCurrentDirectory.test(example)) {
     throw new Error(`PAM syntax detector does not reject: ${example}`);
+  }
+}
+
+for (const example of ['docker build -t pam-crawl .', 'git clone https://github.com/push-in/pam .']) {
+  if (explicitCurrentDirectory.test(example)) {
+    throw new Error(`PAM syntax detector rejects a non-PAM command: ${example}`);
   }
 }
 
@@ -46,7 +52,8 @@ for (const file of walk(content).filter((path) => extname(path) === '.mdx')) {
       });
     }
 
-    if (directComposerCommand.test(line)) {
+    // Plain-PHP alternatives (outside PAM) mark the line with "# without PAM".
+    if (directComposerCommand.test(line) && !/#\s*without PAM\b/.test(line)) {
       failures.push({
         file,
         line: index + 1,

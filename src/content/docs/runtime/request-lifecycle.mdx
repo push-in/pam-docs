@@ -3,8 +3,6 @@ title: Request Lifecycle
 description: Follow one HTTP request through a persistent PAM worker, and learn what is reset and what survives.
 ---
 
-## Introduction
-
 When you write PHP for PHP-FPM, you can rely on one comfortable fact: every request starts from nothing. In PAM, your application boots **once** and then serves thousands or millions of requests from the same process. That is where the speed comes from, and it is also the one thing you must keep in mind while writing code.
 
 This page walks through the life of a worker and of a single request, so you know exactly which state PAM resets for you and which state is yours to manage.

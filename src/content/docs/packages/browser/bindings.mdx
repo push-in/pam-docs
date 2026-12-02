@@ -3,8 +3,6 @@ title: Bindings & Events
 description: Call PHP from JavaScript with page bindings and keep a long-lived PAM Browser page responsive with an event loop.
 ---
 
-## Introduction
-
 `evaluate()` lets PHP ask the page for something. Bindings go the other way: the page calls a global JavaScript function, and your PHP callback receives the data. Together with `pump()`, this is how you build long-running bridges such as chat clients, monitors, and scrapers that react to the page instead of polling it.
 
 ## Exposing a binding

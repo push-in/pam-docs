@@ -3,8 +3,6 @@ title: Error Handling
 description: How PAM and Nimbus turn exceptions into safe HTTP responses - Problem Details, HTTP exceptions, custom handlers and renderers, and error reporting.
 ---
 
-## Introduction
-
 When something goes wrong in a request, two things must happen: the client gets a correct, safe response, and you get enough information to fix it. PAM handles both at two levels:
 
 - **Nimbus** catches every exception your routes, middleware and controllers throw. Expected failures (`404`, `422`, `403`) become [Problem Details](#problem-details) responses; unexpected ones are logged with their message, file and line, and the client gets a generic `500`.

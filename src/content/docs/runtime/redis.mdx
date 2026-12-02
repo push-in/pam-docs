@@ -3,8 +3,6 @@ title: Redis
 description: Talk to Redis from a PAM worker with the built-in Fiber-cooperative RESP2 client, including pipelines, timeouts and cancellation.
 ---
 
-## Introduction
-
 `Pam\Redis\Client` is a small Redis client that ships with the runtime. It speaks RESP2 over PAM's [async sockets](/runtime/async-io/#sockets-and-streams), so while Redis is answering, only the current request's Fiber waits; the worker keeps serving other requests. It needs no PHP extension.
 
 It covers the common cases directly (`get`, `set`, `delete`) and lets you send any other command with `command()` or batch commands with `pipeline()`.

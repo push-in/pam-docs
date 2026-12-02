@@ -3,8 +3,6 @@ title: PAM Socket
 description: Event-oriented WebSockets on PAM's native RFC 6455 transport with authentication, rooms, acknowledgements, resume tokens and cross-worker adapters.
 ---
 
-## Introduction
-
 PAM serves WebSockets from the same native listener as HTTP. `pushinbr/pam-socket` gives you an event API on top
 of it: authenticate the handshake, register handlers per connection, join rooms, acknowledge messages and
 broadcast across workers through Redis Streams or NATS.

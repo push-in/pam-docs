@@ -3,8 +3,6 @@ title: Background Tasks
 description: Run child processes with ProcessPool and send work to dedicated task workers so HTTP workers stay responsive.
 ---
 
-## Introduction
-
 Some work does not belong on an HTTP worker: a CPU-heavy report, a command-line tool, a blocking extension, or anything you want to happen after the response. PAM gives you two building blocks for it:
 
 - **Process pools** (`Pam\Task\ProcessPool`) run a command in a child process while the request Fiber waits without blocking the worker. They work everywhere, including `pam dev` and single-process servers.

@@ -1,6 +1,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
-import { sidebar } from './src/sidebar/index.mjs';
+import starlightSidebarTopics from 'starlight-sidebar-topics';
+import { topics, topicOptions } from './src/sidebar/index.mjs';
 import { sectionRedirects } from './src/redirects/index.mjs';
 
 const site = process.env.SITE_URL ?? 'https://pamphp.com';
@@ -39,6 +40,10 @@ export default defineConfig({
       // The 404 page is a custom Starlight page in src/pages/404.astro.
       disable404Route: true,
       lastUpdated: false,
+      // "On this page" lists only the main (##) sections.
+      tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 },
+      // One tab per product (Runtime, Laravel, Native, Desktop, Ecosystem), each with its own sidebar.
+      plugins: [starlightSidebarTopics(topics(basePath), topicOptions)],
       head: [
         // Google Analytics 4 (property "PAM (pamphp.com)"); only loaded on the production host.
         {
@@ -120,8 +125,8 @@ export default defineConfig({
         Footer: './src/components/PamFooter.astro',
         PageTitle: './src/components/PamPageTitle.astro',
         Head: './src/components/PamHead.astro',
+        Sidebar: './src/components/PamSidebar.astro',
       },
-      sidebar,
     }),
   ],
 });

@@ -3,8 +3,6 @@ title: Performance Tuning
 description: Size workers, recycle them safely, share boot memory with the zygote, cache public responses at the edge, and measure the result.
 ---
 
-## Introduction
-
 Most of PAM's speed comes for free: Laravel boots once per worker instead of
 once per request. This page covers the knobs that matter after that, in the
 order you should reach for them:

@@ -23,7 +23,7 @@
   --pam-code-bg: #121210;
   --pam-code-border: #2a2925;
   --pam-code-text: #f2f1ec;
-  --pam-inline-code-bg: #1f1e1b;
+  --pam-inline-code-bg: #1a1a17;
   --pam-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.25);
   --pam-radius: 0.75rem;
   --pam-font-display: 'Bricolage Grotesque', 'Inter', ui-sans-serif, system-ui, sans-serif;
@@ -64,7 +64,7 @@
   --sl-text-h5: 1rem;
   --sl-line-height: 1.75;
   --sl-line-height-headings: 1.2;
-  --sl-content-width: 47rem;
+  --sl-content-width: 43.5rem; /* ~70ch of body text */
   --sl-sidebar-width: 18rem;
   --sl-nav-height: 3.75rem;
   color-scheme: dark;
@@ -84,7 +84,7 @@
   --pam-accent-text: #c42802;
   --pam-accent-soft: rgba(245, 48, 3, 0.07);
   --pam-accent-ink: #ffffff;
-  --pam-inline-code-bg: #f1efea;
+  --pam-inline-code-bg: #f4f3ef;
   --pam-shadow: 0 1px 2px rgba(27, 27, 24, 0.06), 0 8px 24px rgba(27, 27, 24, 0.06);
 
   --sl-color-gray-1: #2a2925;
@@ -212,7 +212,11 @@ starlight-theme-select select {
 }
 
 .sidebar-content .top-level > li + li {
-  margin-top: 1.35rem;
+  margin-top: 0.5rem;
+}
+
+.sidebar-content .top-level > li > details[open] {
+  margin-bottom: 0.85rem;
 }
 
 .sidebar-content summary {
@@ -224,8 +228,8 @@ starlight-theme-select select {
   color: var(--pam-text);
   font-family: var(--sl-font);
   font-size: 0.8125rem;
-  font-weight: 650;
-  letter-spacing: -0.005em;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 .sidebar-content summary .caret {
@@ -265,9 +269,9 @@ starlight-theme-select select {
 .sidebar-content a[aria-current='page']:hover,
 .sidebar-content a[aria-current='page']:focus {
   border-inline-start-color: var(--pam-accent);
-  background: var(--pam-accent-soft);
-  color: var(--pam-accent-text);
-  font-weight: 600;
+  background: transparent;
+  color: var(--pam-text);
+  font-weight: 500;
 }
 
 .sidebar-content .top-level > li > a.large[aria-current='page'] {
@@ -296,10 +300,9 @@ starlight-theme-select select {
 starlight-toc nav h2 {
   margin-bottom: 0.75rem;
   color: var(--pam-text);
-  font-size: 0.75rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
 starlight-toc ul ul {
@@ -324,8 +327,7 @@ starlight-toc a[aria-current='true'],
 starlight-toc a[aria-current='true']:hover,
 starlight-toc a[aria-current='true']:focus {
   border-inline-start-color: var(--pam-accent);
-  color: var(--pam-accent-text);
-  font-weight: 550;
+  color: var(--pam-text);
 }
 
 mobile-starlight-toc nav {
@@ -378,7 +380,7 @@ main > .content-panel:first-child {
 }
 
 .sl-markdown-content h2:not(:where(.not-content *)) {
-  margin-top: 3rem;
+  margin-top: 3.5rem;
   font-family: var(--pam-font-display);
   font-size: var(--sl-text-h2);
   font-weight: 700;
@@ -400,10 +402,10 @@ main > .content-panel:first-child {
 }
 
 .sl-markdown-content .sl-heading-wrapper:has(h2):not(:first-child) {
-  margin-top: 3rem;
+  margin-top: 3.5rem;
 }
 .sl-markdown-content .sl-heading-wrapper:has(h3):not(:first-child) {
-  margin-top: 2.25rem;
+  margin-top: 2.5rem;
 }
 .sl-markdown-content .sl-heading-wrapper:has(h4):not(:first-child) {
   margin-top: 1.75rem;
@@ -471,13 +473,13 @@ main > .content-panel:first-child {
 
 /* Inline code */
 .sl-markdown-content :not(pre, kbd) > code:not(:where(.not-content *)) {
-  padding: 0.12em 0.36em;
-  border: 1px solid color-mix(in srgb, var(--pam-border) 70%, transparent);
-  border-radius: 0.35rem;
+  padding: 0.1em 0.32em;
+  border: 0;
+  border-radius: 0.3rem;
   background: var(--pam-inline-code-bg);
   color: var(--pam-text);
-  font-size: 0.82em;
-  font-weight: 450;
+  font-size: 0.85em;
+  font-weight: 400;
   overflow-wrap: anywhere;
 }
 
@@ -575,10 +577,10 @@ kbd.pam-kbd {
   --pam-aside: var(--pam-muted);
   margin-block: 1.75rem;
   padding: 1rem 1.15rem 1.05rem;
-  border: 1px solid color-mix(in srgb, var(--pam-aside) 26%, var(--pam-border));
-  border-inline-start: 3px solid var(--pam-aside);
-  border-radius: 0.6rem;
-  background: color-mix(in srgb, var(--pam-aside) 6%, var(--pam-bg));
+  border: 1px solid var(--pam-border);
+  border-inline-start: 2px solid var(--pam-aside);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--pam-aside) 3%, var(--pam-bg));
   color: var(--pam-text-2);
   font-size: 0.9375rem;
 }
@@ -807,4 +809,11 @@ starlight-file-tree {
   starlight-toc a[aria-current='true'] {
     border-inline-start: 3px solid CanvasText;
   }
+}
+
+/* ---------- Calm rhythm between blocks ---------- */
+.sl-markdown-content
+  :is(p, ul, ol, table, .expressive-code, .starlight-aside):not(:where(.not-content *))
+  + :is(p, ul, ol, table, .expressive-code):not(:where(.not-content *)) {
+  margin-top: 1.25rem;
 }

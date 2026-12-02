@@ -3,8 +3,6 @@ title: Workers & Supervision
 description: How the PAM master starts, restarts, recycles and reloads worker processes, and how task workers and fork hooks fit in.
 ---
 
-## Introduction
-
 A long-lived process needs a supervisor. When you run `pam start`, PAM starts a **master** process that keeps a fixed number of **workers** alive: it waits for them to boot, restarts them when they crash, replaces them when they reach their request limit, reloads them without dropping traffic, and drains them on shutdown. The master never runs your PHP code, so it stays responsive even when a worker is stuck.
 
 This page explains what the master does and how your application can cooperate with it. For the operational flags in day-to-day use, see [Clustering](/operations/clustering/); for running clusters in the background, see [Process Management](/operations/process-management/).

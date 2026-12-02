@@ -3,8 +3,6 @@ title: Signed Updates
 description: Ship PAM Desktop updates through an Ed25519-signed HTTPS feed, verified, installed atomically with rollback, and driven from PHP or by policy.
 ---
 
-## Introduction
-
 Updates are opt-in. The application pins an HTTPS feed, a channel, an Ed25519 public key and a policy in `pam-desktop.json`; the private signing key never ships with the application. A release is accepted only when its feed was signed by the holder of that key and the downloaded archive has the signed size and SHA-256. Installation swaps whole bundles, verifies every file, and rolls back on any failure.
 
 ## Configure the application

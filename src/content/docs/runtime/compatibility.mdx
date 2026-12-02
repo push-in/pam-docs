@@ -3,8 +3,6 @@ title: Compatibility
 description: Supported operating systems, architectures, PHP versions, extensions, frameworks and Composer packages, and how to check your own application.
 ---
 
-## Introduction
-
 PAM runs ordinary PHP and ordinary Composer packages, but it runs them in a long-lived process through PHP's Embed SAPI instead of PHP-FPM or the CLI. Most code works unchanged; some code needs a second look. This page lists what PAM supports, what is tested, and how to verify your own application before you deploy it.
 
 Compatibility is defined by executable contracts in the PAM repository (`compat/composer-smoke` and `compat/laravel-smoke`), not by a successful boot. A green boot is useful evidence; it is not a guarantee for every package and feature.

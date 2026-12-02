@@ -3,8 +3,6 @@ title: Controllers & Container
 description: Organize PAM HTTP handlers in controllers and wire dependencies with transient, singleton and request-scoped bindings.
 ---
 
-## Introduction
-
 Closures are fine for a handful of endpoints. As an API grows, group related request handling in controller
 classes. PAM HTTP builds controllers through its container, so constructors and action methods receive their
 dependencies automatically, and request-scoped services never leak into the next request.

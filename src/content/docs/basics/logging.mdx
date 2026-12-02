@@ -3,8 +3,6 @@ title: Logging
 description: Write structured JSON logs from PAM applications with PSR-3 or the runtime Telemetry API, correlate them by request id, and read them with pam logs.
 ---
 
-## Introduction
-
 PAM logs are structured: every line is one JSON object, written to the worker's standard error. Each line carries the request id and trace context of the request that wrote it, and the id of the worker, so you can follow one request across your own messages, the runtime's access log and error reports without any extra setup.
 
 You write logs through any PSR-3 logger. In a Nimbus application, type-hint `Psr\Log\LoggerInterface` and you receive `Pam\Observability\Logger`, which forwards to the runtime's `Telemetry::log()`.

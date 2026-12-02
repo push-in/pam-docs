@@ -3,8 +3,6 @@ title: HTTP Testing
 description: Test PAM HTTP applications in memory with pushinbr/pam-http-testing and fluent response assertions.
 ---
 
-## Introduction
-
 `pushinbr/pam-http-testing` sends requests straight into your application's pipeline, without opening a network
 port. Routing, middleware, validation, resources, error handling and provider boot all run exactly as they do in
 production, so tests are fast and deterministic.
@@ -31,7 +29,7 @@ Tests run inside PAM's embedded PHP, so the runtime classes (`Pam\Http\Request`,
 available. Use [`pam test`](/getting-started/cli/) to run PHPUnit or Pest:
 
 ```bash
-pam test . --phpunit -c phpunit.xml
+pam test --phpunit -c phpunit.xml
 ```
 
 :::note[Coming from `pushinbr/pam-testing`?]

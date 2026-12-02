@@ -1,31 +1,9 @@
-// Sidebar groups owned by the core documentation. Edit only the groups in this file.
+// Sidebar of the Runtime topic. Edit only the groups in this file.
+// Release archive, project status, repository map, contribution and community
+// pages are not listed here: they are linked from the footer and /project/.
 const item = (label, slug) => ({ label, slug });
 
 export default [
-  {
-    label: 'Prologue',
-    items: [
-      item('Release Notes', 'project/release-notes'),
-      item('Upgrade Guide', 'project/upgrade'),
-      item('Contribution Guide', 'community/contributing'),
-      item('Project Status', 'project/status'),
-      {
-        label: 'Release Archive',
-        collapsed: true,
-        items: [
-          item('2.2.27', 'project/release-2-2-27'),
-          item('2.2.4', 'project/release-2-2-4'),
-          item('1.0.2', 'project/release-1-0-2'),
-          item('1.0.0', 'project/release-1-0-0'),
-          item('0.1.36', 'project/release-0-1-36'),
-          item('0.1.35', 'project/release-0-1-35'),
-          item('0.1.34', 'project/release-0-1-34'),
-          item('0.1.33', 'project/release-0-1-33'),
-          item('0.1.26', 'project/release-0-1-26'),
-        ],
-      },
-    ],
-  },
   {
     label: 'Getting Started',
     items: [
@@ -36,7 +14,6 @@ export default [
       item('Directory Structure', 'getting-started/directory-structure'),
       item('The PAM CLI', 'getting-started/cli'),
       item('Choose a Target', 'getting-started/choose-a-target'),
-      item('Capability Catalog', 'ecosystem'),
       item('Deployment', 'getting-started/deployment'),
     ],
   },
@@ -102,6 +79,13 @@ export default [
       item('Configuration Reference', 'reference/configuration'),
       item('Environment Variables', 'reference/environment'),
       item('Error Codes', 'reference/errors'),
+    ],
+  },
+  {
+    label: 'Releases',
+    items: [
+      item('Release Notes', 'project/release-notes'),
+      item('Upgrade Guide', 'project/upgrade'),
     ],
   },
 ];

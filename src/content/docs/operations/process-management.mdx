@@ -3,8 +3,6 @@ title: Process Management
 description: Keep PAM applications online with pam up, inspect them with ps, status, logs and monit, and survive reboots with the per-user pamd daemon.
 ---
 
-## Introduction
-
 `pam start` runs a cluster in the foreground. When you want the application to keep running after your terminal closes, restart on crashes, rotate its logs, answer health checks and come back after a reboot, use the **PAM process manager**. It is built into the `pam` binary: think of it as a small, PHP-aware PM2.
 
 ```bash

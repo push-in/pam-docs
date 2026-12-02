@@ -6,18 +6,19 @@ import { pamVersion, releasesUrl } from './pam-version';
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');
 const path = (value: string) => `${base}${value}`;
-const current = Astro.url.pathname.replace(base, '') || '/';
-const isHome = current === '/';
-const onEcosystem = /^\/(ecosystem|packages)\//.test(current);
-const is404 = Astro.locals.starlightRoute.id === '404';
-const onDocs = !isHome && !onEcosystem && !is404;
 const hasSidebar = Astro.locals.starlightRoute.hasSidebar;
 
-const links = [
-  { label: 'Docs', href: path('/introduction/'), active: onDocs },
-  { label: 'Ecosystem', href: path('/ecosystem/'), active: onEcosystem },
-  { label: 'Releases', href: releasesUrl, active: false, external: true },
-];
+// One tab per product; the current one comes from starlight-sidebar-topics.
+const topicData = Astro.locals.starlightSidebarTopics;
+const links = topicData?.topics?.length
+  ? topicData.topics.map((topic) => ({ label: topic.label, href: topic.link, active: topic.isCurrent }))
+  : [
+      { label: 'Runtime', href: path('/introduction/'), active: false },
+      { label: 'Laravel', href: path('/laravel/overview/'), active: false },
+      { label: 'Native', href: path('/native/overview/'), active: false },
+      { label: 'Desktop', href: path('/desktop/overview/'), active: false },
+      { label: 'Ecosystem', href: path('/ecosystem/'), active: false },
+    ];
 ---
 
 <div class="pam-header">
@@ -29,20 +30,11 @@ const links = [
     <a class="pam-version" href={`${releasesUrl}/tag/v${pamVersion}`} title={`PAM ${pamVersion} release notes`}>
       v{pamVersion}
     </a>
-    <nav class="pam-nav" aria-label="Main">
+    <nav class="pam-nav" aria-label="Products">
       {
         links.map((link) => (
-          <a
-            href={link.href}
-            aria-current={link.active ? 'page' : undefined}
-            rel={link.external ? 'noopener' : undefined}
-          >
+          <a href={link.href} aria-current={link.active ? 'true' : undefined}>
             {link.label}
-            {link.external && (
-              <svg viewBox="0 0 12 12" width="9" height="9" aria-hidden="true">
-                <path d="M4 2h6v6M10 2 3 9" fill="none" stroke="currentColor" stroke-width="1.5" />
-              </svg>
-            )}
           </a>
         ))
       }
@@ -81,6 +73,7 @@ const links = [
   .pam-header-start {
     display: flex;
     align-items: center;
+    align-self: stretch;
     gap: 0.75rem;
     min-width: 0;
   }
@@ -134,35 +127,40 @@ const links = [
 
   .pam-nav {
     display: none;
-    align-items: center;
+    align-items: stretch;
+    align-self: stretch;
     gap: 0.25rem;
-    margin-inline-start: 0.75rem;
+    margin-inline-start: 1rem;
   }
 
   .pam-nav a {
+    position: relative;
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.4rem 0.7rem;
-    border-radius: 0.5rem;
+    padding: 0 0.65rem;
     color: var(--pam-muted);
     font-size: 0.875rem;
-    font-weight: 550;
+    font-weight: 500;
     text-decoration: none;
-    transition: color 140ms ease, background-color 140ms ease;
+    transition: color 140ms ease;
   }
 
   .pam-nav a:hover {
-    background: var(--pam-surface);
     color: var(--pam-text);
   }
 
-  .pam-nav a[aria-current='page'] {
+  .pam-nav a[aria-current='true'] {
     color: var(--pam-text);
   }
 
-  .pam-nav a svg {
-    opacity: 0.6;
+  .pam-nav a[aria-current='true']::after {
+    content: '';
+    position: absolute;
+    inset-inline: 0.65rem;
+    bottom: -1px;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--pam-accent);
   }
 
   .pam-header-search {
@@ -220,7 +218,6 @@ const links = [
   }
 
   @media (min-width: 50rem) {
-    .pam-nav,
     .pam-header-end {
       display: flex;
     }
@@ -233,9 +230,25 @@ const links = [
     }
   }
 
-  @media (min-width: 50rem) and (max-width: 64rem) {
-    .pam-nav a:last-child {
+  /* Product tabs; below this width they live at the top of the sidebar. */
+  @media (min-width: 56rem) {
+    .pam-nav {
+      display: flex;
+    }
+  }
+
+  @media (min-width: 56rem) and (max-width: 72rem) {
+    .pam-version {
       display: none;
+    }
+    .pam-nav {
+      margin-inline-start: 0.25rem;
+    }
+    .pam-nav a {
+      padding-inline: 0.5rem;
+    }
+    .pam-header-search {
+      padding-inline: 0.5rem;
     }
   }
 </style>

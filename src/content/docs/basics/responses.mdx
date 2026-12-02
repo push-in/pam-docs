@@ -3,8 +3,6 @@ title: Responses
 description: Return strings, arrays, JSON resources, redirects, cookies, downloads and streams from PAM route handlers.
 ---
 
-## Introduction
-
 Every route handler ends by producing a response. In a Nimbus application you rarely build one by hand: return an array and you get JSON, return a string and you get text, return a resource and you get a consistent `data` envelope. When you need full control, the same `Pam\Http\Response` object that the runtime uses is injected into your handler.
 
 ## Creating Responses

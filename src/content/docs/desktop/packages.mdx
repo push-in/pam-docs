@@ -3,8 +3,6 @@ title: Bundled Packages
 description: The libraries that ship with pushinbr/pam-desktop — DesktopUI controls, charts, canvas, Markdown, code highlighting, OAuth sign-in, SSH and terminals, printing, QR codes, Reverb channels and a durable sync outbox.
 ---
 
-## Introduction
-
 Beyond the core framework, `pushinbr/pam-desktop` ships a set of libraries in their own namespaces. They are autoloaded with the package, so there is nothing else to require (QR codes additionally need `bacon/bacon-qr-code`). None of them starts work on its own: each registers tags or classes you call, and the ones that talk to the host use the same asynchronous modules as the rest of the framework. Register the ones that provide template tags in `index.php`, before `App::run()`.
 
 | Namespace | What it provides | Registration |

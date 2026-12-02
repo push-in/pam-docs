@@ -1,4 +1,5 @@
-// Sidebar groups owned by the Native and Desktop sections. Edit only the groups in this file.
+// Sidebars of the Native and Desktop topics. Edit only the groups in this file.
+// Groups are collapsed by default; Starlight opens the one that holds the current page.
 const item = (label, slug) => ({ label, slug });
 const group = (label, items, collapsed = true) => ({ label, collapsed, items });
 
@@ -11,7 +12,7 @@ const native = {
       item('Your First App', 'native/your-first-app'),
       item('Project Structure', 'native/project-structure'),
     ], false),
-    group('Architecture Concepts', [
+    group('Architecture', [
       item('Architecture', 'native/architecture'),
       item('State and Lifecycle', 'native/state-and-lifecycle'),
       item('Component Runtime', 'native/component-runtime'),
@@ -21,7 +22,7 @@ const native = {
       item('Protocol and Limits', 'native/protocol'),
       item('iOS Runtime and Host', 'native/ios-renderer'),
     ]),
-    group('The Basics', [
+    group('UI', [
       item('Components', 'native/components'),
       item('Layout and Views', 'native/components/layout-and-views'),
       item('Text, Input, and Controls', 'native/components/text-input-controls'),
@@ -33,25 +34,21 @@ const native = {
       item('Navigation', 'native/navigation'),
       item('Forms and Validation', 'native/forms'),
     ]),
-    group('Layout and Styling', [
+    group('Styling & Motion', [
       item('Styling', 'native/styling'),
       item('Responsive Layout', 'native/responsive-layout'),
       item('Safe Areas', 'native/safe-areas'),
       item('Theming and Dark Mode', 'native/theming'),
-    ]),
-    group('Interaction', [
       item('Interaction and Motion', 'native/components/interaction-and-motion'),
       item('Gestures', 'native/gestures'),
       item('Animations', 'native/animations'),
       item('Accessibility', 'native/accessibility'),
     ]),
-    group('Data and Storage', [
+    group('Data & Device', [
       item('Storage', 'native/storage'),
       item('SQLite Database', 'native/database'),
       item('HTTP Networking', 'native/networking'),
       item('Files and Media', 'native/files-and-media'),
-    ]),
-    group('Device', [
       item('Platform Capabilities', 'native/capabilities'),
       item('Permissions', 'native/permissions'),
       item('Notifications', 'native/notifications'),
@@ -104,17 +101,15 @@ const native = {
         item('Testing Package', 'packages/native-testing'),
       ]),
     ]),
-    group('Testing and Debugging', [
+    group('Testing & Debugging', [
       item('Testing', 'native/testing'),
       item('Debugging', 'native/debugging'),
       item('Hot Reload', 'native/hot-reload'),
       item('DevTools', 'native/devtools'),
       item('Editor Setup', 'native/editor-tooling'),
-    ]),
-    group('Performance', [
       item('Performance', 'native/performance'),
     ]),
-    group('Building and Releasing', [
+    group('Release', [
       item('Building and Signing', 'native/building-and-signing'),
       item('App Store Submission', 'native/app-store-submission'),
       item('Over-the-Air Updates', 'native/ota-updates'),
@@ -177,4 +172,6 @@ const desktop = {
   ],
 };
 
+export const nativeSidebar = native.items;
+export const desktopSidebar = desktop.items;
 export default [native, desktop];

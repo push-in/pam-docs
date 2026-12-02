@@ -3,8 +3,6 @@ title: Handlers & Middleware
 description: Route Telegram updates with commands, text patterns, button callbacks, filter queries, middleware, and error handlers.
 ---
 
-## Introduction
-
 A bot is an ordered list of middleware. Each incoming update starts at the first one; a middleware either handles the update or passes it on by calling `$next()`. The convenience methods (`command()`, `hears()`, `callbackQuery()`, `on()`) are middleware that only run your handler when the update matches.
 
 | Method | Runs when | `$ctx->match` |

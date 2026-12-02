@@ -3,8 +3,6 @@ title: Forms & Input
 description: Native text inputs with masks, currency and decimal formatting, keyboard events, focus, and validated forms with drafts in PAM Desktop.
 ---
 
-## Introduction
-
 Text entry in PAM Desktop uses the platform's own controls: a GTK entry, an `NSTextField`, a Win32 `EDIT` control. Typing, selection, the clipboard and input methods are native, and masks are applied by the host as the user types, with no round trip to PHP. PHP receives the text through events and keeps it in state. For validation, `NativeForm` turns a plain class with attributes into a form with errors, dirty tracking and drafts.
 
 ## Inputs

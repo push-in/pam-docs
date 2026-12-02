@@ -3,8 +3,6 @@ title: Authentication & Tenancy
 description: Authenticate PAM HTTP requests with signed bearer tokens or your own authenticator, authorize abilities and resolve tenants per request.
 ---
 
-## Introduction
-
 PAM HTTP ships small, replaceable contracts for identity instead of a full auth system. An `Authenticator` turns a
 request into a `Principal`; middleware stores that principal in the current request scope; `AuthorizeMiddleware`
 checks abilities. A built-in HMAC token codec covers the common case of short-lived API access tokens.

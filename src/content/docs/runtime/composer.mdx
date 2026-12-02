@@ -3,8 +3,6 @@ title: Composer Integration
 description: Run Composer through PAM, load your autoloader in a persistent process, and derive a minimal PHP extension profile.
 ---
 
-## Introduction
-
 PAM works with plain Composer projects. There is no PAM-specific lockfile, no package wrapper and no separate PHP install: `pam composer` runs the real Composer inside PAM's embedded PHP, so the PHP version and extensions Composer checks against are exactly the ones your application will run on.
 
 This page covers running Composer, how PAM finds your autoloader, what changes when the autoloader lives in a long-running process, and how to turn your `composer.lock` into an explicit list of PHP extensions for production.

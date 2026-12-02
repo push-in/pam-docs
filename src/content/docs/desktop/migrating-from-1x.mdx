@@ -3,8 +3,6 @@ title: Migrating from 1.x
 description: What changed between PAM Desktop 1.x (Servo web view and typed commands) and PAM Desktop 2 (native components in PHP), and how to move an application across.
 ---
 
-## Introduction
-
 PAM Desktop 2 is not an upgrade of 1.x. It is a different product under the same name: 1.x showed a web interface in a Servo web view and let it call PHP through a typed command gateway; 2.x renders a native interface that PHP describes with components. **An application written for 1.x does not run on 2.x, and there is no compatibility layer.** Moving means writing the interface again; application logic that does not touch the 1.x API (domain classes, database queries, HTTP clients) can be kept.
 
 ## What does not carry over

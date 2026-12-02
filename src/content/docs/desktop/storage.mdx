@@ -3,8 +3,6 @@ title: Storage & Files
 description: Persist preferences with key/value storage, keep secrets in the system keychain, and read, write, download and import files through the PAM Desktop file sandbox.
 ---
 
-## Introduction
-
 PAM Desktop gives every application three places to keep data, each run by the host on its own thread: a small key/value store for preferences, the system keychain for secrets, and a private file sandbox for documents and downloads. Like every [module](/desktop/system-services/#how-module-calls-work), they are asynchronous: a call returns at once and its result arrives in a callback, after which the component renders again. For structured data, use [SQLite](/desktop/database/).
 
 ## Key/value storage

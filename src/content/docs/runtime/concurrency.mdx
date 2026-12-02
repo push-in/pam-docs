@@ -3,8 +3,6 @@ title: Concurrency
 description: Coordinate concurrent work inside a request with futures, channels and mutexes, and share state across workers safely.
 ---
 
-## Introduction
-
 A PAM worker is a single PHP thread, but it is not limited to one thing at a time. Requests suspend while they wait for I/O, and inside a request you can start several [futures](/runtime/async-io/#futures) that wait side by side. That is cooperative concurrency: only one piece of PHP runs at any instant, and control changes hands only where code waits (`delay()`, a socket read, `await()`).
 
 This page covers the tools for coordinating that work:

@@ -8,8 +8,8 @@ export default [
   {
     label: 'Packages',
     items: [
-      item('Package Ecosystem', 'packages/overview'),
       item('Ecosystem Catalog', 'ecosystem'),
+      item('Package Ecosystem', 'packages/overview'),
       group('PAM Crawl', [
         item('Getting Started', 'packages/crawl'),
         item('Markdown & Content', 'packages/crawl/markdown'),

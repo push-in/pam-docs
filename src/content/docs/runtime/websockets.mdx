@@ -5,8 +5,6 @@ description: Serve RFC 6455 WebSockets from the same PAM listener as HTTP, with 
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Introduction
-
 PAM serves WebSockets from the same port as your HTTP application. The Rust layer accepts the upgrade at `/ws`, keeps the connection alive with heartbeats, applies limits and compression, and calls your PHP handlers only when something happens: a client connects, sends an event, sends binary data or leaves.
 
 The API is event-oriented. Clients send JSON objects with an `event` name and `data`; you register a handler per event, reply with `emit()`, group sockets into rooms, and confirm messages with acknowledgements.

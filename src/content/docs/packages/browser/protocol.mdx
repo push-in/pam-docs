@@ -3,8 +3,6 @@ title: Raw CDP Access
 description: Send any Chrome DevTools Protocol command and listen to any event with PAM Browser's Connection class.
 ---
 
-## Introduction
-
 `Browser` and `Page` cover the common tasks. When you need a CDP domain they do not wrap, such as `Emulation`, `Network`, or `Input`, drop down one level to `Pam\Browser\Connection`. It sends any command, returns its result as an array, and dispatches events to listeners.
 
 The high-level `Browser` keeps its connection private, so for raw access you start the process and connect yourself. All the classes involved are public and stable.

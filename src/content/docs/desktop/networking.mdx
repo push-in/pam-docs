@@ -3,8 +3,6 @@ title: HTTP & WebSockets
 description: Make HTTPS requests from PAM Desktop host threads, build API clients with interceptors and retries, upload files and keep WebSocket connections open without polling.
 ---
 
-## Introduction
-
 Network requests in PAM Desktop run on host threads, with the system's trust store, and answer PHP through callbacks or promises. PHP never blocks on a socket, so a slow server cannot freeze the window. The host enforces HTTPS, size limits and timeouts for you. For streaming data, the WebSocket module keeps a connection open in the host and wakes PHP only when a message arrives.
 
 ## Making requests

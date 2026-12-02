@@ -3,8 +3,6 @@ title: HTTP Client
 description: Call other HTTP services from a PAM worker without blocking it, with bounded responses, redirects, TLS verification and cancellation.
 ---
 
-## Introduction
-
 `Pam\Http\Client` is a small HTTP/1.1 client built on PAM's [async socket functions](/runtime/async-io/#sockets-and-streams). While it waits for the network, it suspends only the current request's Fiber, so one slow upstream does not freeze every request on the worker the way `curl_exec()` or `file_get_contents()` would.
 
 It is deliberately strict: every response is bounded in size, TLS certificates are verified by default, and the whole exchange, redirects included, shares one timeout.

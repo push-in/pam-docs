@@ -3,8 +3,6 @@ title: Testing
 description: Run your Laravel test suite with PAM, and add a persistent-worker smoke test that catches state leaks and memory growth.
 ---
 
-## Introduction
-
 Your existing PHPUnit or Pest suite runs unchanged under PAM. It is the best
 way to check that your code works, but it cannot catch the one class of bug
 that is specific to persistent workers: state that survives from one request

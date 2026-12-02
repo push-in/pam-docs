@@ -3,8 +3,6 @@ title: Observability & Diagnostics
 description: Watch PAM in production with Prometheus metrics, health endpoints, pam top, structured logs, OTLP traces and local diagnostic snapshots.
 ---
 
-## Introduction
-
 A persistent runtime needs different instruments than PHP-FPM. Memory that is not released, a request that blocks the event loop, or a worker stuck draining all show up over time, not in a single request. PAM exposes them at three levels:
 
 - **Live metrics and health**: Prometheus `/metrics` on each worker, and a cluster control plane with health, readiness and diagnostics endpoints that [`pam top`](#pam-top) reads.

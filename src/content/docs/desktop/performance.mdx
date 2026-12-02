@@ -3,8 +3,6 @@ title: Performance
 description: What a PAM Desktop application costs, the defaults that keep memory, CPU and battery use low, and the rules to follow so your own code stays lean.
 ---
 
-## Introduction
-
 A PAM Desktop application is two processes: a Rust host and a PHP worker. Neither does anything while the interface is idle, and most expensive work (layout, animation, scrolling, decoding, I/O) happens in the host on dedicated threads. The defaults are lean; this page shows the measured costs and the habits that keep your own code from undoing them.
 
 ## Measured costs

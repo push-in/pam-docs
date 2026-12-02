@@ -3,8 +3,6 @@ title: Filesystem & Processes
 description: Read and write files, run commands, resolve DNS and wait for signals without blocking the PAM worker.
 ---
 
-## Introduction
-
 `file_get_contents()`, `exec()` and `gethostbyname()` all block the PHP thread. In a PAM worker that means every other request on the worker waits too. The runtime ships native replacements that hand the work to Tokio and suspend only the current request's Fiber:
 
 | Class | Replaces |

@@ -3,8 +3,6 @@ title: The Bot API Client
 description: Call any Telegram Bot API method from PHP, handle errors and flood limits, rate-limit broadcasts, and choose an HTTP transport.
 ---
 
-## Introduction
-
 `Pam\Telegram\Api` is a thin client for the whole [Telegram Bot API](https://core.telegram.org/bots/api). Every method works, including methods Telegram adds after this package was released, because the client does not need a wrapper per method. The bot exposes its client as `$bot->api` and every context as `$ctx->api`; you can also use it on its own, for example to send notifications from a queue worker.
 
 ```php

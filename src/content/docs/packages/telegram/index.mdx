@@ -3,8 +3,6 @@ title: PAM Telegram
 description: Build Telegram bots in PHP with middleware, commands, keyboards, sessions, multi-step scenes, long polling, and webhooks.
 ---
 
-## Introduction
-
 `pushinbr/pam-telegram` is a framework for bots on the official [Telegram Bot API](https://core.telegram.org/bots/api). You register handlers for commands, text, button presses, and any update type; the framework routes each update through a middleware chain and gives your handler a `Context` with shortcuts to reply, edit, and answer.
 
 On PAM, the bot is a persistent process: sessions and conversations live in memory, the HTTPS connection to Telegram is reused, and an idle bot spends its time waiting in a long poll. The package has no Composer dependencies and also runs on PHP-FPM, Laravel, Symfony, or a plain PHP script.

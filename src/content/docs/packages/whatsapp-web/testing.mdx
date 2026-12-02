@@ -3,8 +3,6 @@ title: Testing
 description: Unit test WhatsApp bots and integrations with a fake session, without a browser or a WhatsApp account.
 ---
 
-## Introduction
-
 You should never need a real WhatsApp account to test your application logic. The `Client` talks to WhatsApp Web through the `Pam\WhatsApp\Contract\Session` interface, and `Client::forSession()` accepts any implementation. A small fake session lets you emit events, run your listeners, and assert on what they sent.
 
 ## A fake session

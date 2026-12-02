@@ -1,17 +1,6 @@
-// Sidebar groups owned by the community section. Edit only the groups in this file.
-const item = (label, slug) => ({ label, slug });
-
-export default [
-  {
-    label: 'Community',
-    items: [
-      item('Support', 'community/support'),
-      item('Code of Conduct', 'community/code-of-conduct'),
-      item('Security Policy', 'community/security'),
-      item('Writing Documentation', 'community/documentation'),
-      item('Roadmap', 'community/roadmap'),
-      item('Licensing', 'community/licensing'),
-      item('Repository Map', 'project/repository-map'),
-    ],
-  },
-];
+// Community and project pages (support, code of conduct, security, licensing,
+// roadmap, contribution guide, project status, repository map, release archive)
+// are not listed in any product sidebar. They are linked from the footer and the
+// /project/ page, and show the Runtime sidebar through the `topics` option in
+// src/sidebar/index.mjs.
+export default [];

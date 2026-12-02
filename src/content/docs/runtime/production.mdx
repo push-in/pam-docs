@@ -5,8 +5,6 @@ description: Run PAM in production with a supervised cluster, safe defaults, rev
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Introduction
-
 In production, PAM runs as a **master process** that supervises a set of disposable **workers**. Each worker boots your application once, keeps it in memory, and serves requests until it is recycled, reloaded or replaced after a crash. The master never runs PHP itself: it starts workers, watches their readiness, exposes health and metrics, and turns `SIGHUP` and `SIGTERM` into zero-downtime reloads and graceful shutdowns.
 
 This page is the checklist for getting there. It covers how to start the cluster, which defaults protect you out of the box, how to sit behind a reverse proxy, TLS and HTTP/2/HTTP/3, request limits, graceful shutdown and readiness. For the cluster flags in depth, see [Clustering](/operations/clustering/); for keeping applications online after your terminal closes, see [Process Management](/operations/process-management/).

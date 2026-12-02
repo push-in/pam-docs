@@ -3,8 +3,6 @@ title: Testing
 description: Unit test code built on PAM Telegram Web with a fake session, without a browser or a Telegram account.
 ---
 
-## Introduction
-
 The client talks to Telegram Web through a small `Pam\TelegramWeb\Session` interface. Pass your own implementation as the second constructor argument, and you can emit bridge events, run your listeners, and assert on the calls they made, with no browser and no account.
 
 ## A fake session

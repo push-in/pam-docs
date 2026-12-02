@@ -3,8 +3,6 @@ title: Database
 description: Use databases safely from persistent PAM workers, with PDO, the native Postgres client and the isolated PDO pool.
 ---
 
-## Introduction
-
 Every database driver that works in PHP works in PAM: PDO (MySQL, PostgreSQL, SQLite), `mysqli` and `pgsql` are all compiled into the default runtime. What changes is the lifetime of your connection. Under PHP-FPM a connection opens and closes with each request; in PAM the worker stays alive, so a connection you open at boot is reused by thousands of requests. That is a large performance win, and it brings a few responsibilities covered below.
 
 PAM adds two database tools of its own:

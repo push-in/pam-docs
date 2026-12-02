@@ -3,8 +3,6 @@ title: Controllers
 description: Group related request handling logic into controller classes, with constructor and method injection from the Nimbus container.
 ---
 
-## Introduction
-
 Closures in `routes.php` are fine for a handful of endpoints. As an API grows, move the handling logic into controller classes: a `ProductController` can hold every action that deals with products, receive its dependencies through the constructor, and be tested on its own.
 
 Nimbus creates a fresh controller instance for every request, so a controller can never carry state from one request into the next.

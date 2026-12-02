@@ -3,8 +3,6 @@ title: Performance & Workers
 description: Tune concurrency, stream results with bounded memory and spread parsing across CPU cores with worker processes.
 ---
 
-## Introduction
-
 PAM Crawl is built to be fast without a browser. It speaks HTTP/2 directly over `curl_multi`,
 parses HTML with PHP's native HTML5 parser, and computes everything about a page lazily: reading
 only `$page->links` never pays for Markdown. This page explains the three knobs that matter

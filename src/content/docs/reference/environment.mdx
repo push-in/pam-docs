@@ -3,8 +3,6 @@ title: Environment Variables
 description: Every environment variable PAM reads or sets, grouped by purpose, with defaults and effects.
 ---
 
-## Introduction
-
 Most PAM behaviour is configured with CLI flags and `listen()` options, but a number of switches are environment variables: they reach every worker without code changes, and they work the same under systemd, Docker, `pam up --env-file` and `pam.toml`. This page lists every `PAM_*` variable the runtime reads (and the few standard ones it honours), grouped by purpose.
 
 Variables in the last two sections are **set by PAM**. Read them from your application if useful, but do not set them yourself.

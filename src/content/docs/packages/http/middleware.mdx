@@ -3,8 +3,6 @@ title: Middleware
 description: Write PAM HTTP middleware and use the built-in CORS, rate limiting, security headers, idempotency, response cache, deadline and transaction layers.
 ---
 
-## Introduction
-
 Middleware wraps your handlers to inspect or change requests and responses: authenticate a caller, enforce a rate
 limit, replay an idempotent payment or add security headers. PAM HTTP compiles the global pipeline once per worker,
 in registration order, when the application first handles work.
