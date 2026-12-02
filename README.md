@@ -12,7 +12,7 @@ Architecture, APIs, tutorials, security boundaries, production operations, compa
 ![PHP](https://img.shields.io/badge/PHP-8.5-777BB4?style=flat-square&logo=php&logoColor=white)
 ![License](https://img.shields.io/github/license/push-in/pam-docs?style=flat-square)
 
-**[Documentation](https://push-in.github.io/pam-docs/introduction/) · [Why this exists](#why-this-exists) · [What you can build](#what-you-can-build) · [Quick start](#quick-start) · [Issues](https://github.com/push-in/pam-docs/issues)**
+**[Documentation](https://pamphp.com/introduction/) · [Why this exists](#why-this-exists) · [What you can build](#what-you-can-build) · [Quick start](#quick-start) · [Issues](https://github.com/push-in/pam-docs/issues)**
 
 </div>
 
@@ -38,10 +38,10 @@ Architecture, APIs, tutorials, security boundaries, production operations, compa
 ## Quick start
 
 ```bash
-open https://push-in.github.io/pam-docs/introduction/
+open https://pamphp.com/introduction/
 ```
 
-The **[PAM documentation](https://push-in.github.io/pam-docs/introduction/)** covers prerequisites, production setup, and the complete workflow. PAM projects keep normal manifests and lockfiles; product features stay in the package that owns them.
+The **[PAM documentation](https://pamphp.com/introduction/)** covers prerequisites, production setup, and the complete workflow. PAM projects keep normal manifests and lockfiles; product features stay in the package that owns them.
 <!-- pam:product-page:end -->
 
 PAM itself is the small persistent PHP runtime and process boundary. HTTP,
@@ -60,7 +60,7 @@ products built on top of that runtime—like packages around Node.js.
 Install PAM once, then use Composer through its bundled PHP runtime:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam composer require pushinbr/pam-native-auth
 ```
@@ -78,12 +78,12 @@ unsupported claims are not.
 
 | Area | What it covers |
 | --- | --- |
-| [Introduction](https://push-in.github.io/pam-docs/introduction/) | Why PAM exists and how the ecosystem fits together |
-| [Server runtime](https://push-in.github.io/pam-docs/runtime/how-pam-works/) | Persistent PHP, Tokio, Fibers, HTTP, async I/O and production |
-| [Laravel](https://push-in.github.io/pam-docs/laravel/overview/) | Long-lived Laravel, isolation, workers, observability and deployment |
-| [PAM Native](https://push-in.github.io/pam-docs/native/overview/) | Android/iOS, components, lifecycle, global store, media and native APIs |
-| [PAM Desktop](https://push-in.github.io/pam-docs/desktop/overview/) | Servo host, capabilities, plugins, security and distribution |
-| [Packages](https://push-in.github.io/pam-docs/packages/overview/) | First-party Composer APIs and interoperability |
+| [Introduction](https://pamphp.com/introduction/) | Why PAM exists and how the ecosystem fits together |
+| [Server runtime](https://pamphp.com/runtime/how-pam-works/) | Persistent PHP, Tokio, Fibers, HTTP, async I/O and production |
+| [Laravel](https://pamphp.com/laravel/overview/) | Long-lived Laravel, isolation, workers, observability and deployment |
+| [PAM Native](https://pamphp.com/native/overview/) | Android/iOS, components, lifecycle, global store, media and native APIs |
+| [PAM Desktop](https://pamphp.com/desktop/overview/) | Servo host, capabilities, plugins, security and distribution |
+| [Packages](https://pamphp.com/packages/overview/) | First-party Composer APIs and interoperability |
 
 ## Local development
 
@@ -114,5 +114,5 @@ Every significant capability should include:
 - executable evidence where the repository provides it.
 
 See the
-[documentation contribution guide](https://push-in.github.io/pam-docs/community/documentation/)
+[documentation contribution guide](https://pamphp.com/community/documentation/)
 for the complete publishing contract.
