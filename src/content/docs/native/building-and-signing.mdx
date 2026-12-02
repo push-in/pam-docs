@@ -288,7 +288,7 @@ jobs:
           java-version: '17'
       - name: Install PAM
         run: |
-          curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+          curl -fsSL https://pamphp.com/install | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Install dependencies
         run: pam composer install --no-dev
