@@ -82,10 +82,14 @@ To keep forking from the booted application, use one of these:
 
 With `PAM_PREFORK_BOOT=app`, PAM forks anyway and closes what the boot left open, once, before the first fork:
 
-- every socket becomes a fresh unconnected one, and the client that owns it gets "not connected" until it reconnects;
+- every socket the boot opened becomes a fresh unconnected one, and the client that owns it gets "not connected" until it reconnects;
 - every pipe the boot opened reads end-of-file and fails on write, so a worker never receives data meant for another. A helper that exits when its standard input closes ends at the fork: start one per worker in an `afterFork` callback instead.
 
 Listeners, files, copies of standard input, output and error, and descriptors inherited from the supervisor do not count.
+
+The boot starts when PAM loads your script, before Composer's autoload. A connection that an autoload `files` entry opens, such as a global database client, counts as opened at boot, like one your script opens.
+
+PAM 2.2.31 closes only what the boot opened, in the zygote and in `PAM_WORKERS` clusters. PAM 2.2.30 replaced every socket of the process: a socket the supervisor passed became an unconnected one in every worker, and a listener the boot opened stopped listening.
 
 PAM 2.2.29 always forked from the booted application. There, every request that used a connection opened at boot failed, and a helper's answers could reach the wrong request. On 2.2.29, set `PAM_PREFORK_BOOT=engine` for such an application.
 
