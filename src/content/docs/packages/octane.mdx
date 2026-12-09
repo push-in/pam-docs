@@ -90,7 +90,7 @@ The most common environment variables:
 | `PAM_MAX_RESPONSE_BYTES` | `268435456` | Largest response. |
 | `PAM_SERVE_STATIC_FILES` | `true` | Serve files from `public/` with ETag and `Range` support. |
 | `PAM_OCTANE_SHARED_CACHE` | unset | Share the `octane` cache store across workers even without task workers. |
-| `PAM_PREFORK_BOOT` | unset | `app` boots Laravel once and forks every worker from it (Linux; `pam octane:start` does this by default); `engine` boots Laravel in every worker. |
+| `PAM_PREFORK_BOOT` | unset | Unset, Laravel boots once and every worker forks from it (Linux), unless the boot left a connection or a pipe open (PAM 2.2.30+). `app` forks even then; `engine` boots Laravel in every worker. |
 | `PAM_RESPONSE_CACHE` | `false` | Enable the [edge page cache](#edge-page-cache). |
 | `PAM_TLS_CERT`, `PAM_TLS_KEY` | unset | Serve TLS directly. |
 
@@ -191,9 +191,11 @@ pam octane:start \
 ```
 
 Exactly one `*` fallback pool is required. Queue workers, Horizon and the scheduler stay separate supervised
-processes. Never expose the admin listener publicly. With `PAM_PREFORK_BOOT=app`, database and Redis connections
-opened during boot are closed before forking; register `\Pam\Fork::beforeFork()` and `\Pam\Fork::afterFork()`
-callbacks for anything else that must be reset per process.
+processes. Never expose the admin listener publicly. When workers fork from the booted application, database and
+Redis connections opened during boot are closed before forking; register `\Pam\Fork::beforeFork()` and
+`\Pam\Fork::afterFork()` callbacks for anything else that must be reset per process. From PAM 2.2.30, any other
+connection or pipe the boot leaves open makes PAM boot Laravel in every worker instead (see
+[Connections Opened at Boot](/operations/clustering/#connections-opened-at-boot)).
 
 See [Deploy Laravel](/laravel/deployment/) for complete deployment guides.
 

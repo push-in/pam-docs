@@ -55,15 +55,43 @@ Start with one worker per CPU core (the default), then tune from measurements: p
 
 On Linux, when the cluster has at least two workers, the master starts one **zygote** process per generation. The zygote initializes the Zend engine and its OPcache/JIT shared memory once and forks each worker from it, like PHP-FPM children share one segment. Workers then share compiled scripts instead of keeping one copy each.
 
-By default the fork happens **before** any PHP code runs (`engine` mode), so every worker still boots Composer and your application from pristine state. Laravel Octane on PAM boots the application in the zygote by default (`app` mode), so workers start serving milliseconds after the fork and share the boot's memory copy-on-write.
+Since PAM 2.2.29 the zygote boots your application once (`app` mode) and forks each worker from the booted state, for every script. Workers start serving milliseconds after the fork and share the boot's memory copy-on-write. With `engine` mode the fork happens **before** any PHP code runs, so every worker boots Composer and your application itself, as in PAM 2.2.28.
 
 | Variable | Effect |
 | --- | --- |
 | `PAM_PREFORK=0` | Disable the zygote; every worker is `exec`'d with its own OPcache |
-| `PAM_PREFORK_BOOT=app` | Fork workers from a booted application |
+| `PAM_PREFORK_BOOT=app` | Fork workers from the booted application, even when the boot left connections open (see below) |
 | `PAM_PREFORK_BOOT=engine` | Fork workers from a bare engine |
 
-A zygote that cannot fork its booted state safely falls back to `engine` mode and logs why. Pools always fork from the engine. A `SIGHUP` creates a new zygote, so a new generation sees updated code even with `opcache.validate_timestamps=0`.
+A zygote that cannot fork its booted state safely falls back to `engine` mode and logs why: the boot failed, a `Pam\Fork::beforeFork()` callback threw, or the process has threads after boot. From PAM 2.2.30, a boot that left connections or pipes open falls back too. Pools always fork from the engine. A `SIGHUP` creates a new zygote, so a new generation sees updated code even with `opcache.validate_timestamps=0`.
+
+### Connections Opened at Boot
+
+Workers cannot share a connection or a pipe that your script opened at boot, for example a PDO or Redis client created at the top of the script, or a helper process started with `proc_open`. Two workers writing into one connection mix their requests, and most clients do not reconnect on their own.
+
+From PAM 2.2.30, the zygote looks for them after your `beforeFork` callbacks. If the boot left a connected socket or a pipe open, it falls back to `engine` mode, so each worker boots and opens its own. The log names the descriptor:
+
+```text
+pam: post-boot zygote disabled (the application left 1 connection open after boot (fd 9: connection to 127.0.0.1:3306); open it on first use, or reopen it in Pam\Fork::afterFork() and set PAM_PREFORK_BOOT=app); falling back to pre-boot forking
+```
+
+To keep forking from the booted application, use one of these:
+
+- open the connection on first use, or close it in a `beforeFork` callback;
+- reopen it in an `afterFork` callback and set `PAM_PREFORK_BOOT=app`.
+
+With `PAM_PREFORK_BOOT=app`, PAM forks anyway and closes what the boot left open, once, before the first fork:
+
+- every socket the boot opened becomes a fresh unconnected one, and the client that owns it gets "not connected" until it reconnects;
+- every pipe the boot opened reads end-of-file and fails on write, so a worker never receives data meant for another. A helper that exits when its standard input closes ends at the fork: start one per worker in an `afterFork` callback instead.
+
+Listeners, files, copies of standard input, output and error, and descriptors inherited from the supervisor do not count.
+
+The boot starts when PAM loads your script, before Composer's autoload. A connection that an autoload `files` entry opens, such as a global database client, counts as opened at boot, like one your script opens.
+
+PAM 2.2.31 closes only what the boot opened, in the zygote and in `PAM_WORKERS` clusters. PAM 2.2.30 replaced every socket of the process: a socket the supervisor passed became an unconnected one in every worker, and a listener the boot opened stopped listening.
+
+PAM 2.2.29 always forked from the booted application. There, every request that used a connection opened at boot failed, and a helper's answers could reach the wrong request. On 2.2.29, set `PAM_PREFORK_BOOT=engine` for such an application.
 
 ## Connection Balancing
 
