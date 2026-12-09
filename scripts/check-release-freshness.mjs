@@ -59,7 +59,7 @@ try {
   missing.push('dist/client/index.html is missing: run npm run build first');
 }
 if (home !== '') {
-  const header = home.match(/class="pam-version"[^>]*>\s*v(\d+\.\d+\.\d+)\s*</)?.[1];
+  const header = home.match(/class="pam-version(?: [^"]*)?"[^>]*>\s*v(\d+\.\d+\.\d+)\s*</)?.[1];
   if (header !== version) {
     missing.push(`the built header shows ${header === undefined ? 'no version' : `v${header}`}`);
   }

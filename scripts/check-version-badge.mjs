@@ -33,7 +33,7 @@ if (constant !== undefined && html !== '') {
   if (others.length > 0) {
     failures.push(`the built home page links other releases: v${others.join(', v')}`);
   }
-  const header = html.match(/class="pam-version"[^>]*>\s*v(\d+\.\d+\.\d+)\s*</)?.[1];
+  const header = html.match(/class="pam-version(?: [^"]*)?"[^>]*>\s*v(\d+\.\d+\.\d+)\s*</)?.[1];
   if (header !== constant) {
     failures.push(`the built header shows ${header === undefined ? 'no version' : `v${header}`}, not v${constant}`);
   }
