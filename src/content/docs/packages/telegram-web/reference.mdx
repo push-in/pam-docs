@@ -73,7 +73,7 @@ All classes live under the `Pam\TelegramWeb` namespace. This page documents vers
 | `requestTimeoutSeconds` | `30.0` | Time limit for one bridge call. |
 | `userAgent` | `null` | `null` uses a desktop Chrome user agent in headless mode, `false` keeps Chrome's own, a string sets a custom one. |
 | `fileTimeoutSeconds` | `300.0` | Time limit for one upload or download. |
-| `maxDownloadBytes` | `104857600` (100 MB) | Largest file `downloadMedia()` accepts. |
+| `maxDownloadBytes` | `null` | Largest file `downloadMedia()` accepts. `null` is a quarter of PHP's `memory_limit`, at most 100 MB (100 MB when there is no limit). |
 
 ## Value objects
 
@@ -82,7 +82,7 @@ All classes live under the `Pam\TelegramWeb` namespace. This page documents vers
 | `Chat` | `id`, `type`, `title`, `username`, `unreadCount`, `pinned`, `lastMessage`, `raw`; `sendMessage()`, `sendFile()`, `fetchMessages()`, `markAsRead()`, `sendAction()`, `members()`, `leave()` |
 | `Message` | `id`, `chatId`, `fromId`, `fromName`, `text`, `date`, `outgoing`, `hasMedia`, `chatTitle`, `raw`, `mediaType`, `fileName`, `mimeType`, `fileSize`, `replyToId`, `editDate`; `reply()`, `replyWithFile()`, `edit()`, `delete()`, `forwardTo()`, `react()`, `download()` |
 | `User` | `id`, `firstName`, `lastName`, `username`, `phone`, `isBot`, `raw`; `name()` |
-| `DownloadedFile` | `name`, `mimeType`, `contents`; `size()`, `saveTo(string $path)` |
+| `DownloadedFile` | `name`, `mimeType` (both chosen by the sender), `contents` (reads the whole file); `size()`, `saveTo(string $directory, bool $keepSenderName = false)`, `saveAs(string $path)` |
 | `QrCode` | `decode(string $png)`, `render(string $data, string $indent = '  ')` |
 
 ## Enums
