@@ -110,7 +110,8 @@ Values are `portrait`, `portraitUpsideDown`, `landscapeLeft`, and
 `landscapeRight`. With `targetSdk` 36, Android 16 ignores the lock on large
 screens (smallest width 600 dp or more), so tablet and foldable layouts must
 still handle rotation and keep content out of the safe-area insets. See
-[Safe areas](../safe-areas/).
+[Safe areas](../safe-areas/). Google Play requires `targetSdk` 37 from August
+2027, which removes the developer opt-outs from these restrictions.
 
 ### Permissions and purpose strings
 
@@ -197,6 +198,60 @@ the Play Console's current requirement before each release.
 artifact names, so CI upload tools can read them instead of parsing file
 names.
 
+### Large screens and foldables
+
+From April 2027, Google Play accepts new apps and updates only if they meet
+[Tier 3 of the adaptive app quality guidelines](https://developer.android.com/docs/quality-guidelines/adaptive-app-quality/tier-3)
+on foldables
+([announcement](https://developer.android.com/blog/posts/google-play-adaptive-quality-standards)).
+Apps that are not updated stay downloadable. Tier 3 asks that the app:
+
+- fills the available display area, without letterboxing or a compatibility
+  mode;
+- keeps scroll positions, typed text, and media playback across rotation,
+  folding and unfolding, and resizing;
+- works in split screen and keeps running while another app has the focus;
+- shows a correct camera preview in every orientation;
+- switches between a physical and an on-screen keyboard without restarting.
+
+The PAM Native Android host handles configuration changes in place:
+`PamActivity` is not recreated when the device rotates, folds, or resizes,
+or when the display density changes. It fills its window, and from Android
+10 it stays resumed in split screen. Your part:
+
+- **Layouts for every width.** A portrait lock does not hold on large
+  screens (see [Launch screen and orientation](#launch-screen-and-orientation)),
+  so design with [responsive layouts](../responsive-layout/) rather than for
+  one device.
+- **Plugins with native views** (camera, scanner, maps, video) draw their
+  own views: include their screens in the test pass below.
+- **A test pass on foldable emulators.** Use the 1:1 and 4:3 foldable
+  profiles, API 31 or later. Rotate, fold and unfold, and enter split
+  screen, then check that every screen keeps its scroll position, typed
+  text, and playback.
+
+From April 2027, new apps and store listing updates also need foldable
+screenshots: 3 to 8 of them, next to the phone screenshots, with at least one
+in each required aspect ratio:
+
+| Screen | Aspect ratio | Emulator profile and posture |
+| --- | --- | --- |
+| Unfolded inner screen | 1:1 | `foldable_1_1`, unfolded |
+| Unfolded inner screen | 4:3 | `foldable_4_3`, unfolded, landscape |
+| Folded outer screen | 10:16 | `foldable_4_3`, folded, portrait |
+| Folded outer screen (optional) | 16:10 | `foldable_4_3`, folded, landscape |
+
+Play Console already accepts them, under **Grow > Store presence > Store
+listings**. Google's guide
+[Capture app screenshots for Google Play](https://developer.android.com/google/play/requirements/screenshots-android-cli)
+creates these emulators with the Android CLI and captures each posture at
+the required size. Where the guide installs a debug APK, install your
+release build instead:
+
+```bash
+adb install dist/acme-1.4.0-android.apk
+```
+
 ## App Store
 
 PAM produces `dist/<name>-<version>-ios.ipa` with `pam ios:package` on macOS.
@@ -218,6 +273,17 @@ The generated iOS host does not include a privacy manifest
 manifest declarations after an upload, add the manifest your app needs before
 you submit for review.
 :::
+
+## Upcoming store requirements
+
+Dates that Google and Apple have announced, as of December 2026:
+
+| When | Store | Requirement |
+| --- | --- | --- |
+| 2027-01-12 | App Store | Every app needs answers to the new age rating questions in App Store Connect: Shared Location, and Dating and Relationships. App updates already ask for them ([Apple](https://developer.apple.com/news/?id=yxkh08us)). |
+| January 2027 | Android | Developer verification starts its global rollout with Google Play and six other app stores, then covers every installation source on certified devices. Check that every package is registered, including those you ship outside Google Play: in Play Console, or in the Android Developer Console if you only distribute outside Google Play ([Google](https://developer.android.com/blog/posts/android-developer-verification-2027)). |
+| April 2027 | Google Play | Tier 3 adaptive quality on foldables, and foldable screenshots for new apps and updates ([above](#large-screens-and-foldables)). |
+| August 2027 | Google Play | New apps and updates must target API level 37 (Android 17). |
 
 ## After release
 
