@@ -88,11 +88,12 @@ export default [
         item('API Reference', 'packages/http/api-reference'),
       ]),
       group('Server Packages', [
+        item('Nimbus', 'packages/nimbus'),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),
         item('HTTP Testing', 'packages/testing'),
         item('Contracts', 'packages/contracts'),
-        item('PAM HTTP Starter', 'packages/skeleton'),
+        item('PAM HTTP Starter (retired)', 'packages/skeleton'),
         item('PAM Octane', 'packages/octane'),
       ]),
       group('Native & Mobile', [

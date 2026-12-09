@@ -1,16 +1,16 @@
 ---
-title: PAM HTTP Starter
-description: Create, understand, test and ship the pushinbr/pam-skeleton starter, a PAM HTTP API with Arcano, validation, resources and tests.
+title: PAM HTTP Starter (retired)
+description: The retired pushinbr/pam-skeleton starter, a PAM HTTP API with Arcano, validation, resources and tests. New APIs start from Nimbus with pam init --template api.
 ---
 
 `pushinbr/pam-skeleton` is a ready-to-run API built with [PAM HTTP](/packages/http/). It shows the structure the
 package recommends, end to end: a thin controller, a form request that hydrates a DTO, a service, a repository
 backed by the Arcano ORM, a JSON resource, an explicit migration and an in-memory test.
 
-:::note[Which starter should I use?]
-`pam init my-api --template api` now creates a [Nimbus](/basics/routing/) application, the recommended framework
-for new APIs. Use `pushinbr/pam-skeleton` when you specifically want a PAM HTTP application, for example to match
-an existing codebase. PAM HTTP is in maintenance mode.
+:::caution[Retired]
+`pushinbr/pam-skeleton` is retired: Packagist marks it abandoned in favor of `pushinbr/nimbus-skeleton`, the
+[Nimbus](/packages/nimbus/) starter. Start new APIs with `pam init my-api --template api`. This page stays for
+projects that already use the pam-skeleton layout; PAM HTTP is in maintenance mode.
 :::
 
 ## Creating a Project

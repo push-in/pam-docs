@@ -32,21 +32,19 @@ PAM it throws immediately.
 
 ## Quick Start
 
-Register the socket server next to your HTTP application in the same entry file:
+`pam init my-api --template http --socket` creates an API with the socket server already wired. Register your handlers in its `index.php`, between loading the application and `listen()`:
 
 ```php title="index.php"
 <?php
 
 declare(strict_types=1);
 
-require __DIR__ . '/vendor/autoload.php';
-
-use Pam\App;
-use Pam\Http\Request;
-use Pam\Http\Response;
 use Pam\Socket\Server;
 use Pam\WS\Acknowledgement;
 use Pam\WS\Socket;
+
+/** @var \Nimbus\App $app */
+$app = require __DIR__ . '/bootstrap/app.php';
 
 $io = Server::create();
 
@@ -67,10 +65,10 @@ $io->on('connection', static function (Socket $socket, array $context) use ($io)
     });
 });
 
-$app = new App();
-$app->get('/', static fn (Request $request, Response $response): Response => $response->json(['ok' => true]));
 $app->listen((int) (getenv('PAM_PORT') ?: 3000));
 ```
+
+HTTP routes stay in `routes.php`, as in any [Nimbus](/packages/nimbus/) project.
 
 Clients connect to the `/ws` path of the same host and port:
 

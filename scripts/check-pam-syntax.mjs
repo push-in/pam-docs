@@ -6,6 +6,12 @@ const content = join(root, 'src', 'content', 'docs');
 const failures = [];
 const explicitCurrentDirectory = /(?:^|[\s`$(])pam\s[^\n`]*\s+\.(?=\s*(?:\\|`|$)|\s+--)/;
 const directComposerCommand = /^\s*composer\s+(?:install|update|require|remove|audit|validate|test|benchmark)\b/;
+// Pam\App belongs to pushinbr/pam-http, abandoned for Nimbus: apps that `pam init`
+// creates do not have it ("Class \"Pam\App\" not found"). Only the pam-http pages
+// (packages/http/) may show it. Sources inside JavaScript strings escape the backslash.
+const legacyPamApp = /\buse\s+Pam\\{1,2}App\s*;|\bnew\s+\\{0,2}Pam\\{1,2}App\s*\(/;
+const pamHttpPages = `packages${sep}http${sep}`;
+const components = join(root, 'src', 'components');
 
 for (const example of [
   'pam desktop doctor .',
@@ -24,17 +30,38 @@ for (const example of ['docker build -t pam-crawl .', 'git clone https://github.
   }
 }
 
+for (const example of ['use Pam\\App;', 'use Pam\\\\App;', '$app = new Pam\\App();', '$app = new \\Pam\\App(discoverPackages: false);']) {
+  if (!legacyPamApp.test(example)) {
+    throw new Error(`Legacy Pam\\App detector does not reject: ${example}`);
+  }
+}
+
+for (const example of ['use Nimbus\\App;', 'use Pam\\Http\\Server;', 'use Pam\\Apps\\Thing;', 'use Pam\\App\\Middleware;']) {
+  if (legacyPamApp.test(example)) {
+    throw new Error(`Legacy Pam\\App detector rejects: ${example}`);
+  }
+}
+
 for (const example of ['composer require vendor/package', 'composer install']) {
   if (!directComposerCommand.test(example)) {
     throw new Error(`Composer syntax detector does not reject: ${example}`);
   }
 }
 
-for (const file of walk(content).filter((path) => extname(path) === '.mdx')) {
+for (const file of [...walk(content).filter((path) => extname(path) === '.mdx'), ...walk(components).filter((path) => extname(path) === '.astro')]) {
   const source = readFileSync(file, 'utf8');
   const lines = source.split('\n');
+  const pamHttpPage = relative(content, file).startsWith(pamHttpPages);
 
   lines.forEach((line, index) => {
+    if (!pamHttpPage && legacyPamApp.test(line)) {
+      failures.push({
+        file,
+        line: index + 1,
+        message: 'Pam\\App is pushinbr/pam-http (abandoned); show Nimbus\\App or the runtime\'s Pam\\Http\\Server outside packages/http/',
+      });
+    }
+
     const legacyDirective = line.match(/\bv-(?:for|if|else-if|else|show|bind|on)\b/);
     if (legacyDirective) {
       failures.push({

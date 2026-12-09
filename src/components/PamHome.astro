@@ -23,23 +23,21 @@ const showcase = [
     id: 'http',
     label: 'HTTP API',
     title: 'index.php',
-    run: 'pam dev',
-    caption: 'An HTTP server in plain PHP. The app boots once and stays warm between requests.',
+    run: 'pam index.php',
+    caption: 'An HTTP server in plain PHP, with no package to install. The app boots once and stays warm between requests.',
     code: `<?php
 
 declare(strict_types=1);
 
-use Pam\\App;
+use Pam\\Http\\Request;
+use Pam\\Http\\Response;
+use Pam\\Http\\Server;
 
-$app = new App();
-
-$app->get('/users/{id}', static fn ($request, $response) =>
-    $response->json([
-        'id' => $request->route('id'),
-    ])
-);
-
-$app->listen(3000);`,
+Server::create(static fn (Request $request, Response $response): Response =>
+    preg_match('#^/users/(\\d+)$#', $request->path, $route) === 1
+        ? $response->json(['id' => (int) $route[1]])
+        : $response->json(['error' => 'Not Found'], 404)
+)->listen(3000);`,
   },
   {
     id: 'laravel',
@@ -182,7 +180,7 @@ const targets = [
 
 const gh = (name: string) => `https://github.com/push-in/${name}`;
 const packages = [
-  { name: 'pam-http', area: 'Server', body: 'Express-like routing with a Laravel-like structure: container, middleware, validation, resources.', docs: ['packages/http', 'ecosystem/http'] },
+  { name: 'nimbus', area: 'Server', body: 'The PHP framework that pam init --template api creates: routes, middleware, validation, Arcano models, queues and auth.', docs: ['packages/nimbus'] },
   { name: 'pam-laravel', area: 'Laravel', body: 'Production tooling, lifecycle safety, observability and deployment for Laravel on PAM.', docs: ['laravel/overview', 'ecosystem/laravel'] },
   { name: 'pam-native', area: 'Mobile', body: 'Fast native Android and iOS applications written in PHP, with a plugin ecosystem.', docs: ['native/overview', 'ecosystem/native'] },
   { name: 'pam-desktop', area: 'Desktop', body: 'Native Linux, macOS and Windows applications with PHP, without Electron.', docs: ['desktop/overview', 'ecosystem/desktop'] },
@@ -215,7 +213,7 @@ const footer = [
     links: [
       ['All packages', doc(['ecosystem', 'packages/overview'], path('/ecosystem/'))],
       ['Packagist', 'https://packagist.org/packages/pushinbr/'],
-      ['pam-http', packages[0].docsHref],
+      ['Nimbus', packages[0].docsHref],
       ['pam-crawl', packages[4].docsHref],
     ],
   },
