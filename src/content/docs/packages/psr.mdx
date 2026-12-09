@@ -30,7 +30,8 @@ Both are compatibility packages: `pushinbr/pam-psr` 2.x installs `pushinbr/pam-h
 ## Serving a PSR-15 Handler
 
 Register the handler with `handler()` and PSR-15 middleware with `middleware()`. The example uses
-[`Pam\App`](/packages/http/); [Nimbus](/basics/routing/) exposes the same two methods.
+[Nimbus](/packages/nimbus/) (`Nimbus\App`); `Pam\App` from the older [`pushinbr/pam-http`](/packages/http/) has
+the same two methods.
 
 ```php title="index.php"
 <?php
@@ -39,7 +40,7 @@ declare(strict_types=1);
 
 require __DIR__ . '/vendor/autoload.php';
 
-use Pam\App;
+use Nimbus\App;
 use Pam\Http\Psr7\Factory;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -97,13 +98,13 @@ PAM builds the `ServerRequest` from the native request: the method, an absolute 
 request target, all headers, the body as a stream, `$_SERVER` as server params, query params, cookies, the parsed
 body for form submissions and uploaded files as `UploadedFileInterface` objects.
 
-### Mixing With PAM HTTP Routes
+### Mixing With Nimbus Routes
 
 A PSR-15 handler takes over the listener. When `handler()` is set, `listen()` serves every request through the
 PSR-15 pipeline and the application's own routes and PAM middleware are not used. PSR-15 middleware registered with
 `middleware()` runs only in front of that handler.
 
-To combine both styles, keep the PAM HTTP application and call PSR-15 components from a route handler with the
+To combine both styles, keep the Nimbus application and call PSR-15 components from a route handler with the
 `Pipeline` class described below.
 
 ## Building Messages
