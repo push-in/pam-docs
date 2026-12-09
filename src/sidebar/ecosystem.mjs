@@ -97,7 +97,7 @@ export default [
       ]),
       group('Native & Mobile', [
         item('Native Plugin Catalog', 'packages/native-plugins'),
-        item('Mobile UI Architecture', 'packages/mobile-ui-architecture'),
+        item('Mobile UI 1.x Architecture', 'packages/mobile-ui-architecture'),
         item('Distribution Mirrors', 'packages/distribution-mirrors'),
       ]),
     ],
