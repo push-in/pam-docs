@@ -14,9 +14,10 @@ new Bot(
     SessionStore|false|null $sessions = null,   // null: MemorySessionStore, false: no sessions
     ?Closure $sessionKey = null,                // fn (Context): ?string, default chat id
     ?string $username = null,                   // default: fetched once with getMe
-    ?string $webhookSecret = null,
+    ?string $webhookSecret = null,              // required for webhooks
     float $sceneTtl = 900.0,
     ?Closure $sleep = null,
+    bool $allowUnsignedWebhook = false,         // accept webhook updates without a secret
 );
 ```
 
@@ -28,11 +29,12 @@ new Bot(
 | `hears(string $pattern, callable $handler)` | Handles exact text or a regex. |
 | `callbackQuery(string $pattern, callable $handler)` | Handles button data, exact or regex. |
 | `scene(string $name, callable ...$steps)` | Registers a scene. |
-| `cancelScenesOn(array $commands)` | Commands that abort any scene (default `['cancel']`). |
+| `cancelScenesOn(array $commands)` | Commands that abort the sender's scene (default `['cancel']`). |
 | `catch(callable $handler)` | Error handler `fn (Throwable $error, Context $ctx)`. |
 | `handle(array $update)` | Processes one update. |
-| `handleWebhook(string $body, ?string $secretToken = null)` | Processes a webhook request; returns `200`, `400`, or `401`. |
-| `setWebhook(string $url, array $extra = [])` | Calls `setWebhook` with the configured secret. |
+| `handleWebhook(string $body, ?string $secretToken = null)` | Processes a webhook request; returns `200`, `400`, or `401` (also for every update without a `webhookSecret`). |
+| `setWebhook(string $url, array $extra = [])` | Calls `setWebhook` with the configured secret; throws without one. |
+| `Bot::generateWebhookSecret()` | A new webhook secret: 32 random bytes, in hex. |
 | `run(int $timeout = 30, array $allowedUpdates = [], bool $dropPendingUpdates = false, int $limit = 100, ?Closure $shouldStop = null)` | Long polling. |
 | `stop()` | Stops `run()` after the current update. |
 | `username()` | The bot's username. |
@@ -53,7 +55,7 @@ Public property: `api` (`Api`). Constant: `SCENE_KEY` (`'__scene'`).
 | `text()`, `callbackData()`, `command()` | Text or caption, button data, parsed command. |
 | `reply()`, `replyWithPhoto()`, `replyWithDocument()`, `typing()` | Send to the current chat. |
 | `answer()`, `edit()`, `editMarkup()`, `delete()` | Act on the callback query or its message. |
-| `enter(string $scene, array $data = [])`, `leave()` | Enter or leave a scene. |
+| `enter(string $scene, array $data = [], bool $shared = false)`, `leave()` | Enter or leave a scene. A scene belongs to the member who entered it unless `$shared`. |
 
 ## Scene
 

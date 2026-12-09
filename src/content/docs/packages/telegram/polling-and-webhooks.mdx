@@ -63,7 +63,7 @@ Telegram allows a single `getUpdates` consumer per bot token. Running two copies
 
 ### Registering the webhook
 
-Create the bot with a secret token and register your endpoint once, for example from a deploy script:
+Create the bot with a secret token and register your endpoint once, for example from a deploy script. Make the secret once with `Bot::generateWebhookSecret()` (64 hex characters) and keep it in your environment, like the bot token:
 
 ```php
 $bot = new Bot(getenv('TELEGRAM_BOT_TOKEN'), webhookSecret: getenv('TELEGRAM_WEBHOOK_SECRET'));
@@ -76,13 +76,17 @@ $bot->setWebhook('https://example.com/telegram', [
 
 The secret must be 1 to 256 characters of `A-Z`, `a-z`, `0-9`, `_`, and `-`. Telegram sends it back in the `X-Telegram-Bot-Api-Secret-Token` header of every request, and `handleWebhook()` rejects requests without the right value using a constant-time comparison.
 
+:::caution[A webhook needs a secret]
+Since 0.2.0, a `Bot` without a `webhookSecret` answers `401` to every webhook update, and `setWebhook()` throws. Without the secret, anyone who knows the URL could forge an update: any `from.id`, past an admin check, or a `successful_payment`. If something else already authenticates the endpoint, pass `allowUnsignedWebhook: true` to the `Bot`.
+:::
+
 ### Handling requests
 
 `handleWebhook($body, $secretHeader)` processes one update and returns the HTTP status to answer with:
 
 | Status | When |
 | --- | --- |
-| `401` | The secret header is missing or wrong. |
+| `401` | The secret header is missing or wrong, or the bot has no `webhookSecret`. |
 | `400` | The body is not a JSON update. |
 | `200` | The update was handled, even if a handler threw. |
 

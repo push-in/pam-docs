@@ -60,7 +60,7 @@ To write your own store, implement `Pam\Telegram\Session\SessionStore`, which ha
 
 ## Scenes
 
-A scene is a named list of steps. When a chat enters a scene, step 0 runs immediately. Every later update from that chat goes to the current step, until the scene ends.
+A scene is a named list of steps. When a member enters a scene, step 0 runs immediately. Every later update from that member, in that chat, goes to the current step until the scene ends.
 
 ```php
 use Pam\Telegram\Context;
@@ -121,8 +121,16 @@ A `/cancel` command ends any scene. The update then continues through your norma
 $bot->command('cancel', fn (Context $ctx) => $ctx->reply('Cancelled. Send /transfer to start again.'));
 ```
 
-Change the cancel commands with `$bot->cancelScenesOn(['cancel', 'stop'])`.
+Change the cancel commands with `$bot->cancelScenesOn(['cancel', 'stop'])`. A cancel command ends only the scene of the member who sends it.
+
+### Middleware and scenes
+
+An active scene takes the update where your handlers start: after the middleware you added with `use()` before your first `on()`, `command()`, `hears()` or `callbackQuery()`, and before any handler. So an access-control, ban or rate-limit middleware also guards scene steps. A middleware added after a handler runs after the scene check, like the handlers.
+
+### Scenes in groups
+
+A scene belongs to the member who entered it. In a group, updates from other members skip the step and go to your handlers, and their `/cancel` does not end it. To let anyone in the chat answer a scene, for example a group poll, enter it with `$ctx->enter('poll', shared: true)`.
 
 :::note
-While a chat is inside a scene, its updates go straight to the current step and skip your middleware and other handlers (except the cancel commands). Validate input inside each step, and remember that a step may receive a button press or a photo instead of text.
+While a member is inside a scene, their updates go to the current step and skip your handlers (except the cancel commands). Validate input inside each step, and remember that a step may receive a button press or a photo instead of text.
 :::

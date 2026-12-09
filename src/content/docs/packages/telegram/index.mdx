@@ -20,7 +20,7 @@ The package requires PHP 8.3 or newer. With the PAM runtime installed (see [Inst
 ```bash
 mkdir acme-bot && cd acme-bot
 pam composer init --no-interaction
-pam composer require pushinbr/pam-telegram:^0.1
+pam composer require pushinbr/pam-telegram:^0.2
 ```
 
 ### Getting a token
@@ -93,8 +93,8 @@ Telegram Bot API (official HTTPS API)
 Every update, whether it comes from `getUpdates` or a webhook, goes through `Bot::handle()`:
 
 1. The chat's session is loaded.
-2. If the chat is inside a [scene](/packages/telegram/sessions-and-scenes/#scenes), the current scene step handles the update.
-3. Otherwise the update runs through your middleware and handlers in the order you registered them. The first handler that matches wins.
+2. The update runs through your middleware and handlers in the order you registered them.
+3. Where the handlers start, if the sender is inside a [scene](/packages/telegram/sessions-and-scenes/#scenes), the current scene step handles the update. Otherwise the first handler that matches wins.
 4. The session is saved if it changed.
 
 ## Next steps
