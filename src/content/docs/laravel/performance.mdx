@@ -90,11 +90,11 @@ default; if it grows, lower `N` and investigate (see
 
 ## Fork After Boot
 
-On Linux, set `PAM_PREFORK_BOOT=app` to boot Laravel once in a zygote process
-and fork every worker from the booted application:
+On Linux, `pam start` boots Laravel once in a zygote process and forks every
+worker from the booted application. This is the default since PAM 2.2.29:
 
 ```bash
-PAM_PREFORK_BOOT=app pam start pam.php --workers 8 --admin-address 127.0.0.1:3010
+pam start pam.php --workers 8 --admin-address 127.0.0.1:3010
 ```
 
 ```text
@@ -102,10 +102,15 @@ pam: post-boot zygote ready in 161 ms; forking workers from the booted applicati
 ```
 
 Workers are then ready within milliseconds and share the booted memory
-copy-on-write. PAM handles what cannot cross a fork: open sockets (database,
-Redis) are disconnected in the zygote so each worker reconnects, file offsets
-and random seeds become per-worker, and `PAM_WORKER_ID` is set before your
-`afterFork` callbacks run.
+copy-on-write. File offsets and random seeds become per-worker, and
+`PAM_WORKER_ID` is set before your `afterFork` callbacks run.
+
+Laravel opens its database and Redis connections on first use, so a boot that
+runs no query leaves none open. If a service provider opens one at boot, or
+starts a helper process, PAM 2.2.30 and later boot Laravel in every worker
+instead and log the descriptor. To keep fork-after-boot, open it on first use,
+or reopen it in an `afterFork` callback and set `PAM_PREFORK_BOOT=app`. See
+[Connections Opened at Boot](/operations/clustering/#connections-opened-at-boot).
 
 ```php title="app/Providers/AppServiceProvider.php"
 public function boot(): void
@@ -116,10 +121,11 @@ public function boot(): void
 }
 ```
 
-`PAM_PREFORK_BOOT=engine` (the default for `pam.php`) forks before PHP code
-runs: workers share OPcache but each boots Laravel itself. `PAM_PREFORK=0`
-disables forking entirely. PAM falls back to engine forking automatically if
-the boot fails or the process is multi-threaded after boot.
+`PAM_PREFORK_BOOT=engine` forks before PHP code runs: workers share OPcache
+but each boots Laravel itself, as with PAM 2.2.28. `PAM_PREFORK=0` disables
+forking entirely. PAM falls back to engine forking automatically if the boot
+fails or the process is multi-threaded after boot, and from 2.2.30 when the
+boot left a connection or a pipe open.
 
 :::note
 Laravel Octane on PAM (`pam octane:start`) uses fork-after-boot by default.

@@ -163,8 +163,11 @@ renders the same page for everyone.
 On Linux, `pam octane:start` boots Laravel once in a zygote and forks workers
 from it: new, recycled, and replacement workers are ready in milliseconds and
 share boot memory copy-on-write. The bridge closes database and Redis
-connections before the fork. Set `PAM_PREFORK_BOOT=engine` to boot Laravel in
-every worker instead.
+connections before the fork. From PAM 2.2.30, if the boot leaves any other
+connection or pipe open, PAM boots Laravel in every worker instead and logs the
+descriptor (see
+[Connections Opened at Boot](/operations/clustering/#connections-opened-at-boot)).
+Set `PAM_PREFORK_BOOT=engine` to boot Laravel in every worker.
 
 ## Compatibility
 
