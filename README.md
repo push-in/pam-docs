@@ -103,6 +103,7 @@ Runtime dependencies of the site, checked before they were added:
 
 | Package | Version | License | Evaluation |
 | --- | --- | --- | --- |
+| [`astro`](https://github.com/withastro/astro) | 7.4.14 (exact) | MIT | Upgraded from 7.1.3, which had six advisories up to 7.4.6, among them remote code execution through AVIF image optimization during the build (GHSA-26w7-cxv4-gfx2, fixed in 7.2.8). `npm audit fix` without `--force` took the high-severity transitive fixes: vite 8.4.2, sharp 0.35.6, svgo 4.1.0, devalue 6.0.4, fast-uri 3.1.9, js-yaml 4.3.3, smol-toml 1.9.1, source-map-js 1.3.0 and zod 4.6.7. Maintained by the Astro core team; about 13.6 million weekly downloads; 7.4.14 is from 2026-12-01, has no install scripts and no advisories in OSV; `npm audit` reports 0 vulnerabilities. `@astrojs/starlight` 0.41.4 accepts it (peer `astro ^7.0.2`). Checked on 2026-12-09. |
 | [`starlight-sidebar-topics`](https://github.com/HiDeoo/starlight-sidebar-topics) | 0.8.0 (exact, with `integrity` in the lock) | MIT | Maintained by HiDeoo, a Starlight maintainer; about 102,000 weekly downloads; 16 releases, the latest 0.9.0 from 2026-09; no install scripts; no advisories in OSV; its only dependency is `picomatch` `^4.0.3`. Checked on 2026-12-09. |
 
 <a id="documentation-standard"></a>
