@@ -7,7 +7,7 @@ A bot is an ordered list of middleware. Each incoming update starts at the first
 
 | Method | Runs when | `$ctx->match` |
 | --- | --- | --- |
-| `use(fn ($ctx, $next) => ...)` | Every update. Call `$next()` to continue. | |
+| `use(fn ($ctx, $next) => ...)` | Every update, scene steps included when it comes before your handlers. Call `$next()` to continue. | |
 | `on('message:text', ...)` | A [filter query](#filter-queries) matches. | |
 | `command('start', ...)` | `/start` or `/start@your_bot` | Text after the command |
 | `hears('Help', ...)` | The text is exactly `Help`. | The text |
@@ -112,7 +112,7 @@ $bot->use(function (Context $ctx, Closure $next): mixed {
 });
 ```
 
-Handlers run in registration order, and the first one that matches stops the chain unless it calls `$next()` itself. Register general middleware before specific handlers. Calling `$next()` twice throws `LogicException`.
+Handlers run in registration order, and the first one that matches stops the chain unless it calls `$next()` itself. Register general middleware before specific handlers: middleware added before the first handler also runs before [scene steps](/packages/telegram/sessions-and-scenes/#middleware-and-scenes). Calling `$next()` twice throws `LogicException`.
 
 ## The context
 
@@ -145,7 +145,7 @@ Shortcuts that act on the current chat or message:
 | `edit($text, $extra = [])` | `editMessageText` | The message of the pressed button, or the current message. |
 | `editMarkup($markup)` | `editMessageReplyMarkup` | Pass `null` to remove the keyboard. |
 | `delete()` | `deleteMessage` | |
-| `enter($scene, $data = [])` / `leave()` | | See [scenes](/packages/telegram/sessions-and-scenes/#scenes). |
+| `enter($scene, $data = [], shared: false)` / `leave()` | | See [scenes](/packages/telegram/sessions-and-scenes/#scenes). |
 
 For anything else, call the Bot API directly: `$ctx->api->call('pinChatMessage', [...])`.
 
