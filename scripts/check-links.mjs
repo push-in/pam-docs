@@ -67,8 +67,21 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
+// `curl -fsSL https://pamphp.com/install | sh` is the documented install
+// command: the static host must serve /install with the installer's bytes.
+const installer = join(output, 'install.sh');
+const installAlias = join(output, 'install');
+if (
+  !existsSync(installer) ||
+  !existsSync(installAlias) ||
+  !readFileSync(installer).equals(readFileSync(installAlias))
+) {
+  console.error('The build must contain /install with the same bytes as /install.sh.');
+  process.exit(1);
+}
+
 console.log(
-  `Checked ${inspectedLinks} internal links across ${htmlFiles.length} HTML files.`,
+  `Checked ${inspectedLinks} internal links across ${htmlFiles.length} HTML files, and /install.`,
 );
 
 function resolveTarget(directory, pathname) {
