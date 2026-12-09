@@ -87,7 +87,7 @@ Real output from three calls (`sleep 0.2`, a command that exits with `3`, and `s
 ```
 
 :::tip
-For a single command, [`Pam\Process\Command::run()`](/runtime/filesystem/#running-commands) is simpler: inside a request it runs on Tokio's process driver instead of polling pipes from PHP.
+For a single command, [`Pam\Process\Command::run()`](/runtime/filesystem/#running-commands) is simpler: inside a request the C core spawns it (`posix_spawn`) and watches its pipes on the event loop, instead of polling them from PHP.
 :::
 
 ## Task Workers

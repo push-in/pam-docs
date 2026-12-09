@@ -3,7 +3,7 @@ title: PAM 2.2.29
 description: The runtime is C and PHP, with the command line, pam.json, PHP APIs and HTTP behaviour of 2.2.28. A new release archive layout, HTTP/3 on every target, h2c proxied by the ingress, and project templates that pass their own checks.
 ---
 
-PAM 2.2.29 (released 2026-12-08) is the current stable runtime release. The
+PAM 2.2.29 (released 2026-12-09) is the current stable runtime release. The
 runtime is now a C core that embeds PHP through the Embed SAPI; the Rust
 implementation is gone. Projects keep working as they are: the command line,
 `pam.json`, the PHP APIs and the HTTP behaviour are those of
@@ -38,9 +38,9 @@ or the installer again.
 
 ## What to Check When You Upgrade
 
-Most applications need no change. Three things behave differently; the
-[Upgrade Guide](/project/upgrade/#upgrading-to-2229-from-2228) explains each
-one with its impact.
+Most applications need no change. Five things behave differently; the
+[Upgrade Guide](/project/upgrade/#upgrading-to-2229-from-2228) explains the
+first three with their impact.
 
 - **Release archive layout.** On Linux x86_64, `bin/pam` is a small C front and
   PHP is linked into `libexec/pam-engine`; that archive has no
@@ -52,6 +52,64 @@ one with its impact.
   ingress answered every h2c stream with `503`.
 - **`pam test` runs the `test` script.** Without runner arguments, `pam test`
   runs the `test` script of `composer.json` when the project declares one.
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later.** `bin/pam` is now
+  a launcher for `libexec/pam-engine`, which PAM Desktop 2.4.0 does not package:
+  an application it builds with this runtime does not start (`PAM-E007`). Run
+  `pam composer update pushinbr/pam-desktop` before `pam desktop build`.
+- **`pam start --workers N` forks workers from the booted application.**
+  Connections an application opens at boot (a PDO or socket client created at
+  the top of the script) are closed in the parent before the fork and are not
+  reopened for you, so every request that uses them fails. Open them on first
+  use, reconnect them in a `Pam\Fork::afterFork()` callback, or set
+  `PAM_PREFORK_BOOT=engine` to boot each worker on its own, as 2.2.28 did. Start
+  helper processes (`proc_open`) the same way. Laravel, Octane, Nimbus and the
+  `pam init` templates are not affected.
+
+## Known Issues
+
+Fixes are on their way in the next patch releases.
+
+- **Output to a file without `O_APPEND`.** `pam start --workers N` loses lines
+  when standard output or error goes to a file opened that way
+  (`pam start app.php > app.log`, systemd `StandardOutput=file:`). Use `>>`,
+  journald or `StandardOutput=append:`. Fixed in 2.2.30.
+- **Laravel sessions through `pam.php`.** With `SESSION_DRIVER=database` (the
+  `laravel` template's default) or `cookie`, every visitor after the first one a
+  worker serves loses the session, and forms answer 419. Use
+  `SESSION_DRIVER=file` until the fix ships. 2.2.28 behaves the same.
+- **`pam build` on Linux x86_64 leaves the ICU data out of the bundle.** In the
+  built application `NumberFormatter`, `IntlDateFormatter`, `Collator` and
+  `Transliterator` throw `IntlException`, and some calls return a wrong value
+  without an error. Copy the data into the bundle after building:
+
+  ```bash
+  mkdir -p dist/share/pam/icu
+  cp "$(dirname "$(readlink -f "$(command -v pam)")")"/../share/pam/icu/* dist/share/pam/icu/
+  ```
+- **A request that blocks past `requestTimeoutMs`** (30 s by default) gets its
+  504, but the requests already queued on that worker get a connection reset
+  instead of being served. Keep blocking work under the timeout, raise
+  `requestTimeoutMs` for slow endpoints, or run more than one worker.
+- **PHP extension isolation does not work in 2.2.29.** On Linux x86_64 and
+  macOS every extension is built in, so `--php-extension` and the extension
+  profiles leave the worker with all of them. On Linux aarch64, which loads
+  extensions as shared modules, they look for the listed extensions in PHP's
+  built-in directory (`/usr/lib/php/20250925`) instead of PAM's
+  `lib/php/extensions`, so the worker starts without them, or with a system
+  PHP's copies when one is installed. On every target they also turn off the
+  `conf.d` scan. Where you relied on isolation, drop those flags and the
+  profile, then put `disable_functions` in an `.ini` file in a directory listed
+  in `PAM_PHP_INI_SCAN_DIR`. PHP 8.5 has no `disable_classes`, so classes such
+  as `SoapClient` cannot be removed through configuration: never
+  `unserialize()` untrusted data without `allowed_classes`. FFI stays
+  unavailable to application code under the default `ffi.enable=preload`.
+- **`PAM_IO_THREADS` has no effect.** The 2.2.29 core does not read it: each
+  worker serves HTTP on the thread that runs PHP, so a blocking call holds that
+  worker's other connections until it returns or `requestTimeoutMs` expires.
+  Keep blocking work short or move it to a queue, and run more workers.
+- **Port already in use.** `pam: serving http://…` is printed before the port is
+  bound, and a single worker exits with `pam: cannot listen on …` (status 70)
+  instead of `PAM-E008`. Check that the port is free before starting.
 
 ## The C Runtime
 
