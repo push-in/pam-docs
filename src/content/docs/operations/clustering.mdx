@@ -83,7 +83,7 @@ To keep forking from the booted application, use one of these:
 With `PAM_PREFORK_BOOT=app`, PAM forks anyway and closes what the boot left open, once, before the first fork:
 
 - every socket becomes a fresh unconnected one, and the client that owns it gets "not connected" until it reconnects;
-- every pipe the boot opened reads end-of-file and fails on write, so a worker never receives data meant for another.
+- every pipe the boot opened reads end-of-file and fails on write, so a worker never receives data meant for another. A helper that exits when its standard input closes ends at the fork: start one per worker in an `afterFork` callback instead.
 
 Listeners, files, copies of standard input, output and error, and descriptors inherited from the supervisor do not count.
 
