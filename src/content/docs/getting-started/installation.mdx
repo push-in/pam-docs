@@ -58,8 +58,8 @@ Keep your projects inside the Linux file system (for example `~/code`), not unde
 When it finishes, the installer prints the installed version and the release directory:
 
 ```text
-pam 2.2.27
-PAM installed at /home/alice/.local/share/pam/v2.2.27-linux-x86_64
+pam 2.2.29
+PAM installed at /home/alice/.local/share/pam/v2.2.29-linux-x86_64
 ```
 
 If the script also prints `Add /home/alice/.local/bin to PATH`, add that directory to your shell profile and open a new terminal:
@@ -85,7 +85,7 @@ The installer follows the XDG base directories and never writes outside your hom
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/share/pam/vX.Y.Z-<target>/` | One directory per installed release: `bin/`, `lib/` (PHP and its shared libraries), `lib/php/extensions/`, `etc/php.ini`, `etc/conf.d/`. |
+| `~/.local/share/pam/vX.Y.Z-<target>/` | One directory per installed release: `bin/` (`pam`, and the `pam-run` and `php` launchers), `lib/`, `etc/php.ini`, `etc/conf.d/` and `share/pam/`. On Linux x86_64, PHP is linked into `libexec/pam-engine`; on Linux ARM64 and macOS, `lib/` holds `libphp` and the shared extensions. See [the archive layout](/project/release-2-2-29/#release-archive-layout). |
 | `~/.local/bin/pam` | A symlink to the active release's `bin/pam-run` launcher. |
 | `~/.cache/pam/` | The verified Composer PHAR and other caches. |
 | `~/.local/state/pam/` | Process-manager state and logs, created the first time you use `pam up`. |
@@ -98,7 +98,7 @@ The installer accepts a release tag as its only argument and reads a few environ
 
 | Variable | Purpose |
 | --- | --- |
-| `PAM_VERSION` | Release tag to install, such as `v2.2.27`. Defaults to the latest GitHub release. |
+| `PAM_VERSION` | Release tag to install, such as `v2.2.29`. Defaults to the latest GitHub release. |
 | `PAM_INSTALL_DIR` | Directory that holds the versioned release directories. Defaults to `$XDG_DATA_HOME/pam` or `~/.local/share/pam`. |
 | `PAM_BIN_DIR` | Directory for the `pam` symlink. Defaults to `$XDG_BIN_HOME` or `~/.local/bin`. |
 | `PAM_RELEASE_BASE_URL` | Alternate download base for a controlled mirror. |
@@ -106,8 +106,8 @@ The installer accepts a release tag as its only argument and reads a few environ
 Pin an exact version in CI and container builds so every run installs the same bits:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/download/v2.2.27/install.sh \
-  | PAM_VERSION=v2.2.27 sh
+curl -fsSL https://github.com/push-in/pam/releases/download/v2.2.29/install.sh \
+  | PAM_VERSION=v2.2.29 sh
 ```
 
 Print the built-in help with `sh install.sh --help`.
@@ -135,8 +135,8 @@ PAM / SYSTEM DIAGNOSTICS
 ● [ok] PHP Embed version: 8.5.13
 ◆ [info] Embed SAPI: embed
 ◆ [info] Zend Engine: 4.5.13
-◆ [info] Embed php.ini: /home/alice/.local/share/pam/v2.2.27-linux-x86_64/etc/php.ini
-◆ [info] Embed scanned INI files: 38
+◆ [info] Embed php.ini: /home/alice/.local/share/pam/v2.2.29-linux-x86_64/etc/php.ini
+◆ [info] Embed scanned INI files: 0
 ◆ [info] Xdebug=false · OPcache=true
 ```
 
@@ -163,20 +163,20 @@ Run `pam doctor` after every dependency change and before every release. In CI, 
 ```bash
 pam self-update --check   # verify and report a newer release, change nothing
 pam self-update           # install the latest authorized release
-pam self-update v2.2.27   # install one exact version
+pam self-update v2.2.29   # install one exact version
 ```
 
 Downgrades are refused unless you name the version and opt in explicitly:
 
 ```bash
-pam self-update v2.2.26 --allow-downgrade
+pam self-update v2.2.28 --allow-downgrade
 ```
 
 Re-running the installer script also works and is the simplest way to update inside container builds.
 
 ## Choosing the PHP Version
 
-Each PAM release embeds exactly one PHP build for the server runtime. PAM 2.2.27 ships **PHP 8.5.13**, and new projects require `php: ^8.5`. To move to a newer PHP patch release, update PAM; there is no separate PHP to manage.
+Each PAM release embeds exactly one PHP build for the server runtime. PAM 2.2.29 ships **PHP 8.5.13**, and new projects require `php: ^8.5`. To move to a newer PHP patch release, update PAM; there is no separate PHP to manage.
 
 ```bash
 pam -r 'echo PHP_VERSION, PHP_EOL;'

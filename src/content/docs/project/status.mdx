@@ -1,10 +1,10 @@
 ---
 title: Project Status
-description: What PAM 2.2.27 supports today, how mature each surface is, and where your own responsibility begins.
+description: What PAM 2.2.29 supports today, how mature each surface is, and where your own responsibility begins.
 ---
 
 This page states what each part of PAM supports in the current release,
-**PAM 2.2.27**, and what remains your responsibility as an application owner. A
+**PAM 2.2.29**, and what remains your responsibility as an application owner. A
 stable contract means the documented CLI, runtime, and package interfaces follow
 [Semantic Versioning](/project/release-notes/#versioning-scheme). It does not mean
 every third-party PHP package, PHP extension, device, or workload has been tested
@@ -20,7 +20,7 @@ pam test
 
 ## Support Matrix
 
-| Surface | Supported in 2.2.27 | Your responsibility |
+| Surface | Supported in 2.2.29 | Your responsibility |
 | --- | --- | --- |
 | Server runtime | Linux x86_64 and ARM64, macOS ARM64 and x86_64; PHP 8.5 Embed by default; HTTP/1.1, HTTP/2, HTTP/3, WebSockets, SSE, async I/O, prefork workers | Soak tests for your workload, extension safety, OS limits |
 | CLI and project lifecycle | `pam init`, `pam dev`, generators, Composer, quality, `doctor`, build, release, and process management commands | Project scripts and credentials |

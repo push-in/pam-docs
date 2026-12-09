@@ -171,7 +171,7 @@ pam startup --install    # install a systemd user service that restores it at bo
 
 ## Bundles With `pam build`
 
-`pam build` creates a new directory with a copy of your project, the `pam` binary, its PHP library and a `manifest.json` that records the size and SHA-256 of every file:
+`pam build` creates a new directory with a copy of your project, the PAM runtime with the PHP configuration and extensions it runs with, and a `manifest.json` that records the size and SHA-256 of every file:
 
 ```bash
 pam build --entry index.php --output release
@@ -179,29 +179,27 @@ pam build --entry index.php --output release
 
 ```text
 release/
-├── app/            your project (without .git, .pam, .env, node_modules and target)
-├── bin/pam
-├── bin/pam-run     launcher: runs bin/pam app/index.php with lib/ on the library path
-├── lib/libphp.so
-└── manifest.json
+├── app/                your project (without .git, .pam, .env, node_modules and target)
+├── bin/pam             the PAM runtime
+├── bin/pam-run         launcher: runs bin/pam app/index.php with the bundle's php.ini and extensions
+├── etc/php.ini
+├── etc/conf.d/
+├── lib/                libphp with its libraries and extensions, or only the libraries a
+│                       static runtime leaves shared
+├── share/pam/runtime/  the PAM runtime prelude
+└── manifest.json       pamVersion, target, entry, phpLibrary, phpIni, phpIniScanDirs,
+                        phpExtensionDir and the SHA-256 of every file
 ```
 
 The output directory must not exist, and `vendor/autoload.php` must already be installed. The project is copied as it is, so run `pam composer install --no-dev` first if you do not want development dependencies in the bundle.
 
-:::caution[Shared extensions are not bundled]
-In PAM 2.2.27 the bundle carries `libphp.so` but not the release's shared extension directory or `php.ini`. Applications that need shared extensions such as `pdo` or `tokenizer` (the `api` and `web` templates do) fail to boot from a bare bundle. Run the bundle on a host that has the same PAM release installed, and export that release's paths:
+`bin/pam-run` exports `PHPRC`, `PHP_INI_SCAN_DIR` and `PAM_EXTENSION_DIR` for the bundled copies, so applications that need shared extensions such as `pdo` or `tokenizer` (the `api` and `web` templates do) boot from the bundle itself:
 
 ```bash
-PAM_ROOT="$HOME/.local/share/pam/v2.2.27-linux-x86_64"
-PAM_EXTENSION_DIR="$PAM_ROOT/lib/php/extensions" \
-PHPRC="$PAM_ROOT/etc/php.ini" \
-PHP_INI_SCAN_DIR="$PAM_ROOT/etc/conf.d" \
-LD_LIBRARY_PATH="$PAM_ROOT/lib" \
 PAM_PORT=3000 release/bin/pam-run
 ```
 
 For most server deployments, prefer the container image or `pam deploy:remote`.
-:::
 
 ## Rolling Out and Rolling Back
 

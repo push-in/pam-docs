@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.27, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.29, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.27**, published on 2026-11-24. The complete, line-by-line
+release is **PAM 2.2.29**, published on 2026-12-08. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -33,7 +33,7 @@ PAM follows [Semantic Versioning](https://semver.org) since 1.0.0:
 - **Major releases** (`1.x` → `2.x`) may change public contracts.
 
 The runtime and the official Composer packages are versioned independently. For
-example, PAM 2.2.27 generates new projects against Nimbus `^0.7` and Arcano
+example, PAM 2.2.29 generates new projects against Nimbus `^0.8` and Arcano
 `^0.2.9`. Each package has its own changelog in its repository.
 
 ### Support Policy
@@ -48,6 +48,49 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.29
+
+Released 2026-12-08. The runtime is a C core with the PHP Embed SAPI, and the
+Rust implementation is removed. The command line, `pam.json`, the PHP APIs and
+the HTTP behaviour are those of 2.2.28. The same runtime was briefly tagged
+3.0.0 on 2026-12-05; that tag is withdrawn and 2.2.29 replaces it.
+
+- New release archive layout: on Linux x86_64, `bin/pam` is a small front and
+  PHP is linked into `libexec/pam-engine`, without `lib/libphp.so`.
+  `bin/pam-run` and `bin/php` stay the entry points.
+- HTTP/3 in every archive, with OpenSSL 3.5 linked statically.
+- **Behaviour change:** h2c requests on the ingress are proxied to the worker
+  pool over HTTP/2 instead of being answered with `503`.
+- **Behaviour change:** without runner arguments, `pam test` runs the `test`
+  script of `composer.json` when the project declares one.
+- Fresh `pam init` projects pass their own `pam lint`, `pam test` and
+  `pam release --check`, and the `Next` line that `pam init` prints works as
+  printed.
+- A request with an invalid JSON body reaches the application, which answers
+  `422`, instead of ending in HTTP 500.
+- The bundled PAM Native SDK is 1.55.0, with the C engine.
+
+Read the [PAM 2.2.29 release record](/project/release-2-2-29/) for the
+measurements and the details.
+
+## PAM 2.2.28
+
+Released 2026-12-02, with runtime fixes found while documenting 2.2.27.
+
+- `pam build` bundles the PHP configuration and shared extensions of the PAM
+  that runs it, so a bundle of the `api` template passes Composer's platform
+  check.
+- `pam extensions` and `pam doctor` work inside a project directory.
+- `pam format` and `pam lint` check the project's own sources: `sources` in
+  `pam.json`, else the PSR-4 directories of `composer.json`.
+- `pam dev` stops its runtime on `SIGTERM` and `SIGHUP`, and `/ready` counts
+  task workers.
+- **Behaviour change:** a CORS preflight reaches the application unless
+  `corsOrigins` is configured, so middleware such as Nimbus `CorsMiddleware`
+  answers it.
+- `pam init` requires Nimbus `^0.8`, the lean core whose optional integrations
+  are separate `pushinbr/nimbus-*` packages.
 
 ## PAM 2.2.27
 
@@ -184,8 +227,9 @@ first:
 
 ## Release Archive
 
-Detailed records of earlier releases, with their evidence and artifacts:
+Detailed records of releases, with their evidence and artifacts:
 
+- [PAM 2.2.29](/project/release-2-2-29/)
 - [PAM 2.2.27](/project/release-2-2-27/)
 - [PAM 2.2.16](/project/release-2-2-16/)
 - [PAM 2.2.15](/project/release-2-2-15/)

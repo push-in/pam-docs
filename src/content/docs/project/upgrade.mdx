@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.27 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.29 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.27   # install one exact release
+pam self-update v2.2.29   # install one exact release
 pam --version
 pam doctor
 ```
@@ -38,7 +38,7 @@ pam doctor
 Downgrades are refused unless you authorize exactly one older version:
 
 ```bash
-pam self-update v2.2.26 --allow-downgrade
+pam self-update v2.2.28 --allow-downgrade
 ```
 
 You can also pin a version with the installer, which is useful in Dockerfiles and
@@ -46,7 +46,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.27 sh
+  | PAM_VERSION=v2.2.29 sh
 ```
 
 ### Updating Packages
@@ -69,6 +69,60 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.29 From 2.2.28
+
+The runtime is now C and PHP. The command line, `pam.json`, the PHP APIs and the
+HTTP behaviour do not change; the [release record](/project/release-2-2-29/)
+explains what does.
+
+### New Release Archive Layout
+
+**Likelihood of impact: Low**
+
+On Linux x86_64, `bin/pam` is a small C front, PHP is linked into
+`libexec/pam-engine`, and ICU's data is in `share/pam/icu`. That archive has no
+`lib/libphp.so`. Linux aarch64 keeps `lib/libphp.so`, and macOS keeps
+`lib/libphp.dylib`.
+
+Start PAM through `bin/pam`, `bin/pam-run` or `bin/php`, as the installer and
+`pam startup` units do. A Dockerfile or script that copies `libphp.so` out of
+the release directory, or sets `LD_LIBRARY_PATH` to it, must use those launchers
+instead.
+
+### h2c on the Ingress Is Proxied
+
+**Likelihood of impact: Low**
+
+A cleartext HTTP/2 request on the ingress (`--ingress-address`) is proxied to the
+worker pool over HTTP/2. 2.2.28 answered every h2c stream on the ingress with
+`503`. If a health check or a client relied on that `503`, it now reaches your
+application.
+
+### `pam test` Runs the `test` Script
+
+**Likelihood of impact: Medium**
+
+Without runner arguments, `pam test` runs the `test` script of `composer.json`
+when the project declares one, through `pam composer run-script test` and
+without Composer's 300-second timeout. In a Laravel project this runs
+`artisan config:clear` and `artisan test`. Pass runner arguments
+(`pam test --filter UserTest`), `--pest` or `--phpunit` to run Pest or PHPUnit
+directly, as before. A `test` script that calls `pam test` itself gets the
+runner, so it does not loop.
+
+## Upgrading to 2.2.28 From 2.2.27
+
+### CORS Preflights Reach the Application
+
+**Likelihood of impact: Medium**
+
+A CORS preflight (`OPTIONS` with `Origin` and `Access-Control-Request-Method`)
+reaches the application unless the `corsOrigins` server option is configured, so
+application middleware such as Nimbus `CorsMiddleware` answers it. With
+`corsOrigins` set, the runtime still answers the preflight with `204`, as before.
+2.2.27 answered every preflight itself, without CORS headers when `corsOrigins`
+was empty. See [CORS](/runtime/http/#cors).
 
 ## Upgrading to 2.2.27 From 2.2.26
 
