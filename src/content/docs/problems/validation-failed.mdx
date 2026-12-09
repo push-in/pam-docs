@@ -1,0 +1,25 @@
+---
+title: Validation Failed
+description: The Nimbus problem type validation-failed (code 1, HTTP 422), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when the request body or query failed validation: an `Input` or `FormRequest` rule, or a `ValidationException` your code threw. `IdempotencyMiddleware` also answers with it when the `Idempotency-Key` header is missing or invalid.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/validation-failed/` |
+| `code` | `1` (`Nimbus\Http\ProblemCode::ValidationFailed`) |
+| `status` | `422` |
+
+```http
+HTTP/1.1 422 Unprocessable Content
+content-type: application/problem+json; charset=utf-8
+
+{"errors":{"email":["The email field must be a valid email address."]},"type":"https:\/\/pamphp.com\/problems\/validation-failed\/","title":"The submitted data is invalid.","status":422,"code":1}
+```
+
+## What the client does
+
+Read the `errors` member: each field maps to its messages. Fix those fields and send the request again; sending it unchanged gets the same answer.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

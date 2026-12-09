@@ -1,0 +1,25 @@
+---
+title: Timeout
+description: The Nimbus problem type timeout (code 7, HTTP 504), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when the request ran past its deadline (`DeadlineMiddleware`). The handler was stopped; work it started may or may not have finished.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/timeout/` |
+| `code` | `7` (`Nimbus\Http\ProblemCode::Timeout`) |
+| `status` | `504` |
+
+```http
+HTTP/1.1 504 Gateway Timeout
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/timeout\/","title":"Request deadline exceeded.","status":504,"code":7}
+```
+
+## What the client does
+
+Retry later. For a request that changes data, check its result first, or send it with an `Idempotency-Key` so a repeat is safe.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

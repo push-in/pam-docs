@@ -73,7 +73,7 @@ $ curl -X POST http://127.0.0.1:3000/api/products -H 'content-type: application/
     "price": ["Prices are stored in cents and must be positive."],
     "tags.1": ["The tags.1 field must only contain letters, numbers, dashes, and underscores."]
   },
-  "type": "https://pam.dev/problems/1",
+  "type": "https://pamphp.com/problems/validation-failed/",
   "title": "The submitted data is invalid.",
   "status": 422,
   "code": 1
@@ -145,7 +145,7 @@ $ curl -X POST http://127.0.0.1:3000/orders -H 'content-type: application/json' 
     "items.1.sku": ["The items.1.sku field must only contain letters, numbers, dashes, and underscores."],
     "items.1.quantity": ["The items.1.quantity field must be between 1 and 99."]
   },
-  "type": "https://pam.dev/problems/1",
+  "type": "https://pamphp.com/problems/validation-failed/",
   "title": "The submitted data is invalid.",
   "status": 422,
   "code": 1
@@ -238,7 +238,7 @@ $ curl -X POST http://127.0.0.1:3000/invites -H 'content-type: application/json'
 
 $ curl -X POST http://127.0.0.1:3000/invites -H 'content-type: application/json' \
     -d '{"email":"nope","role":"owner","expires_in_days":90}'
-{"errors":{"email":["The email field must be a valid email address."],"role":["The role field must be one of: member, admin."],"expires_in_days":["The expires_in_days field must be at most 30."]},"type":"https:\/\/pam.dev\/problems\/1","title":"The submitted data is invalid.","status":422,"code":1}
+{"errors":{"email":["The email field must be a valid email address."],"role":["The role field must be one of: member, admin."],"expires_in_days":["The expires_in_days field must be at most 30."]},"type":"https:\/\/pamphp.com\/problems\/validation-failed\/","title":"The submitted data is invalid.","status":422,"code":1}
 ```
 
 The rules come from the class itself:

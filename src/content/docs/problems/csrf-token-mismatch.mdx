@@ -1,0 +1,25 @@
+---
+title: CSRF Token Mismatch
+description: The Nimbus problem type csrf-token-mismatch (code 13, HTTP 419), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when a state-changing request to a route behind `VerifyCsrfTokenMiddleware` carried no CSRF token, or one that does not match the session's.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/csrf-token-mismatch/` |
+| `code` | `13` (`Nimbus\Http\ProblemCode::CsrfTokenMismatch`) |
+| `status` | `419` |
+
+```http
+HTTP/1.1 419
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/csrf-token-mismatch\/","title":"The CSRF token is missing or invalid.","status":419,"code":13}
+```
+
+## What the client does
+
+Reload the page or fetch a new token, and send it in the `_token` field or in the `X-CSRF-TOKEN` or `X-XSRF-TOKEN` header.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

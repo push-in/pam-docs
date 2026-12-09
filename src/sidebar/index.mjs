@@ -19,7 +19,7 @@ export const topics = [
 // Pages that are not listed in a sidebar but still belong to a topic.
 export const topicOptions = {
   topics: {
-    runtime: ['/project', '/project/**', '/community/**'],
+    runtime: ['/project', '/project/**', '/community/**', '/problems/**'],
     native: ['/mobile-ui/**'],
   },
 };

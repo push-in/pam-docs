@@ -1,0 +1,25 @@
+---
+title: Forbidden
+description: The Nimbus problem type forbidden (code 3, HTTP 403), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when the user is authenticated but not allowed to do this: a gate or policy denied it (`AuthorizeMiddleware`, `Gate`), or an `Input`/`FormRequest` `authorize()` returned false.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/forbidden/` |
+| `code` | `3` (`Nimbus\Http\ProblemCode::Forbidden`) |
+| `status` | `403` |
+
+```http
+HTTP/1.1 403 Forbidden
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/forbidden\/","title":"This action is not authorized.","status":403,"code":3}
+```
+
+## What the client does
+
+Do not retry with the same credentials. Show the user that the action is not available to them.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

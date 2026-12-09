@@ -136,7 +136,7 @@ message grouped by field:
     "title": ["The title field is required."],
     "status": ["The status field is invalid."]
   },
-  "type": "https://pam.dev/problems/1",
+  "type": "https://pamphp.com/problems/validation-failed/",
   "title": "The submitted data is invalid.",
   "status": 422,
   "code": 1
@@ -244,7 +244,7 @@ Every error PAM HTTP produces uses [RFC 9457](https://www.rfc-editor.org/rfc/rfc
 | 8 | `InternalError` | 500 |
 | 9 | `MethodNotAllowed` | 405 |
 
-The `type` is `https://pam.dev/problems/{code}`.
+The `type` is the page of the code under `https://pamphp.com/problems/`, such as `https://pamphp.com/problems/not-found/`; see [Problem Types](/problems/).
 
 ### Throwing HTTP Errors
 
@@ -259,7 +259,7 @@ throw new HttpException(409, ProblemCode::Conflict, 'Version conflict.', ['curre
 ```
 
 ```json
-{"currentVersion":3,"type":"https://pam.dev/problems/5","title":"Version conflict.","status":409,"code":5}
+{"currentVersion":3,"type":"https://pamphp.com/problems/conflict/","title":"Version conflict.","status":409,"code":5}
 ```
 
 ### Unexpected Exceptions
@@ -268,7 +268,7 @@ Any other exception is logged through PAM telemetry with its class, message, fil
 receives only a generic `500`:
 
 ```json
-{"type":"https://pam.dev/problems/8","title":"Internal Server Error","status":500,"code":8}
+{"type":"https://pamphp.com/problems/internal-error/","title":"Internal Server Error","status":500,"code":8}
 ```
 
 Exception messages never reach the client.

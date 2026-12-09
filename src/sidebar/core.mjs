@@ -79,6 +79,7 @@ export default [
       item('Configuration Reference', 'reference/configuration'),
       item('Environment Variables', 'reference/environment'),
       item('Error Codes', 'reference/errors'),
+      item('Problem Types', 'problems'),
     ],
   },
   {

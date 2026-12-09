@@ -1,0 +1,28 @@
+---
+title: Problem Types
+description: Every problem type Nimbus answers with, its code and HTTP status, one page each under pamphp.com/problems.
+---
+
+Nimbus answers every error with an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document (`application/problem+json`). Its `type` is the address of one of the pages below, and its `code` is the stable integer of `Nimbus\Http\ProblemCode`.
+
+| `type` | `code` | `ProblemCode` | Status |
+| --- | --- | --- | --- |
+| [`validation-failed`](/problems/validation-failed/) | `1` | `ValidationFailed` | 422 |
+| [`unauthenticated`](/problems/unauthenticated/) | `2` | `Unauthenticated` | 401 |
+| [`forbidden`](/problems/forbidden/) | `3` | `Forbidden` | 403 |
+| [`not-found`](/problems/not-found/) | `4` | `NotFound` | 404 |
+| [`conflict`](/problems/conflict/) | `5` | `Conflict` | 409 |
+| [`rate-limited`](/problems/rate-limited/) | `6` | `RateLimited` | 429 |
+| [`timeout`](/problems/timeout/) | `7` | `Timeout` | 504 |
+| [`internal-error`](/problems/internal-error/) | `8` | `InternalError` | 500 |
+| [`method-not-allowed`](/problems/method-not-allowed/) | `9` | `MethodNotAllowed` | 405 |
+| [`invalid-signature`](/problems/invalid-signature/) | `10` | `InvalidSignature` | 403 |
+| [`payload-too-large`](/problems/payload-too-large/) | `11` | `PayloadTooLarge` | 413 |
+| [`unsupported-media-type`](/problems/unsupported-media-type/) | `12` | `UnsupportedMediaType` | 415 |
+| [`csrf-token-mismatch`](/problems/csrf-token-mismatch/) | `13` | `CsrfTokenMismatch` | 419 |
+
+Build a `type` in code with `ProblemCode::NotFound->type()` instead of writing the URL: `ProblemCode::TYPE_BASE` is `https://pamphp.com/problems/`, and `slug()` gives the last segment. Clients that switch on `code` keep working across versions.
+
+:::note
+Before the Nimbus release that introduced these pages, `type` ended in `/problems/<code>` on a domain the project never owned. Code that compares `type` as a string must use the new values; `code` did not change.
+:::

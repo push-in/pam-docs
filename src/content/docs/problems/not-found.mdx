@@ -1,0 +1,25 @@
+---
+title: Not Found
+description: The Nimbus problem type not-found (code 4, HTTP 404), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when no route matches the request path, or a handler threw `HttpException` with `ProblemCode::NotFound` for a resource that does not exist (`User not found.`, a storage URL that names no file).
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/not-found/` |
+| `code` | `4` (`Nimbus\Http\ProblemCode::NotFound`) |
+| `status` | `404` |
+
+```http
+HTTP/1.1 404 Not Found
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/not-found\/","title":"Route not found.","status":404,"code":4}
+```
+
+## What the client does
+
+Check the URL and the resource identifier. Retrying the same request gets the same answer.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

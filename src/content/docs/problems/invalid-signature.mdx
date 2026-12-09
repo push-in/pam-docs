@@ -1,0 +1,25 @@
+---
+title: Invalid Signature
+description: The Nimbus problem type invalid-signature (code 10, HTTP 403), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when a signed URL failed its check (`ValidateSignatureMiddleware`, storage URLs): the signature does not match, the URL expired (`The signed URL has expired.`), or a storage upload URL carries no size limit.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/invalid-signature/` |
+| `code` | `10` (`Nimbus\Http\ProblemCode::InvalidSignature`) |
+| `status` | `403` |
+
+```http
+HTTP/1.1 403 Forbidden
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/invalid-signature\/","title":"The URL signature is invalid.","status":403,"code":10}
+```
+
+## What the client does
+
+Ask the application for a new signed URL. Editing the URL or its query invalidates the signature.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

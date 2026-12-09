@@ -1,0 +1,25 @@
+---
+title: Unauthenticated
+description: The Nimbus problem type unauthenticated (code 2, HTTP 401), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when the route needs an authenticated user and the request carried no valid credentials: `AuthenticateMiddleware`, a gate check without a user, or a refresh token that is invalid or was already used.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/unauthenticated/` |
+| `code` | `2` (`Nimbus\Http\ProblemCode::Unauthenticated`) |
+| `status` | `401` |
+
+```http
+HTTP/1.1 401 Unauthorized
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/unauthenticated\/","title":"Authentication is required.","status":401,"code":2}
+```
+
+## What the client does
+
+Sign in again, or refresh the access token, then retry. A refused refresh token cannot be retried: start a new sign-in.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).
