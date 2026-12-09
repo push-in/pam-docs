@@ -85,7 +85,7 @@ $client->onMessage(static function (MessageReceived $event): void {
 `downloadMedia()` returns `null` when the message has no media or WhatsApp Web can no longer provide it.
 
 ### Streaming large files
-
+`downloadMedia()` holds the whole file in memory, and the sender chooses its size. For media from other people, and for videos and large documents, stream it in chunks instead:
 `downloadMedia()` holds the whole file in memory. For videos and large documents, stream it in chunks instead:
 
 ```php

@@ -69,19 +69,30 @@ JPEG, PNG, and WebP images are sent as photos, and MP4 and WebM videos as videos
 ```php
 use Pam\TelegramWeb\MediaType;
 
-if ($message->hasMedia && in_array($message->mediaType, [MediaType::Photo, MediaType::Document], true)) {
+if ($message->hasMedia
+    && in_array($message->mediaType, [MediaType::Photo, MediaType::Document], true)
+    && ($message->fileSize ?? 0) <= 20 * 1024 * 1024) {
     echo $message->fileName ?? 'photo', ' ', $message->mimeType, ' ', $message->fileSize, PHP_EOL;
 
-    $path = $message->download()->saveTo(__DIR__.'/downloads');
+    $path = $message->download()->saveTo(__DIR__.'/downloads'); // the directory must exist
     echo "Saved to {$path}\n";
 }
 ```
 
 `mediaType` is a `MediaType`: `Photo`, `Video`, `VideoNote`, `Animation`, `Audio`, `Voice`, `Sticker`, `Document`, `Location`, `Contact`, `Poll`, or `Other`.
 
-`download()` (or `$client->downloadMedia($chatId, $messageId)`) returns a `DownloadedFile` with `name`, `mimeType`, `contents`, and `size()`. `saveTo()` accepts a file path, or a directory in which case it keeps the original, sanitized file name, and returns the path it wrote.
+`download()` (or `$client->downloadMedia($chatId, $messageId)`) returns a `DownloadedFile` with `name`, `mimeType`, `contents`, and `size()`. The sender chooses `name` and `mimeType`: treat them as data, not as a path.
 
-Files cross between the browser and PHP in 6 MB chunks. `ClientOptions` sets the time limit per file (`fileTimeoutSeconds`, default 300 seconds) and the largest download (`maxDownloadBytes`, default 100 MB).
+Anyone who can message the account decides what it downloads. Since 0.4.0:
+
+- The file crosses from the browser in chunks of up to 6 MB and goes to a temporary file, never whole into PHP's memory. `contents` reads it all into a string, so prefer `saveTo()` or `saveAs()` for large files.
+- `saveTo($directory)` needs an existing directory and names the file `{chatId}_{messageId}_{random}.{ext}`, with the extension from an allow-list of MIME types (`.bin` otherwise). A sender's `shell.php` or `index.html` never lands under that name. `saveTo($directory, keepSenderName: true)` uses the sender's sanitized name; keep such a directory out of the web root.
+- `saveAs($path)` saves under a path you choose.
+- Neither replaces an existing file nor follows a symlink, even a dangling one: they throw instead. Both return the path they wrote.
+
+`ClientOptions` sets the time limit per file (`fileTimeoutSeconds`, default 300 seconds) and the largest download (`maxDownloadBytes`). By default, that is a quarter of PHP's `memory_limit`, at most 100 MB.
+
+Up to 0.3.1, `download()` kept the whole file in memory, and `saveTo()` used the sender's file name and replaced existing files. Update to 0.4.0.
 
 ## Managing messages
 
