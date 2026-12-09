@@ -64,10 +64,10 @@ Example Domain
 
 Here is what happened:
 
-1. `Browser::launch()` started Chrome in headless mode with a temporary profile and a random local debugging port.
+1. `Browser::launch()` started Chrome in headless mode with a temporary profile, talking CDP over a pipe that only your PHP process holds.
 2. `newPage()` created a new tab, attached a CDP session to it, and waited for the `load` event of the URL.
 3. `evaluate()` ran `document.title` in the page and returned the value as a PHP string.
-4. `close()` asked Chrome to exit, closed the WebSocket, stopped the process, and deleted the temporary profile.
+4. `close()` asked Chrome to exit, closed the pipe, stopped the process, and deleted the temporary profile.
 
 :::tip
 Always close the browser in a `finally` block. `Browser` also closes itself in its destructor, but an explicit `close()` makes shutdown predictable in a persistent PAM process.
@@ -80,13 +80,14 @@ your PHP code
       │
       ▼
 PAM Browser ──── typed Browser and Page objects
-      │  CDP over a local WebSocket (ws://127.0.0.1:<port>)
+      │  CDP over the browser's pipe (file descriptors 3 and 4)
       ▼
 Chrome / Chromium (child process, headless by default)
 ```
 
-- Chrome is started with `--remote-debugging-address=127.0.0.1` and `--remote-debugging-port=0`, so the debugging endpoint is bound to loopback on a free port. PAM Browser reads the actual endpoint from the profile's `DevToolsActivePort` file.
-- The WebSocket client is written in PHP and uses PAM's native stream API (`Pam\Stream\Streams`), so it does not depend on a third-party WebSocket library.
+- Since 1.1.0, Chrome is started with `--remote-debugging-pipe`: it reads CDP messages from its file descriptor 3 and writes them to descriptor 4, each ended by a NUL byte. Only the PHP process that launched the browser holds the other ends, so no port is opened, and Chrome quits when that process dies, even from `SIGKILL`.
+- A debugging port, by contrast, has no authentication: any local account, or a process that shares the loopback (a sidecar in the same pod), could drive the browser as your application's user. Up to 1.0.4, PAM Browser used one on 127.0.0.1. [`remoteDebuggingPort: true`](/packages/browser/launching/#the-cdp-transport) still opens it, for tools that must attach from outside.
+- The pipe and the WebSocket client are written in PHP on PAM's native stream API (`Pam\Stream\Streams`), with no third-party library. On stock PHP, outside the PAM runtime, `BrowserProcess` drives the pipe with `stream_select()`.
 - Commands are synchronous from your point of view: `evaluate()` sends a command and waits for its response, routing any events that arrive in between to your listeners.
 
 ## Next steps
