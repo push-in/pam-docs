@@ -3,7 +3,7 @@ title: Filesystem & Processes
 description: Read and write files, run commands, resolve DNS and wait for signals without blocking the PAM worker.
 ---
 
-`file_get_contents()`, `exec()` and `gethostbyname()` all block the PHP thread. In a PAM worker that means every other request on the worker waits too. The runtime ships native replacements that hand the work to Tokio and suspend only the current request's Fiber:
+`file_get_contents()`, `exec()` and `gethostbyname()` all block the PHP thread. In a PAM worker that means every other request on the worker waits too. The runtime ships native replacements that hand the work to the C core and suspend only the current request's Fiber:
 
 | Class | Replaces |
 | --- | --- |
@@ -109,7 +109,7 @@ If you need a shell feature (pipes, globbing), call the shell explicitly with an
 public static function resolve(string $host, float $timeout = 5.0): array;
 ```
 
-`Dns::resolve()` returns every address of a host name as a list of strings (IPv4 and IPv6). Inside a request it uses Tokio's resolver; in the fallback it calls `gethostbynamel()`. It throws `InvalidArgumentException` for an empty or over-long host name and `RuntimeException` when resolution fails.
+`Dns::resolve()` returns every address of a host name as a list of strings (IPv4 and IPv6). Inside a request it runs `getaddrinfo()` on the runtime's helper pool; in the fallback it calls `gethostbynamel()`. It throws `InvalidArgumentException` for an empty or over-long host name and `RuntimeException` when resolution fails.
 
 ```php
 use Pam\Net\Dns;

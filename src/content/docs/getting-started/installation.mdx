@@ -85,7 +85,7 @@ The installer follows the XDG base directories and never writes outside your hom
 
 | Path | Contents |
 | --- | --- |
-| `~/.local/share/pam/vX.Y.Z-<target>/` | One directory per installed release: `bin/` (`pam`, and the `pam-run` and `php` launchers), `lib/`, `etc/php.ini`, `etc/conf.d/` and `share/pam/`. On Linux x86_64, PHP is linked into `libexec/pam-engine`; on Linux ARM64 and macOS, `lib/` holds `libphp` and the shared extensions. See [the archive layout](/project/release-2-2-29/#release-archive-layout). |
+| `~/.local/share/pam/vX.Y.Z-<target>/` | One directory per installed release: `bin/` (`pam`, and the `pam-run` and `php` launchers), `lib/`, `etc/php.ini`, `etc/conf.d/` and `share/pam/`. On Linux x86_64, PHP is linked into `libexec/pam-engine`; on Linux ARM64, `lib/` holds `libphp` and the shared extensions; on macOS, `lib/` holds `libphp` with every extension built in. See [the archive layout](/project/release-2-2-29/#release-archive-layout). |
 | `~/.local/bin/pam` | A symlink to the active release's `bin/pam-run` launcher. |
 | `~/.cache/pam/` | The verified Composer PHAR and other caches. |
 | `~/.local/state/pam/` | Process-manager state and logs, created the first time you use `pam up`. |

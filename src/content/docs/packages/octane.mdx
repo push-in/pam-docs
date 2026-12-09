@@ -7,11 +7,11 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 
 `pushinbr/pam-octane` adds `pam` as a [Laravel Octane](https://laravel.com/docs/octane) server, next to Swoole,
 FrankenPHP and RoadRunner. Octane keeps ownership of the Laravel lifecycle (the real `Laravel\Octane\Worker`,
-its request sandbox, events and listeners), while PAM provides the embedded PHP, the Rust networking stack,
+its request sandbox, events and listeners), while PAM provides the embedded PHP, the C networking stack,
 streaming, supervision and zero-downtime reloads.
 
 ```text
-HTTP → PAM / Tokio → PamClient → Octane Worker → Laravel
+HTTP → PAM (C core) → PamClient → Octane Worker → Laravel
 ```
 
 It works with stock `laravel/octane`; no fork is needed. This page is the package reference. For running Laravel on
@@ -121,7 +121,7 @@ queued connection is dropped.
 
 ## Edge Page Cache
 
-With `PAM_RESPONSE_CACHE=true`, PAM can serve whole pages from Rust without entering PHP. Mark cacheable routes
+With `PAM_RESPONSE_CACHE=true`, PAM can serve whole pages from the C core without entering PHP. Mark cacheable routes
 with the `CacheResponse` middleware and remove the stateful middleware, because PAM never stores a response that
 sets cookies:
 
