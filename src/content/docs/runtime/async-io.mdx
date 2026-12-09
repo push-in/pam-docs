@@ -3,7 +3,7 @@ title: Async I/O
 description: Run timers, sockets, DNS, files and processes concurrently inside a PAM worker with Fibers, futures, deadlines and cancellation tokens.
 ---
 
-Every HTTP request in PAM runs inside its own PHP [Fiber](https://www.php.net/manual/en/language.fibers.php). When your code waits for something (a timer, a socket, a DNS lookup, a file, a child process), PAM suspends that Fiber and hands the wait to its Rust/Tokio event loop. The worker is free to run other requests in the meantime, and your Fiber resumes exactly where it stopped, with its local variables and `try`/`finally` blocks intact.
+Every HTTP request in PAM runs inside its own PHP [Fiber](https://www.php.net/manual/en/language.fibers.php). When your code waits for something (a timer, a socket, a DNS lookup, a file, a child process), PAM suspends that Fiber and hands the wait to its event loop. The worker is free to run other requests in the meantime, and your Fiber resumes exactly where it stopped, with its local variables and `try`/`finally` blocks intact.
 
 You keep writing ordinary, top-to-bottom PHP. There are no promises to chain and no callbacks to nest: the functions in the `Pam\Async` namespace and the native I/O classes simply return their result when it is ready.
 
@@ -35,7 +35,7 @@ Server::create(static function (Request $request, Response $response): Response 
 request Fiber ──► Pam\Async\delay() / File::read() / Dns::resolve() ...
                     │  Fiber::suspend(operation envelope)
                     ▼
-               Rust command boundary ──► Tokio runtime waits (no PHP running)
+               C core ──► event loop waits (no PHP running)
                     │
                     ▼
                completion resumes the same Fiber with the result
@@ -43,7 +43,7 @@ request Fiber ──► Pam\Async\delay() / File::read() / Dns::resolve() ...
 
 Two kinds of waits exist:
 
-- **Native operations** (timers, socket readiness, DNS, file reads and writes, child processes, signals, response chunks) are executed by Tokio. They only exist inside a PAM HTTP request Fiber; outside one, every API in this page falls back to a blocking PHP equivalent (for example `usleep()` or `file_get_contents()`) so the same code still works in CLI scripts and tests.
+- **Native operations** (timers, socket readiness, DNS, file reads and writes, child processes, signals, response chunks) are executed by the C core: the event loop watches sockets, timers and child-process pipes, and a small helper pool runs DNS lookups and file reads and writes. They only exist inside a PAM HTTP request Fiber; outside one, every API in this page falls back to a blocking PHP equivalent (for example `usleep()` or `file_get_contents()`) so the same code still works in CLI scripts and tests.
 - **Futures** created with `async()` are PHP Fibers driven by a small cooperative scheduler that lives in the request.
 
 Every native wait is bounded by the smaller of its own timeout and the request deadline (`requestTimeoutMs`, 30 seconds by default). When a client disconnects, PAM cancels the request Fiber and runs its cleanup instead of resuming it later.
@@ -58,7 +58,7 @@ use function Pam\Async\delay;
 delay(0.05); // 50 ms
 ```
 
-Inside a request it is a Tokio timer. In a plain script (no current Fiber) it calls `usleep()`. A negative value throws `InvalidArgumentException`.
+Inside a request it is an event-loop timer. In a plain script (no current Fiber) it calls `usleep()`. A negative value throws `InvalidArgumentException`.
 
 ## Futures
 
@@ -231,7 +231,7 @@ For most code, the object API in [Streams & SSE](/runtime/streams/) is more conv
 
 ## DNS, Files, Processes and Signals
 
-PAM ships native, Tokio-backed versions of the other common blocking calls. They are documented in [Filesystem & Processes](/runtime/filesystem/):
+PAM ships native versions of the other common blocking calls, run by the C core. They are documented in [Filesystem & Processes](/runtime/filesystem/):
 
 ```php
 use Pam\Filesystem\File;
@@ -246,7 +246,7 @@ $job = Command::run(['git', 'rev-parse', 'HEAD'], timeout: 2.0);
 ```
 
 :::tip
-Prefer `Pam\Net\Dns::resolve()` over `Pam\Async\resolve()`. The latter is an older helper that starts a `php` child process from the host's `PHP_BINDIR` for every lookup; `Dns::resolve()` uses the Tokio resolver and returns the addresses directly.
+Prefer `Pam\Net\Dns::resolve()` over `Pam\Async\resolve()`. The latter is an older helper that starts a `php` child process from the host's `PHP_BINDIR` for every lookup; `Dns::resolve()` runs `getaddrinfo()` on the runtime's helper pool and returns the addresses directly.
 :::
 
 `Pam\Async\onSignal($signal, $handler)` installs a `pcntl` signal handler and returns a `SignalWatcher`; calling `cancel()` on it (or letting it be destroyed) restores the previous handler. It requires the `pcntl` extension.
@@ -264,7 +264,7 @@ Ordinary synchronous PHP libraries keep working, but while they block (a PDO que
 
 `await()` also accepts third-party future objects that have an `await()` method, such as Amp 3 futures. When such a future suspends the request Fiber without a PAM operation, PAM runs the package's own Revolt loop until the future completes, then resumes dispatch.
 
-This is a compatibility bridge, not a Tokio driver for Revolt: while the third-party loop runs, it occupies the worker. Prefer PAM-native operations on latency-sensitive paths, and pin the exact package versions you rely on in your own tests.
+This is a compatibility bridge, not a driver that runs Revolt on PAM's event loop: while the third-party loop runs, it occupies the worker. Prefer PAM-native operations on latency-sensitive paths, and pin the exact package versions you rely on in your own tests.
 
 :::caution[Async does not isolate shared state]
 Several suspended requests interleave inside the same worker. Never keep request data in globals, static properties or singletons. Laravel applications avoid this class of bug because the Laravel host serves one request per worker at a time; raw PAM and Nimbus applications do not.

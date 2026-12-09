@@ -5,7 +5,7 @@ description: Meet PAM, the persistent PHP runtime for servers, Laravel, native m
 
 PAM stands for **PHP, Always in Memory**. It is a runtime that boots your PHP
 application once and keeps it in memory, serving request after request from the
-same warm process. The runtime is written in Rust: [Tokio](https://tokio.rs)
+same warm process. The runtime is a C core: its event loop (epoll on Linux, kqueue on macOS)
 handles networking and asynchronous I/O, and PHP runs through the Embed SAPI with
 each request in its own [Fiber](https://www.php.net/manual/en/language.fibers.php).
 
@@ -19,7 +19,7 @@ instead of blocking the process.
 Traditional PHP                      PAM
 
 request                              process starts
-├─ bootstrap PHP                     ├─ start Zend Engine + Tokio
+├─ bootstrap PHP                     ├─ start Zend Engine + event loop
 ├─ load Composer                     ├─ load Composer
 ├─ build application                 ├─ build application once
 ├─ execute handler                   ├─ request 1 ─┐
@@ -36,10 +36,10 @@ request                              └─ request N ─┘
   runtime and a curated extension set, and `pam composer` downloads and verifies
   Composer on first use. You don't need PHP, Composer, or Rust on the machine.
 - **Built-in server.** HTTP/1.1, HTTP/2, HTTP/3, TLS, WebSockets, and
-  server-sent events are handled in Rust. There is no separate web server or
+  server-sent events are handled by the C core. There is no separate web server or
   FPM pool to configure.
 - **Asynchronous when you want it.** Timers, HTTP calls, Redis, sockets, and
-  streams can suspend the current Fiber while Tokio waits, so one worker can keep
+  streams can suspend the current Fiber while the event loop waits, so one worker can keep
   serving other requests.
 - **Production operations included.** Multi-worker clusters, zero-loss reloads,
   health and Prometheus endpoints, OpenTelemetry export, and live diagnostics

@@ -5,7 +5,7 @@ description: The process, thread and Fiber architecture behind PAM's persistent 
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-PAM ("PHP, Always in Memory") is a PHP application server written in Rust. It embeds the Zend Engine through PHP's official **Embed SAPI**, boots your application **once**, and then serves every request from that warm, already-loaded process. Rust owns the network, the process lifecycle and the event loop (Tokio); PHP owns your application code, Composer packages and business logic.
+PAM ("PHP, Always in Memory") is a PHP application server written in C. It embeds the Zend Engine through PHP's official **Embed SAPI**, boots your application **once**, and then serves every request from that warm, already-loaded process. The C core owns the network, the process lifecycle and the event loop (epoll on Linux, kqueue on macOS); PHP owns your application code, Composer packages and business logic.
 
 Compared with PHP-FPM, the big difference is what happens between requests:
 
@@ -30,8 +30,8 @@ pam start index.php --workers 4
  ├─ master            supervises workers, owns the control plane (/live, /ready, /metrics)
  │   │                never runs application PHP
  │   ├─ zygote        (Linux) boots the Zend engine once and forks workers
- │   ├─ worker 1      Tokio + Zend engine + your booted application
- │   ├─ worker 2      Tokio + Zend engine + your booted application
+ │   ├─ worker 1      event loop + Zend engine + your booted application
+ │   ├─ worker 2      event loop + Zend engine + your booted application
  │   ├─ worker 3      ...
  │   └─ worker 4      ...
 ```
@@ -39,7 +39,7 @@ pam start index.php --workers 4
 Each **worker** is a separate operating-system process with:
 
 - one Zend Engine (non-thread-safe build, so there are no ZTS locks);
-- one Tokio runtime that drives sockets, timers and other I/O;
+- one event loop that drives sockets, timers and other I/O;
 - exactly one thread that is allowed to call into PHP.
 
 Workers share the listening port with `SO_REUSEPORT`, so the kernel spreads new connections between them. On Linux, sibling workers forked from the same zygote also rebalance keep-alive connections toward the least-loaded worker.
@@ -54,7 +54,7 @@ When a worker starts, PAM performs these steps in order:
 2. PAM looks for the nearest `composer.json` (walking up from the entrypoint), honors `config.vendor-dir`, and loads `vendor/autoload.php`.
 3. PAM's bundled runtime modules are evaluated: async I/O, streams, tasks, the WebSocket transport, observability, the HTTP primitives and the optional Laravel bridge.
 4. Your entrypoint runs **once**. It registers a handler (for example with `Pam\Http\Server` or `Nimbus\App`) and calls `listen()`.
-5. Tokio opens the TCP/TLS listeners and starts dispatching requests to the handler. The entrypoint is never read again.
+5. The worker's event loop starts accepting on the TCP/TLS listeners and dispatches requests to the handler. The entrypoint is never read again.
 
 Here is the smallest complete application. Everything above the `Server::create()` call runs once per worker; the closure runs once per request:
 
@@ -90,7 +90,7 @@ Inside PAM, `PHP_SAPI` is `embed`. PAM does not pretend to be `fpm-fcgi` or `cli
 
 ### HTTP/1 on the PHP Thread
 
-Since PAM 2.2.25, plain HTTP/1 connections are served **on the PHP thread itself**. Tokio's single-threaded runtime reads the request, PHP runs the handler, and the response is written back on the same thread. There is no hand-off between an I/O thread and the PHP thread, which saves wake-ups and cache traffic on every request.
+Since PAM 2.2.25, plain HTTP/1 connections are served **on the PHP thread itself**. The worker's event loop reads the request, PHP runs the handler, and the response is written back on the same thread. There is no hand-off between an I/O thread and the PHP thread, which saves wake-ups and cache traffic on every request.
 
 From 2.2.25 to 2.2.28, `PAM_IO_THREADS=1..16` restored the previous model, where separate I/O threads own the sockets. The C runtime of 2.2.29 does not read the variable.
 
@@ -98,12 +98,12 @@ TLS listeners always use I/O threads. HTTP/2 (h2c and TLS ALPN `h2`) and HTTP/3 
 
 ### Request Fibers
 
-Every request runs in its **own Fiber**. When your code calls a PAM async operation, such as `Pam\Async\delay()`, the PAM HTTP client, DNS, file or process APIs, the Fiber suspends and control returns to Tokio. While that operation is pending, the same worker can start or resume other requests. When the operation completes, Tokio resumes exactly the Fiber that was waiting.
+Every request runs in its **own Fiber**. When your code calls a PAM async operation, such as `Pam\Async\delay()`, the PAM HTTP client, DNS, file or process APIs, the Fiber suspends and control returns to the event loop. While that operation is pending, the same worker can start or resume other requests. When the operation completes, the event loop resumes exactly the Fiber that was waiting.
 
 ```text
 request A ──► handler ──► $client->get(...)   (Fiber A suspends)
 request B ──► handler ──► response            (runs while A waits)
-                         Tokio: HTTP reply arrives
+                         event loop: HTTP reply arrives
 request A ◄── resumed ──► response
 ```
 
