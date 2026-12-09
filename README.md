@@ -94,6 +94,12 @@ npm run validate
 Validation checks Astro content and types, builds the static site, verifies
 internal links, and runs the accessibility and SEO contracts.
 
+`public/og-pam.png`, the link preview of every page, comes from
+`scripts/render-social-image.mjs`. Run `npm run render:social-image` after
+changing its text or the site's colors. It needs Chrome or Chromium
+(`CHROME_BIN` picks one; `CHROME_FLAGS=--no-sandbox` where Chrome's sandbox
+cannot start, as in containers).
+
 The site is built with Astro Starlight; content lives in `src/content/docs/`. The [`Documentation health`](.github/workflows/docs-health.yml) workflow runs `npm run validate` on every pull request and, weekly, also compares the docs with the latest PAM release (`npm run check:freshness`).
 
 <a id="evaluated-packages"></a>
