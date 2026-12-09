@@ -64,6 +64,17 @@ Each mode binds only the outputs it needs. Request camera (and microphone for
 video) first. Android merges `CAMERA` and `RECORD_AUDIO`; iOS merges
 `NSCameraUsageDescription` and `NSMicrophoneUsageDescription`.
 
+## Gallery access
+
+`MediaLibrary` lists the user's photo library. Since 0.8 the plugin declares
+none of the Android gallery permissions: Google Play allows them only in apps
+whose core function is the gallery. Such an app adds `READ_MEDIA_IMAGES`,
+`READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED` and
+`READ_EXTERNAL_STORAGE` to `android.permissions` in `pam-native.json` and sends
+the Play Console declaration; without them `MediaLibrary` fails with an error
+that names the missing lines. To let the user pick a photo or a video, use the
+core [`Files::pick()`](/native/files-and-media/), which needs no permission.
+
 ## Reference
 
 - [README: complete API, value types, errors and the Zé Chat compression flow](https://github.com/push-in/pam-native-media#readme)
