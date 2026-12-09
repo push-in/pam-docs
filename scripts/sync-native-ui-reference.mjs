@@ -38,6 +38,10 @@ const body = source
       inFence = !inFence;
       return line;
     }
+    if (!inFence && /^(import|export)\b/.test(line)) {
+      // MDX runs such a line as ESM at build time: never copy one from the source.
+      throw new Error(`${pin.source} has a prose line that MDX would run as code: ${line}`);
+    }
     return inFence ? line : escapeProse(line);
   })
   .join('\n')
