@@ -97,6 +97,7 @@ const native = {
       ]),
       group('Cloud, Commerce and Identity', [
         item('Auth and Secure Storage', 'packages/native-auth'),
+        item('Age Range', 'packages/native-age-range'),
         item('Payments', 'packages/native-payments'),
         item('Subscriptions', 'packages/native-subscriptions'),
         item('Firebase', 'packages/native-firebase'),
