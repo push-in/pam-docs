@@ -14,6 +14,11 @@ for (const entry of await readdir(distribution, { withFileTypes: true })) {
   );
 }
 
+// The documented command is `curl -fsSL https://pamphp.com/install | sh`.
+// GitHub Pages has no server-side redirects, so /install is a byte-for-byte
+// copy of /install.sh instead of a redirect to it.
+await copyFile(new URL('./install.sh', clientDirectory), new URL('./install', clientDirectory));
+
 await mkdir(serverDirectory, { recursive: true });
 await mkdir(hostingDirectory, { recursive: true });
 await copyFile(
