@@ -43,7 +43,7 @@ export default defineConfig({
       // "On this page" lists only the main (##) sections.
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 },
       // One tab per product (Runtime, Laravel, Native, Desktop, Ecosystem), each with its own sidebar.
-      plugins: [starlightSidebarTopics(topics(basePath), topicOptions)],
+      plugins: [starlightSidebarTopics(topics, topicOptions)],
       head: [
         // Google Analytics 4 (property "PAM (pamphp.com)"); only loaded on the production host.
         {
