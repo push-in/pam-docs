@@ -96,6 +96,15 @@ internal links, and runs the accessibility and SEO contracts.
 
 The site is built with Astro Starlight; content lives in `src/content/docs/`. The [`Documentation health`](.github/workflows/docs-health.yml) workflow runs `npm run validate` on every pull request and, weekly, also compares the docs with the latest PAM release (`npm run check:freshness`).
 
+<a id="evaluated-packages"></a>
+## Evaluated packages
+
+Runtime dependencies of the site, checked before they were added:
+
+| Package | Version | License | Evaluation |
+| --- | --- | --- | --- |
+| [`starlight-sidebar-topics`](https://github.com/HiDeoo/starlight-sidebar-topics) | 0.8.0 (exact, with `integrity` in the lock) | MIT | Maintained by HiDeoo, a Starlight maintainer; about 102,000 weekly downloads; 16 releases, the latest 0.9.0 from 2026-09; no install scripts; no advisories in OSV; its only dependency is `picomatch` `^4.0.3`. Checked on 2026-12-09. |
+
 <a id="documentation-standard"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Documentation standard
 

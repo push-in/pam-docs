@@ -32,6 +32,10 @@ pam self-update
 pam --version   # pam 2.2.29
 ```
 
+Installed 3.0.0 between 2026-12-05 and 2026-12-08? `pam self-update` refuses it
+because 3.0.0 sorts above 2.2.29: run `pam self-update v2.2.29 --allow-downgrade`
+or the installer again.
+
 ## What to Check When You Upgrade
 
 Most applications need no change. Three things behave differently; the

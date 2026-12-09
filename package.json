@@ -14,8 +14,9 @@
     "check:mobile-ui-evidence": "node scripts/check-mobile-ui-evidence.mjs",
     "check:pam-syntax": "node scripts/check-pam-syntax.mjs",
     "check:freshness": "node scripts/check-release-freshness.mjs",
+    "check:version-badge": "node scripts/check-version-badge.mjs",
     "check:repositories": "node scripts/check-repository-coverage.mjs",
-    "validate": "npm run check:pam-syntax && npm run check:repositories && npm run check:mobile-ui-evidence && npm run check && npm run build && npm run check:links && npm run check:accessibility && npm run check:seo"
+    "validate": "npm run check:pam-syntax && npm run check:repositories && npm run check:mobile-ui-evidence && npm run check && npm run build && npm run check:version-badge && npm run check:links && npm run check:accessibility && npm run check:seo"
   },
   "dependencies": {
     "@astrojs/starlight": "0.41.4",

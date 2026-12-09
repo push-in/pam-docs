@@ -1,24 +1,10 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-
 /**
- * The PAM runtime version shown in the header. Resolution order:
- * PAM_VERSION env → `PAMC_VERSION` in the runtime's `c/src/pamc.h` next to this
- * checkout → pinned fallback.
+ * The PAM runtime version shown in the site header and on the home page.
+ *
+ * A constant on purpose: the docs pull request of each release changes it, and
+ * `npm run check:freshness` fails while it lags the latest release. Nothing here
+ * reads the environment or a neighbouring checkout, so every build shows the same
+ * version (`scripts/check-version-badge.mjs` keeps it that way).
  */
-function resolveVersion(): string {
-  if (process.env.PAM_VERSION) return process.env.PAM_VERSION.replace(/^v/, '');
-  for (const candidate of ['../pam', '../phast', '..']) {
-    try {
-      const header = readFileSync(resolve(process.cwd(), candidate, 'c/src/pamc.h'), 'utf8');
-      const match = header.match(/^#define\s+PAMC_VERSION\s+"([^"]+)"/m);
-      if (match) return match[1];
-    } catch {
-      // Not checked out next to the runtime; try the next candidate.
-    }
-  }
-  return '2.2.29';
-}
-
-export const pamVersion = resolveVersion();
+export const pamVersion = '2.2.29';
 export const releasesUrl = 'https://github.com/push-in/pam/releases';

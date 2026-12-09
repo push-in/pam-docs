@@ -51,6 +51,23 @@ for (const file of files) {
   }
 }
 
+// What visitors see: the header badge and the home page of the built site.
+let home = '';
+try {
+  home = await readFile(new URL('../dist/client/index.html', import.meta.url), 'utf8');
+} catch {
+  missing.push('dist/client/index.html is missing: run npm run build first');
+}
+if (home !== '') {
+  const header = home.match(/class="pam-version"[^>]*>\s*v(\d+\.\d+\.\d+)\s*</)?.[1];
+  if (header !== version) {
+    missing.push(`the built header shows ${header === undefined ? 'no version' : `v${header}`}`);
+  }
+  if (!home.includes(`/releases/tag/v${version}`)) {
+    missing.push(`the built home page does not link the ${tag} release`);
+  }
+}
+
 if (missing.length > 0) {
   console.error(`Documentation is behind PAM ${tag}:`);
   for (const failure of missing) console.error(`- ${failure}`);
