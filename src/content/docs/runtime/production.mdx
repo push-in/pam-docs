@@ -22,7 +22,7 @@ Before you expose an application, walk through this list:
 - [ ] Keep `exposeErrors` off (the default) and ship logs from stderr.
 - [ ] Keep `/metrics` on loopback (the default) or protect it with `metricsToken`.
 - [ ] Raise `ulimit -n`; PAM keeps 256 descriptors for PHP and uses the rest for connections.
-- [ ] If your code makes blocking calls (synchronous cURL, `sleep()`, blocking PDO on slow queries), set `PAM_IO_THREADS=1`.
+- [ ] If your code makes blocking calls (synchronous cURL, `sleep()`, blocking PDO on slow queries), run more workers and keep `requestTimeoutMs` short: a blocked request holds every connection of its worker (see [Threads and Blocking Code](#threads-and-blocking-code)).
 - [ ] Never commit `.env*` files, TLS keys, tokens or `websocketResumeSecret`.
 - [ ] Plan reloads (`SIGHUP` or `pam reload`) and a rollback path before the first deploy.
 
@@ -168,22 +168,14 @@ PAM can terminate TLS itself. Set `tlsCert` and `tlsKey` to PEM files:
 
 ## Threads and Blocking Code
 
-By default (`PAM_IO_THREADS=0`) each worker serves plain HTTP/1 connections **on the PHP thread**: no thread hop per request, which measured fastest. The trade-off: PHP code that blocks synchronously (`sleep()`, synchronous cURL, blocking PDO, long CPU loops) stalls every connection of that worker until the request deadline.
+Each worker serves plain HTTP/1 connections **on the PHP thread**: no thread hop per request, which measured fastest. The trade-off: PHP code that blocks synchronously (`sleep()`, synchronous cURL, blocking PDO, long CPU loops) stalls every connection of that worker until the request returns or its deadline passes.
 
-<Tabs>
-  <TabItem label="Async application">
-Keep the default. Use `Pam\Async`, the [HTTP client](/runtime/http-client/), PAM database drivers and [background tasks](/runtime/tasks/) for slow work.
-  </TabItem>
-  <TabItem label="Blocking calls">
-Set one I/O thread per worker so connections keep being accepted (and answered with `503`/`504`) while PHP is busy:
+- In an async application, use `Pam\Async`, the [HTTP client](/runtime/http-client/), PAM database drivers and [background tasks](/runtime/tasks/) for slow work.
+- Where calls block, run more workers and keep `requestTimeoutMs` short, so a stuck request holds one worker for a bounded time.
 
-```bash
-PAM_IO_THREADS=1 pam start index.php --workers 8
-```
-  </TabItem>
-</Tabs>
-
-In both modes a short `requestTimeoutMs` bounds how long a stuck request holds a worker.
+:::caution[`PAM_IO_THREADS` is not read since 2.2.29]
+From 2.2.25 to 2.2.28, `PAM_IO_THREADS=1..16` moved the sockets to separate I/O threads. The C runtime of 2.2.29 does not read the variable and has no such mode: setting it changes nothing.
+:::
 
 ## Limits and Capacity
 
