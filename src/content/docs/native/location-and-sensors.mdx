@@ -28,11 +28,28 @@ pam composer require pushinbr/pam-native-location
 pam doctor --fix
 ```
 
-The plugin declares `ACCESS_FINE_LOCATION` and `ACCESS_COARSE_LOCATION` on
-Android and a default `NSLocationWhenInUseUsageDescription` on iOS. Give the
+The plugin declares `ACCESS_COARSE_LOCATION` on Android (approximate
+location) and a default `NSLocationWhenInUseUsageDescription` on iOS. Give the
 iOS string your own wording in `pam-native.json` — see
 [Permissions](../permissions/#declaring-permissions). Request
 `PermissionKind::LocationWhenInUse` right before you read the position.
+
+An app that needs GPS precision (turn-by-turn, a delivery tracker) declares
+`ACCESS_FINE_LOCATION` itself. From 2027-01-27 Google Play asks every app that
+requests it for a declaration explaining why approximate location is not
+enough (see [App Store Submission](../app-store-submission/)), so leave it out
+when the city or the nearest store is enough:
+
+```json title="pam-native.json"
+{
+    "android": {
+        "permissions": ["android.permission.ACCESS_FINE_LOCATION"]
+    }
+}
+```
+
+Up to `pam-native-location` 0.1, the plugin declared `ACCESS_FINE_LOCATION`
+for every app.
 
 ### Current location
 
@@ -110,19 +127,22 @@ final class NearbyStores extends Component
 
 | Parameter | Default | Range | Notes |
 | --- | ---: | --- | --- |
-| `highAccuracy` | `true` | — | `false` lets the platform use network/Wi-Fi location, which is faster and cheaper |
+| `highAccuracy` | `null` | — | `null`: as precise as the app may be (on Android, GPS with `ACCESS_FINE_LOCATION` declared, a network/Wi-Fi fix without it). `false` asks for the faster, cheaper network fix. `true` on Android without `ACCESS_FINE_LOCATION` declared fails with `LocationError::Permission`; on iOS it is never an error |
 | `timeoutMs` | `10000` | 1,000–60,000 | When to give up |
 | `maximumAgeMs` | `30000` | 0–300,000 | Accept a cached fix this recent |
 | `failure` | `null` | — | Receives `"<code>: <detail>"`; without it a failure throws |
 
 `LocationPosition` exposes `latitude`, `longitude`, `accuracy` (meters),
-`altitude`, `speed`, `bearing`, and `timestamp`.
+`altitude`, `speed`, `bearing`, `timestamp`, and `precise`: `false` when the
+user allowed only approximate location (Android without `ACCESS_FINE_LOCATION`
+granted, iOS with reduced accuracy), and the position is an area a few
+kilometres wide.
 
 :::tip
 Ask for `highAccuracy: true` only when you need a few meters of precision
 (turn-by-turn, field work). A store finder or weather screen is fine with a
 coarse, cached fix — and a coarse-only grant (`PermissionStatus::Limited` on
-Android) still works.
+Android) still works: the position comes back with `precise` set to `false`.
 :::
 
 Turn a failure string into a typed reason with `LocationError::fromFailure()`
