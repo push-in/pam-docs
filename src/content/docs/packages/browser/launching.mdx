@@ -3,7 +3,7 @@ title: Launching Chrome
 description: Configure how PAM Browser starts Chrome or Chromium, including headless mode, profiles, timeouts, and extra arguments.
 ---
 
-`Browser::launch()` starts a browser process, waits for its DevTools endpoint, and connects to it. Pass a `LaunchOptions` instance to control which executable runs, where its profile lives, and which flags it receives.
+`Browser::launch()` starts a browser process and waits until it answers CDP over its pipe. Pass a `LaunchOptions` instance to control which executable runs, where its profile lives, and which flags it receives.
 
 ```php title="launch.php"
 use Pam\Browser\Browser;
@@ -15,6 +15,8 @@ $browser = Browser::launch(new LaunchOptions(
     headless: true,
     timeoutSeconds: 15.0,       // how long to wait for Chrome to start
     arguments: [],              // extra command-line flags
+    remoteDebuggingPort: false, // true: a debugging port instead of the pipe
+    maxMessageBytes: 16_777_216, // largest CDP message accepted
 ));
 ```
 
@@ -25,10 +27,12 @@ $browser = Browser::launch(new LaunchOptions(
 | `executable` | `null` | Absolute path to Chrome or Chromium. When `null`, `PAM_CHROME_PATH` is used, then the first matching executable on `PATH`. |
 | `userDataDirectory` | `null` | Profile directory. When `null`, a temporary `pam-browser-*` directory is created and removed on close. |
 | `headless` | `true` | Adds `--headless=new` and `--disable-gpu`. Set to `false` to open a visible window. |
-| `timeoutSeconds` | `15.0` | How long to wait for the DevTools endpoint. Must be greater than 0 and at most 300. |
-| `arguments` | `[]` | Extra Chrome flags, appended after the defaults. Each must be non-empty and free of NUL bytes. |
+| `timeoutSeconds` | `15.0` | How long to wait for the browser to answer, and for each write to it. Must be greater than 0 and at most 300. |
+| `arguments` | `[]` | Extra Chrome flags, appended after the defaults. Each must be non-empty and free of NUL bytes. `--remote-debugging-*` switches are refused: use `remoteDebuggingPort`. |
+| `remoteDebuggingPort` | `false` | Since 1.1.0. Speak CDP over a debugging port on 127.0.0.1 instead of the pipe. See [the CDP transport](#the-cdp-transport). |
+| `maxMessageBytes` | `16_777_216` | Since 1.1.0. Largest CDP message the transport accepts; a full-page screenshot or PDF is one message. Larger ones are dropped with `MessageTooLarge`, and PHP's `memory_limit` can lower the limit. |
 
-Every launch also passes `--no-first-run`, `--no-default-browser-check`, `--disable-background-networking`, `--disable-component-update`, and `--disable-sync`, and opens `about:blank`.
+Every launch also passes `--remote-debugging-pipe` (or, with `remoteDebuggingPort`, `--remote-debugging-address=127.0.0.1 --remote-debugging-port=0`), `--no-first-run`, `--no-default-browser-check`, `--disable-background-networking`, `--disable-component-update`, and `--disable-sync`, and opens `about:blank`.
 
 ## Finding the executable
 
@@ -51,7 +55,7 @@ $browser = Browser::launch(new LaunchOptions(
 echo $browser->profileDirectory(), PHP_EOL;
 ```
 
-The directory is created with `0700` permissions if it does not exist. PAM Browser never deletes a directory you provide. Before launching, it removes a stale `DevToolsActivePort` marker left by a previous crash so it does not connect to an old port.
+The directory is created with `0700` permissions if it does not exist. PAM Browser never deletes a directory you provide. Before launching, it removes a stale `DevToolsActivePort` marker left by a previous crash (or by a launch with `remoteDebuggingPort`), so it never connects to an old port.
 
 :::caution
 A profile directory contains cookies and session tokens. Treat it like a password: keep it out of version control and do not share it between two browser processes at the same time.
@@ -71,6 +75,20 @@ $browser = Browser::launch(new LaunchOptions(arguments: [
 
 If your proxy needs credentials, see [proxy authentication](/packages/browser/pages/#proxy-authentication).
 
+## The CDP transport
+
+Since 1.1.0, PAM Browser talks to Chrome over the pipe Chrome opens with `--remote-debugging-pipe`. Only the PHP process that launched the browser holds it: nothing listens on a port, no `DevToolsActivePort` file is written, and Chrome exits when that process dies, even when the out-of-memory killer ends it.
+
+A debugging port has no authentication. Any local account, or any process that shares the loopback (a sidecar in the same pod), can find it and drive the browser as your application's user: open `file://` pages, save downloads, and read the cookies of the sites the profile is logged into. Open one only for a tool that must attach from outside, on a host that runs nothing else:
+
+```php
+$browser = Browser::launch(new LaunchOptions(remoteDebuggingPort: true));
+```
+
+:::caution[Upgrading from 1.0]
+`BrowserProcess::$webSocketUrl` is `null` without `remoteDebuggingPort: true`. Code that connected to it takes `$process->pipeTransport()` instead (see [Raw CDP Access](/packages/browser/protocol/)), or passes the option. `pushinbr/pam-crawl-browser` 0.1.5 and older read it, so 1.1.0 conflicts with them: update both packages together.
+:::
+
 ## Visible windows
 
 Set `headless: false` to watch what the browser does while you develop:
@@ -85,7 +103,7 @@ Keep headless mode for automated jobs, CI, and servers. A visible window needs a
 
 ## Shutting down
 
-`close()` is idempotent. It sends `Browser.close`, closes the WebSocket, terminates the process if it is still running, and removes the temporary profile. Since 1.0.1, `close()` and the destructor never throw, even when the CDP connection is already gone, so the process is always stopped.
+`close()` is idempotent. It sends `Browser.close`, closes the pipe, terminates the process if it is still running, and removes the temporary profile. Since 1.0.1, `close()` and the destructor never throw, even when the CDP connection is already gone, so the process is always stopped.
 
 ```php
 $browser = Browser::launch();
@@ -97,4 +115,4 @@ try {
 }
 ```
 
-If Chrome exits before it exposes its endpoint, `launch()` throws a `BrowserException` that includes Chrome's exit code, and cleans up the temporary profile.
+If Chrome exits before it answers, `launch()` throws a `BrowserException` that includes Chrome's exit code, and cleans up the temporary profile.

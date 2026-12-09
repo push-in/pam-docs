@@ -60,6 +60,12 @@ Each renderer starts at most one Chrome and one Lightpanda, lazily, on first use
 renderer's destructor) stops exactly those processes by their own process handles; nothing else on
 the machine is touched. Browsers you reach through a CDP endpoint are never launched or killed.
 
+Since 0.1.6, the Chrome a renderer launches speaks CDP over its pipe (`--remote-debugging-pipe`,
+through PAM Browser 1.1), which only the PHP process that started it holds: it opens no debugging
+port that other local accounts could drive, and it quits when that process dies. The browsers of
+`pam crawl browser start` and `pam crawl cdp` still listen on a port, because other processes
+attach to them.
+
 ```php
 use Pam\Crawl\Browser\BrowserConfig;
 use Pam\Crawl\Browser\BrowserRenderer;

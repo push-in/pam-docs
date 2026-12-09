@@ -20,12 +20,12 @@ use Pam\Browser\Chromium\BrowserProcess;
 use Pam\Browser\Chromium\LaunchOptions;
 use Pam\Browser\Connection;
 use Pam\Browser\Page;
-use Pam\Browser\Transport\WebSocketTransport;
 
 $process = BrowserProcess::launch(new LaunchOptions());
 
 try {
-    $connection = new Connection(WebSocketTransport::connect($process->webSocketUrl));
+    // The browser's CDP pipe, which answered before launch() returned.
+    $connection = new Connection($process->pipeTransport() ?? throw new LogicException('No CDP pipe.'));
 
     $target = $connection->command('Target.createTarget', ['url' => 'about:blank']);
     $attached = $connection->command('Target.attachToTarget', [
@@ -53,9 +53,18 @@ try {
 }
 ```
 
-`BrowserProcess::launch()` accepts the same [`LaunchOptions`](/packages/browser/launching/) as `Browser::launch()` and exposes `webSocketUrl` and `userDataDirectory`. `WebSocketTransport::connect()` only accepts `ws://` URLs, which is what a local Chrome exposes.
+`BrowserProcess::launch()` accepts the same [`LaunchOptions`](/packages/browser/launching/) as `Browser::launch()` and exposes `pipeTransport()` and `userDataDirectory`. Since 1.1.0 the browser speaks CDP over its pipe, which only your PHP process holds; `BrowserProcess` also runs on stock PHP, where it drives the pipe with `stream_select()`.
 
-You can also connect to a Chrome you started yourself with `--remote-debugging-port`: read its browser WebSocket URL from `http://127.0.0.1:<port>/json/version` and pass it to `WebSocketTransport::connect()`.
+With [`remoteDebuggingPort: true`](/packages/browser/launching/#the-cdp-transport), `pipeTransport()` is `null` and `webSocketUrl` holds the port's endpoint instead:
+
+```php
+use Pam\Browser\Transport\WebSocketTransport;
+
+$process = BrowserProcess::launch(new LaunchOptions(remoteDebuggingPort: true));
+$connection = new Connection(WebSocketTransport::connect($process->webSocketUrl));
+```
+
+`WebSocketTransport::connect()` only accepts `ws://` URLs, which is what a local Chrome exposes. The same call connects to a Chrome you started yourself with `--remote-debugging-port`: read its browser WebSocket URL from `http://127.0.0.1:<port>/json/version`. Any local account can reach such a port, so keep it to hosts that run nothing else.
 
 ## Sending commands
 

@@ -48,16 +48,20 @@ All classes live under the `Pam\Browser` namespace. This page documents version 
 | `userDataDirectory` | `?string` | `null` (temporary profile) |
 | `headless` | `bool` | `true` |
 | `timeoutSeconds` | `float` | `15.0` (greater than 0, at most 300) |
-| `arguments` | `list<string>` | `[]` |
+| `arguments` | `list<string>` | `[]` (no `--remote-debugging-*` switches) |
+| `remoteDebuggingPort` | `bool` | `false` (since 1.1.0) |
+| `maxMessageBytes` | `int` | `16_777_216` (since 1.1.0) |
 
 ## Lower-level classes
 
 | Class | Purpose |
 | --- | --- |
-| `Chromium\BrowserProcess` | `launch(?LaunchOptions)`, `close()`, and the `webSocketUrl` and `userDataDirectory` properties. |
+| `Chromium\BrowserProcess` | `launch(?LaunchOptions)`, `pipeTransport(): ?PipeTransport` (`null` with `remoteDebuggingPort`), `close()`, and the `webSocketUrl` (`?string`, only with `remoteDebuggingPort`) and `userDataDirectory` properties. |
 | `Chromium\ExecutableLocator` | `discover(?string $preferred = null)` resolves the Chrome executable. |
 | `Connection` | `command()`, `on()`, `waitForEvent()`, `pump()`, `close()`. See [Raw CDP Access](/packages/browser/protocol/). |
 | `Transport\Transport` | Interface: `send(string)`, `receive(float): ?string`, `close()`. |
+| `Transport\PipeTransport` | CDP over the browser's pipe, messages ended by a NUL byte: `__construct(PipeStream $stream, float $writeTimeoutSeconds = 10.0, int $maxPayloadBytes = 16_777_216)`, `isClosed()`. Since 1.1.0. |
+| `Transport\PipeStream` | Interface for the pipe's two ends; `PamPipeStream` in the PAM runtime, `NativePipeStream` on stock PHP. |
 | `Transport\WebSocketTransport` | `connect(string $url, ?StreamConnector $connector = null, float $timeoutSeconds = 10.0, int $maxPayloadBytes = 16_777_216)`. |
 | `Transport\StreamConnector` | Interface for opening the TCP stream; `PamStreamConnector` is the default. |
 | `Protocol\Event` | Readonly `method`, `parameters`, `sessionId`. |
