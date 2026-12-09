@@ -1,77 +1,140 @@
 ---
 title: Laravel on PAM
-description: Run an unmodified Laravel application inside PAM's persistent worker.
+description: Run an unmodified Laravel application as a persistent, supervised worker cluster, without PHP-FPM.
 ---
 
-PAM runs an unmodified Laravel application in a persistent PHP Embed worker.
-Runtime integration classes live under `Pam\Laravel`; the
-`pushinbr/pam-laravel` package adds production presets, diagnostics,
-observability, process supervision, and deployment operations.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-The goal is bigger than making Laravel answer a benchmark quickly. PAM treats
-Laravel as a production application platform: boot it once, isolate every
-request, measure its behavior, supervise its processes, ship atomic releases,
-scale deliberately, and preserve the framework model teams already know. It is
-Laravel with a purpose-built runtime underneath it — not Laravel rewritten to
-fit somebody else's ecosystem.
+PAM runs your Laravel application the way you already write it, but without
+PHP-FPM. Instead of booting the framework on every request, PAM boots it once
+per worker process, keeps it in memory, and hands each request a clean,
+isolated copy of the service container. Your routes, controllers, Eloquent
+models, queues, and Composer packages stay exactly the same.
 
-## Start here
+You get three things out of that:
 
-Laravel support is a Composer ecosystem product running on the PAM runtime.
-Install and verify PAM first, create the application, and then install the
-integration through PAM's Composer passthrough:
+- **Speed.** Configuration, service providers, and routes are loaded once per
+  worker, not once per request.
+- **One binary.** PAM is the HTTP server, the PHP runtime (embedded PHP 8.5),
+  Composer, and the process supervisor. There is no Nginx-to-FPM socket to
+  tune.
+- **Production operations.** Zero-downtime reloads, health and readiness
+  endpoints, Prometheus metrics, worker recycling, and atomic releases are
+  built in.
+
+The Laravel integration has two layers:
+
+| Layer | Ships in | What it does |
+| --- | --- | --- |
+| `Pam\Laravel\Application` | The `pam` binary | Boots Laravel once, isolates every request, streams responses |
+| `pushinbr/pam-laravel` | Composer package (optional) | State guard, health and metrics routes, OTLP traces, process manifest, deploy and diagnostics commands |
+
+You can run Laravel on PAM with only the first layer. Add the package when you
+want the production tooling.
+
+## Quick Start
+
+If PAM is already installed ([installation guide](/getting-started/installation/)),
+a new Laravel application is one command away:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
-pam doctor
-pam init my-laravel-app --template laravel
-cd my-laravel-app
-pam composer require pushinbr/pam-laravel
+pam init example-app --template laravel
+cd example-app
 pam dev pam.php
 ```
 
-PAM downloads the official Laravel skeleton, installs its Composer dependencies, runs package discovery, creates the application key, and adds a stateless `GET /api/ping` route.
-
-## Supported framework versions
-
-The maintained executable contract covers Laravel 12 and current Laravel 13 on
-PHP 8.5 Embed by default, with PHP 8.4 retained in the compatibility matrix.
-
-The matrix exercises boot, providers, middleware, routing, validation, exceptions, terminating callbacks, Eloquent, authentication, sessions, CSRF, uploads, streamed responses, binary responses, package discovery, and stable memory behavior.
-
-## Persistent lifecycle
-
-PAM boots `bootstrap/app.php`, the HTTP kernel, providers, configuration, and routes once. For every request, it clones the application container into a sandbox, points framework managers and scoped services at that sandbox, handles the request, terminates it, flushes request state, destroys the sandbox, and restores the root application.
-
-Application code must still avoid keeping the current request, authenticated user, tenant, response, or transaction in global or static state.
-
-## Concurrency
-
-Laravel managers, facades, the router, and third-party packages contain mutable process-global state. PAM therefore enforces one concurrent Laravel request per worker, including Socket callbacks.
+Then, in another terminal:
 
 ```bash
-pam start pam.php --workers "$(nproc)"
+curl http://127.0.0.1:3000/api/ping
+# {"message":"pong"}
 ```
 
-Scale through multiple workers. A native PAM application does not inherit this Laravel-specific concurrency restriction.
+`pam dev` watches your code and reloads the worker when a PHP file, route,
+config file, `.env`, or Composer metadata changes.
 
-## Console processes
+:::tip
+Already have a Laravel application? Follow [Installation](/laravel/installation/#existing-applications).
+It takes one new file, `pam.php`.
+:::
+
+## How It Works
+
+```text
+            ┌──────────────────────── pam start pam.php --workers 4 ──┐
+client ───▶ │ PAM master (Rust, owns the listening socket)            │
+            │   ├─ worker 1: Laravel booted once ─▶ request sandbox   │
+            │   ├─ worker 2: Laravel booted once ─▶ request sandbox   │
+            │   ├─ worker 3: ...                                      │
+            │   └─ worker 4: ...                                      │
+            └─────────────────────────────────────────────────────────┘
+```
+
+1. The master process owns the port and supervises N worker processes.
+2. Each worker requires `bootstrap/app.php`, bootstraps the HTTP kernel, loads
+   configuration, providers, and routes, then waits for traffic.
+3. For each request the worker clones the booted container into a *sandbox*,
+   runs the request through the normal Laravel kernel, sends the response, runs
+   terminating callbacks, then throws the sandbox away.
+4. Each worker serves **one Laravel request at a time**. You get concurrency by
+   running several workers.
+
+The [Request Lifecycle](/laravel/request-lifecycle/) page explains exactly what
+survives between requests and what does not. Read it before you go to
+production.
+
+## PAM, PHP-FPM, and Octane at a Glance
+
+<Tabs>
+<TabItem label="PAM">
 
 ```bash
-pam artisan migrate
-pam artisan route:list
-pam artisan test
-pam artisan queue:work
+pam start pam.php --workers 8 --admin-address 127.0.0.1:3010
 ```
 
-Queue workers, Horizon, and the scheduler are separate long-running console processes. Supervise them independently from the HTTP worker pool.
+One process tree. Laravel boots once per worker, PAM serves HTTP itself, and
+the admin listener exposes `/live`, `/ready`, and `/metrics`.
 
-For a production-shaped application:
+</TabItem>
+<TabItem label="PHP-FPM">
+
+```text
+nginx  ──fastcgi──▶  php-fpm pool  ──▶  public/index.php (boots Laravel every request)
+```
+
+Two services to configure and supervise. Every request pays for the full
+framework bootstrap.
+
+</TabItem>
+<TabItem label="Octane on PAM">
 
 ```bash
-pam composer require pushinbr/pam-laravel
-pam artisan pam:install --preset=api
-pam artisan pam:check-production
+pam composer require laravel/octane pushinbr/pam-octane
+pam artisan octane:install --server=pam
+pam octane:start
 ```
 
-Continue with the [production platform](../production-platform/).
+Keep Octane's own lifecycle, events, tables, and `Octane::concurrently()`, with
+PAM as the server. See [Laravel Octane on PAM](/laravel/octane/).
+
+</TabItem>
+</Tabs>
+
+## Supported Versions
+
+| Component | Supported |
+| --- | --- |
+| Laravel | 12.x and 13.x |
+| PHP (embedded in PAM) | 8.5 by default, 8.4 supported |
+| `pushinbr/pam-laravel` | requires PHP `^8.4`, Laravel `^12.0 \|\| ^13.0` |
+| `pushinbr/pam-octane` | Laravel Octane 2.19 or newer |
+
+The steps in these docs were verified with PAM 2.2.27, embedded PHP 8.5.13,
+Laravel 13.45, and `pushinbr/pam-laravel` 0.1.49.
+
+## Next Steps
+
+- [Installation](/laravel/installation/): new and existing applications.
+- [Configuration](/laravel/configuration/): `pam.php` options and environment variables.
+- [Request Lifecycle](/laravel/request-lifecycle/): what persists between requests.
+- [Deploying Laravel](/laravel/deployment/): systemd, Docker, Forge, and reloads.

@@ -1,5 +1,5 @@
 ---
-title: State and lifecycle
+title: State and Lifecycle
 description: Choose local state, global stores, scoped context, and native-owned state while understanding PAM's retained render lifecycle.
 ---
 
@@ -23,37 +23,81 @@ keeps per-frame interaction away from PHP.
 
 ## Local state
 
+Mark a property with `#[State]` and assign it from an action. The assignment
+schedules a render, and the value survives [hot reload](../hot-reload/):
+
 ```php
+use Pam\Native\Attributes\State;
+
 final class Counter extends Component
 {
-    protected function initialState(): array
-    {
-        return ['count' => 0];
-    }
+    #[State]
+    public int $count = 0;
 
     public function increment(): void
     {
-        $this->state->count++;
+        $this->count++;
     }
 
-    public function render(): Renderable
+    public function render(): Element
     {
-        return Button::make((string) $this->state->count)
+        return Button::make((string) $this->count)
             ->onPress($this->increment(...));
     }
 }
 ```
 
-`$this->state` supports property reads/writes, `all()`, `patch()`, and
-shape-safe `replace()`. State accepts JSON-compatible values, ignores equal
-writes, and rejects undeclared keys.
+For derived values and reactions, create signals in `setup()`. Everything created
+there belongs to the component and is released when it unmounts:
 
-Single-file components also support `#[State]` properties:
+```php title="src/Components/SearchBox.php"
+<?php
 
-```php
-#[State]
-public string $query = '';
+declare(strict_types=1);
+
+namespace App\Components;
+
+use Pam\Native\Component;
+use Pam\Native\Element;
+use Pam\Native\Signals\ComputedSignal;
+use Pam\Native\Signals\Signal;
+use Pam\Native\UI\Column;
+use Pam\Native\UI\Text;
+
+use function Pam\Native\computed;
+use function Pam\Native\signal;
+use function Pam\Native\watch;
+
+final class SearchBox extends Component
+{
+    public Signal $query;
+    public ComputedSignal $summary;
+
+    public function setup(): void
+    {
+        $this->query = signal('');
+        $this->summary = computed(fn () => $this->query->value === ''
+            ? 'Type to search'
+            : "Searching for {$this->query->value}");
+
+        watch($this->query, fn (string $next, string $previous) => error_log("query: {$previous} -> {$next}"));
+    }
+
+    public function render(): Element
+    {
+        return Column::make(Text::make($this->summary->value));
+    }
+}
 ```
+
+`computed()` is cached and recomputes only after a signal it read has changed.
+`watch()` calls back with the next and previous value on every change. In
+templates, read a signal as `{{ $query.value }}`.
+
+:::note[Legacy state]
+`initialState()` with `$this->state->count` still works, but it is deprecated.
+New code should use `#[State]` properties or signals created in `setup()`.
+:::
 
 ## Global state
 
@@ -83,16 +127,28 @@ Read the [complete global store guide](../global-store/).
 ## Lifecycle
 
 ```text
-construct → boot → setup → mount → render → attached → resumed
-          → update cycles and effects
-          → paused → unmount → cleanup
+boot() → setup() → mount() → first render → native commit → onMounted() → onFocus()
+       → renders when state changes
+       → onBlur() → onUnmounted() → setup() scope released
 ```
 
-Use `setup()` to resolve stores/services, `attached()` for work requiring a
-committed native node, effects for dependency-owned resources, and `cleanup()`
-for final teardown. The [component runtime reference](../component-runtime/)
-covers every hook, typed props, computed values, memo, watchers, refs, slots,
-events, context, restoration, and error boundaries.
+Register hooks inside `setup()` with the functions from the `Pam\Native`
+namespace:
+
+| Hook | Runs |
+| --- | --- |
+| `onMounted(Closure)` | Once per mount, after the first native commit. |
+| `onFocus(Closure)` | Each time the screen becomes visible. |
+| `onBlur(Closure)` | Each time the screen is covered or left, and at unmount while focused. |
+| `onUnmounted(Closure)` | At unmount, before the scope's subscriptions are released. |
+
+Use focus hooks to start and stop work that only matters while a screen is
+visible, such as polling, sensors or animations. Watchers, composables, resources
+and component timers created in `setup()` are released automatically at unmount;
+component timers are also suspended while the app is in the background. The
+[component runtime reference](../component-runtime/) covers every hook, typed
+props, computed values, memo, watchers, refs, slots, events, context, restoration
+and error boundaries, including the older `attached()` and `cleanup()` methods.
 
 ## Render and commit path
 
@@ -140,7 +196,7 @@ cannot make the field lose its cursor.
 
 ## Performance rules
 
-See [Performance and memoization](/native/performance/) for how components are
+See [Memoization and rendering](/native/memoization/) for how components are
 reused between renders, loop identity (`:key`/`p-key`) and startup.
 
 

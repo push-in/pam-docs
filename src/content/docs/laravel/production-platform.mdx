@@ -1,98 +1,144 @@
 ---
-title: Production platform
-description: Bootstrap a production Laravel application and understand the complete PAM operations command surface.
+title: Production Checklist
+description: Use pam:check-production and a short checklist to make a Laravel application on PAM ready for real traffic.
 ---
 
-`pushinbr/pam-laravel` is the operational layer for Laravel 12 and 13 on PAM.
-It keeps controllers, routes, queues, Eloquent, and Composer conventional while
-adding persistent-worker safety, bounded diagnostics, process supervision, and
-release operations.
+Before a Laravel application on PAM takes production traffic, check three
+things: the Laravel configuration is production-grade, the runtime is sized and
+supervised, and the application is free of persistent-state leaks.
+`pushinbr/pam-laravel` automates the first part with `pam:check-production`.
 
-## Bootstrap
+## Running the Audit
 
 ```bash
-pam composer require pushinbr/pam-laravel
-pam artisan pam:install --preset=api
 pam artisan pam:check-production
-pam start pam.php --workers "$(nproc)" --admin-address 127.0.0.1:3011
 ```
-
-Available presets are:
-
-| Preset | Intended application |
-| --- | --- |
-| `api` | Stateless JSON API |
-| `livewire` | Server-driven Livewire UI |
-| `inertia` | Inertia application |
-| `realtime` | Socket and event-oriented workload |
-
-The installer publishes `config/pam.php`, `pam.processes.json`, systemd,
-Kubernetes, Docker Compose, and Laravel Forge assets. HTTP runs through PAM's
-native cluster. Queue workers, the scheduler, Horizon, and Nightwatch remain
-independent supervised processes.
-
-## Command map
-
-| Task | Command |
-| --- | --- |
-| Readiness | `pam artisan pam:health` |
-| Production audit | `pam artisan pam:check-production` |
-| Memory and state leaks | `pam artisan pam:leaks` |
-| Capacity estimate | `pam artisan pam:capacity --memory-mb=2048 --worker-mb=110` |
-| Start managed processes | `pam artisan pam:process up` |
-| Process status | `pam artisan pam:process status` |
-| Restart one process | `pam artisan pam:process restart queue` |
-| Stop managed processes | `pam artisan pam:process stop` |
-| Local atomic release | `pam artisan pam:deploy /srv/app/releases/<id> --local` |
-| Remote deploy | `pam artisan pam:deploy production` |
-| Remote operation | `pam artisan pam:remote <action> production` |
-| Nightwatch verification | `pam artisan pam:nightwatch` |
-| Add Nightwatch role | `pam artisan pam:nightwatch --install-process` |
-| Package registry | `pam artisan pam:compatibility spatie/laravel-permission --refresh` |
-| Queue autoscaling | `pam artisan pam:autoscale queue --cpu=80 --p95=400` |
-| Forge script | `pam artisan pam:forge-script --output=deploy/forge-deploy.sh` |
-| MCP server | `pam artisan pam:mcp` |
-
-Remote actions are `deploy`, `rollback`, `status`, `logs`, `top`, `workers`,
-`queues`, `scheduler`, and `scale`. Scale requires `--process` and
-`--instances=1..128`; logs accepts `--lines`. `rollback`, `logs`, `workers`,
-`queues`, `scheduler`, and `scale` also have direct `pam <action>` aliases.
-
-## Process topology
 
 ```text
-edge / load balancer
-        │
-        ▼
-PAM master ── HTTP worker 1
-           ├─ HTTP worker 2
-           └─ HTTP worker N
-
-process supervisor
-        ├─ queue workers
-        ├─ scheduler
-        ├─ Horizon
-        └─ Nightwatch agent
++---------------------+--------+------------------------------------------------------------+
+| Check               | Result | Message                                                    |
++---------------------+--------+------------------------------------------------------------+
+| environment         | FAIL   | Set APP_ENV=production.                                    |
+| debug               | FAIL   | Set APP_DEBUG=false.                                       |
+| app-key             | PASS   | Application encryption key is valid.                       |
+| config-cache        | FAIL   | Run `pam artisan config:cache` during the release build.   |
+| route-cache         | PASS   | Route cache policy is satisfied.                           |
+| cache-driver        | PASS   | Cache driver `database` satisfies the deployment policy.   |
+| session-driver      | PASS   | Session driver `database` satisfies the deployment policy. |
+| queue-driver        | PASS   | Queue driver `database` satisfies the deployment policy.   |
+| storage             | PASS   | Storage is writable.                                       |
+| bootstrap-cache     | PASS   | /srv/app/current/bootstrap/cache is writable.              |
+| composer-lock       | PASS   | composer.lock is present.                                  |
+| sapi                | PASS   | Runtime SAPI is `cli`.                                     |
+| extension-ctype     | PASS   | Extension ctype is loaded.                                 |
+| ...                 |        |                                                            |
++---------------------+--------+------------------------------------------------------------+
 ```
 
-Laravel receives one active request per HTTP worker because framework managers,
-facades, and third-party packages can contain mutable process-global state.
-Scale requests through the worker cluster. Scale queues and operational agents
-through the process manifest.
+The command exits `1` when any check fails, so it can gate a pipeline. Use
+`--json` for machine-readable output.
 
-## Before production traffic
+### What Each Check Means
+
+| Check | Passes when |
+| --- | --- |
+| `environment` | `APP_ENV=production` |
+| `debug` | `APP_DEBUG=false` |
+| `app-key` | `APP_KEY` decodes to the right length for `app.cipher` |
+| `config-cache` | The configuration is cached (disable with `PAM_REQUIRE_CONFIG_CACHE=false`) |
+| `route-cache` | Routes are cached, only if `PAM_REQUIRE_ROUTE_CACHE=true` |
+| `cache-driver` | The cache store is not `array`, `file`, or `cookie` (disable with `PAM_REQUIRE_DISTRIBUTED_CACHE=false`) |
+| `session-driver` | Same rule for sessions (`PAM_REQUIRE_DISTRIBUTED_SESSION=false`) |
+| `queue-driver` | The queue is not `sync` (`PAM_QUEUE_SYNC_ALLOWED=true`) |
+| `storage` | `storage/` is writable |
+| `bootstrap-cache` | `bootstrap/cache` is writable, or read-only with a cached config (warning) |
+| `composer-lock` | `composer.lock` exists |
+| `sapi` | The command runs under PAM (`pam artisan`); a warning otherwise |
+| `extension-*` | Each extension in `pam.production.required_extensions` is loaded |
+
+:::tip[Why distributed cache and sessions?]
+With several workers, and especially several servers, a `file` or `array`
+cache is not shared. Sessions and rate limiters must see the same store from
+every worker. Use Redis or the database.
+:::
+
+## The Checklist
+
+### Application
+
+- [ ] `pam artisan pam:check-production` passes.
+- [ ] `pam artisan optimize` runs during the release build.
+- [ ] No per-request data in static properties or boot-time singletons
+      ([Request Lifecycle](/laravel/request-lifecycle/#common-pitfalls)).
+- [ ] `PAM_LARAVEL_STATE_GUARD_STRICT=true` in staging, with no violations.
+- [ ] The [persistent smoke test](/laravel/testing/#persistent-worker-smoke-test)
+      passes against your real routes.
+- [ ] No `exit()`/`die()` in request code.
+
+### Runtime
+
+- [ ] Workers sized from measurement ([Performance Tuning](/laravel/performance/)).
+- [ ] `--max-requests` chosen from a soak test.
+- [ ] `--admin-address` on loopback or a private network; `/ready` wired to the
+      load balancer.
+- [ ] `php.ini` values you rely on passed with `pam -d` or `pam -c`.
+- [ ] `pam.php` limits (`maxBodyBytes`, `maxResponseBytes`, `requestTimeoutMs`)
+      match your largest legitimate request and response.
+- [ ] `trustedProxies` set to your proxy addresses only.
+
+### Processes
+
+- [ ] HTTP, queue workers, and the scheduler run as separate supervised
+      services ([Deploying Laravel](/laravel/deployment/)).
+- [ ] Exactly one scheduler per environment.
+- [ ] `pam artisan queue:restart` runs on every deploy.
+
+### Operations
+
+- [ ] Database and Redis connection limits cover `workers × servers`.
+- [ ] Alerts on readiness, error rate, p99, RSS growth, and queue age
+      ([Observability](/laravel/observability/#what-to-alert-on)).
+- [ ] A tested rollback: previous release kept, reload verified.
+- [ ] Secrets (`APP_KEY`, tokens, `NIGHTWATCH_TOKEN`) in a secret store, not in
+      the image or repository.
+
+## Runtime Diagnostics
+
+The PAM CLI checks the runtime itself:
 
 ```bash
 pam doctor
-pam artisan pam:check-production
-pam artisan pam:leaks
-pam artisan pam:health
 ```
 
-Lock the Composer dependency graph, exercise the real database, cache, queue,
-storage, authentication, and upload paths, then run a long-duration RSS test.
-Choose worker count and `--max-requests` from measured p95/p99 latency, memory,
-and downstream capacity.
+and with the package installed:
 
-Continue with [observability](../observability/), [Cloud and Forge](../cloud-and-forge/),
-and [autoscaling](../autoscaling/).
+```bash
+pam artisan pam:health
+pam artisan pam:leaks
+pam artisan pam:capacity --memory-mb=4096 --worker-mb=120
+```
+
+`pam:health` and `pam:leaks` describe the console process they run in. For live
+workers, query `/__pam/health` and `/__pam/metrics` over HTTP (see
+[Observability](/laravel/observability/)).
+
+## Command Map
+
+| Task | Command |
+| --- | --- |
+| Production audit | `pam artisan pam:check-production` |
+| Health report | `pam artisan pam:health` |
+| Leaks and memory | `pam artisan pam:leaks` |
+| Capacity estimate | `pam artisan pam:capacity --memory-mb=2048 --worker-mb=110` |
+| Process manifest | `pam artisan pam:process up\|status\|restart\|stop\|scale\|logs` |
+| Local atomic release | `pam artisan pam:deploy /srv/app/releases/<id> --local` |
+| Remote deploy | `pam artisan pam:deploy production` |
+| Remote operations | `pam artisan pam:remote <action> production` |
+| Nightwatch | `pam artisan pam:nightwatch --install-process` |
+| Package registry | `pam artisan pam:compatibility spatie/laravel-permission` |
+| Queue autoscaling | `pam artisan pam:autoscale queue --cpu=80 --p95=400` |
+| Forge script | `pam artisan pam:forge-script --output=deploy/forge-deploy.sh` |
+| Octane audit | `pam artisan pam:migrate-from-octane` |
+| MCP server | `pam artisan pam:mcp` |
+
+Every command is documented in the [reference](/laravel/api-reference/).

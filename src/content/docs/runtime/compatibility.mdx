@@ -1,57 +1,165 @@
 ---
 title: Compatibility
-description: The supported runtime, operating system, framework, protocol, and package boundaries.
+description: Supported operating systems, architectures, PHP versions, extensions, frameworks and Composer packages, and how to check your own application.
 ---
 
-PAM defines compatibility through executable contracts and pinned protocol rules. A successful boot is useful evidence, but it is not enough to claim complete compatibility.
+PAM runs ordinary PHP and ordinary Composer packages, but it runs them in a long-lived process through PHP's Embed SAPI instead of PHP-FPM or the CLI. Most code works unchanged; some code needs a second look. This page lists what PAM supports, what is tested, and how to verify your own application before you deploy it.
 
-## Platform matrix
+Compatibility is defined by executable contracts in the PAM repository (`compat/composer-smoke` and `compat/laravel-smoke`), not by a successful boot. A green boot is useful evidence; it is not a guarantee for every package and feature.
 
-| Surface | Supported contract | Unsupported or incomplete |
+## Platforms
+
+| Surface | Supported | Not supported or incomplete |
 | --- | --- | --- |
-| Server releases | Linux x86_64 and ARM64, glibc 2.35+; macOS CLI/runtime bundles | Windows server releases |
-| PHP | PHP 8.5 Embed by default; PHP 8.4 remains a tested compatibility runtime | Other PHP minor or major versions unless separately tested |
-| Laravel | Laravel 12 and 13 | Future Laravel versions until added to the matrix |
-| PAM Native | Android API 26–36; generated UIKit host on iOS 15/18; protocol 1; signed Android and iOS package tooling | Application-owned signing, stores, and physical-device qualification |
-| PAM Desktop | Experimental Linux distribution | Windows and macOS distribution |
+| Server runtime | Linux x86_64 and ARM64 (built on Ubuntu 22.04, so glibc 2.35 or newer); macOS arm64 and x86_64 | Windows server releases (use WSL 2 or Docker) |
+| Container | The repository `Dockerfile` (Debian bookworm, PHP 8.5 from a pinned package) | — |
+| PHP | PHP 8.5, embedded in every official release | Other PHP series unless explicitly tested |
+| Laravel | Laravel 12 and 13 through PAM Octane | Future Laravel versions until added to the matrix |
+| PAM Native | Android and iOS (see [PAM Native](/native/overview/)) | Store signing and device qualification stay with your app |
+| PAM Desktop | See [PAM Desktop](/desktop/overview/) | — |
 
-## PHP SAPI
+The installer detects the platform with `uname` and refuses anything else with `unsupported platform`.
 
-HTTP and native application workers truthfully report `PHP_SAPI` as `embed`. Code that branches on FPM, Apache, or CLI behavior must be reviewed.
+## PHP Version Policy
 
-Artisan receives an explicit console lifecycle with arguments, standard streams, exit codes, `PHP_BINARY`, `APP_RUNNING_IN_CONSOLE`, and console package discovery.
+PAM embeds **PHP 8.5 by default**. This is a product rule, not just the newest entry in a test matrix:
 
-## Native extensions
+- Official PAM runtime artifacts embed PHP 8.5.
+- `pam init` projects and the official skeleton require PHP `^8.5`.
+- Release, container, security and primary compatibility workflows build against PHP 8.5.
 
-Extensions work when they can be loaded by the bundled Embed SAPI and their native libraries are present. Official releases ship a reviewed extension set and an isolated INI tree.
+PHP 8.4 may stay in explicit compatibility matrices while it is maintained, but it never becomes the implicit runtime. Patch releases within 8.5 advance with PAM releases; a PHP security release is followed by a PAM release with the new runtime. Check what your installation embeds:
 
-Extra extension configuration must be explicit through `PAM_PHP_INI_SCAN_DIR`. PAM does not accidentally inherit `/etc/php`.
+```bash
+pam -r 'echo PHP_VERSION, " ", PHP_SAPI, PHP_EOL;'
+```
 
-An extension can be ABI-compatible and still be unsafe in a long-lived process. Test repeated requests, failure cleanup, thread ownership, cancellation, and memory behavior.
+```text
+8.5.13 embed
+```
 
-## Third-party frameworks
+## The Embed SAPI
 
-The Composer smoke suite exercises selected Symfony, Slim, Illuminate, PSR, HTTP, logging, telemetry, and event-loop behavior. This is evidence for the exact locked fixture, not a promise about every framework feature or future release.
+`PHP_SAPI` is `embed` in HTTP workers, native application workers and scripts run with `pam`. Code that branches on `fpm-fcgi`, `apache2handler` or `cli` must be reviewed. Laravel's Artisan receives an explicit console lifecycle (arguments, standard streams, exit codes, `PHP_BINARY` and `APP_RUNNING_IN_CONSOLE`), so console commands behave as in the CLI.
 
-## Versioning rule
+## Extensions
 
-First-party contracts distinguish stable and experimental surfaces. Native protocol identifiers and coded variants use sequential integers beginning at `1`; existing identifiers are not renamed, reused, or renumbered inside a protocol version.
+Official Linux releases ship a reviewed extension set:
 
-Append-only optional additions may remain compatible. A changed representation or meaning requires a new protocol version and an explicit adapter.
+```text
+bcmath calendar ctype curl date dom exif FFI fileinfo filter ftp gd gettext hash iconv intl
+json lexbor libxml mbstring mysqli mysqlnd openssl pcntl pcre PDO pdo_mysql pdo_pgsql
+pdo_sqlite pgsql Phar posix random Reflection session shmop SimpleXML soap sockets sodium
+SPL sqlite3 standard sysvmsg sysvsem sysvshm timezonedb tokenizer uri xml xmlreader
+xmlwriter xsl Zend OPcache zip zlib
+```
 
-## What you should test
+List them on your machine with:
 
-Before deployment, add the application's actual:
+```bash
+pam -r 'echo implode(" ", get_loaded_extensions()), PHP_EOL;'
+```
+
+An extension works when the Embed SAPI can load it and its native libraries are present. Being ABI-compatible is not the same as being safe in a persistent process: test repeated requests, failure cleanup, cancellation and memory behaviour.
+
+### Loading Only What You Need
+
+By default every bundled extension is loaded. `pam extensions` derives the exact set your locked Composer requirements need, and `--php-extension` loads only those:
+
+```bash
+pam extensions --no-dev
+pam start index.php --workers 16 --php-extension mbstring --php-extension pdo_pgsql
+```
+
+Loading fewer extensions makes workers start faster (see [Performance & Benchmarks](/runtime/benchmarks/#process-manager-recovery)). In `pam.toml`, pin the result with a profile; see [Declarative Deploys](/operations/declarative-deploys/#pinning-php-extensions).
+
+### INI Configuration
+
+The `pam` launcher points PHP at its own INI tree, so PAM never inherits `/etc/php` by accident:
+
+| Variable | Set by the launcher to |
+| --- | --- |
+| `PHPRC` | `<install>/etc/php.ini` |
+| `PHP_INI_SCAN_DIR` | `<install>/etc/conf.d`, followed by `$PAM_PHP_INI_SCAN_DIR` when set |
+
+To add your own settings, put `.ini` files in a directory and point `PAM_PHP_INI_SCAN_DIR` at it, or pass PHP-style flags before the script: `-d name=value`, `-c path/to/php.ini`, or `-n` to skip INI files altogether:
+
+```bash
+PAM_PHP_INI_SCAN_DIR=/etc/acme/php pam start index.php
+pam -d memory_limit=512M index.php
+```
+
+## Composer Packages
+
+PAM uses Composer without wrappers or a lockfile of its own; the autoloader is discovered from the entry point, including a custom `config.vendor-dir`. Always install through PAM's embedded Composer (`pam composer ...`) so platform checks run against the embedded PHP.
+
+| Category | Status |
+| --- | --- |
+| Pure PHP and PSR-4 packages | Work through the normal autoloader |
+| `pushinbr/nimbus` | PAM's HTTP framework |
+| `pushinbr/pam-socket` | Events and rooms on top of PAM's native WebSockets |
+| PSR-7, PSR-15, PSR-17 | Provided by `pushinbr/pam-http-psr` with the official interfaces |
+| PSR-3 | Used when `psr/log` is installed |
+| PHPUnit and Pest | Run inside the Embed SAPI by `pam test` |
+| Amp, Revolt, ReactPHP | Loaded and exercised with timers and futures in the smoke suite |
+| Guzzle, Monolog, OpenTelemetry | Exercised by the smoke suite |
+| Illuminate 13 | Container, Events and Pipeline exercised by behaviour |
+| Symfony 8 | HttpFoundation and HttpKernel exercised with a real dispatch |
+| Slim 4 | App, routing and PSR-7 exercised with a real request |
+| Synchronous libraries | Work, but block their worker during the call |
+| Code tied to a specific SAPI | Must be validated; `PHP_SAPI` is `embed` |
+
+"Compatible with Composer" does not mean every library behaves correctly in a persistent process. A package may need a missing extension, assume FPM or the CLI, install global handlers, or keep request state in singletons. Always run:
+
+```bash
+pam composer install
+pam doctor
+pam test
+```
+
+`pam doctor` validates the Embed runtime, its INI files, the autoloader and Composer's generated platform check inside PAM. If a PHP CLI is installed, it also compares version, ABI, thread safety, debug build, integer size and extensions, and reports differences as explicit warnings. The CLI is optional; PAM never needs it.
+
+### Laravel
+
+The `compat/laravel-smoke` contract runs Laravel 12 and 13 on the persistent PAM host, checks the bridge with PHPStan level 9, and tests container isolation and RSS stability. Its matrix covers SQLite, MySQL, PostgreSQL, Redis, the database queue, Artisan, the scheduler, Eloquent, auth and Sanctum, sessions and CSRF, uploads, Flysystem, Blade, Livewire, Inertia, Scout, Reverb, Telescope and Pulse. See the [Laravel package matrix](/laravel/package-matrix/) for details.
+
+## Long-Lived Processes
+
+Your entry point and its global objects live across many requests. PAM resets superglobals, headers, sessions and uploads for every request, but it cannot guess state created by your application or a package. Avoid keeping the request, response, authenticated user, transaction or tenant in static properties. See [Memory & State](/runtime/memory-and-state/).
+
+For a blocking library you have three options:
+
+1. Use its non-blocking (Amp/Revolt) variant, or PAM's own async APIs.
+2. Run it in a [process pool](/runtime/tasks/).
+3. Add workers and accept that a call occupies one worker while it runs.
+
+### Third-Party Event Loops
+
+Amp 3 runs on Revolt. When a third-party future suspends the root Fiber without a PAM envelope, PAM runs the Revolt loop until that future completes and then resumes the request. Your code and autoloading stay unchanged, but while the third-party loop runs it occupies that worker. For hot paths, prefer `Pam\Async`, the [HTTP client](/runtime/http-client/) and PAM streams.
+
+## Versioning Rules
+
+First-party contracts separate stable and experimental surfaces. Protocol identifiers and coded values are sequential integers starting at `1`; existing identifiers are never renamed, reused or renumbered inside a protocol version. Optional, append-only additions stay compatible; a changed meaning needs a new protocol version. The CLI follows the same rule: `pam catalog --compat` rejects breaking changes to the command catalog.
+
+## What to Test Before Deploying
+
+Add your application's real:
 
 - Composer packages and lockfile;
-- PHP extensions and INI configuration;
-- database, cache, queue, and storage drivers;
+- PHP extensions and INI settings;
+- database, cache, queue and storage drivers;
 - authentication and tenant lifecycle;
 - streamed and binary responses;
 - cancellation and timeout paths;
-- WebSocket adapter and reconnect behavior; and
-- long-duration RSS and application-memory behavior.
+- WebSocket adapter and reconnect behaviour;
+- long-running RSS and application memory behaviour.
 
 :::caution[Compatibility is specific]
-Do not turn a green framework boot test into a claim that all third-party packages, extensions, and application singletons are safe. Publish the versions and behavior your fixture actually proves.
+Do not turn a green framework boot into a claim that every third-party package, extension and singleton is safe. State the versions and behaviour your own tests prove.
 :::
+
+## Next Steps
+
+- [Installation](/getting-started/installation/) for supported install paths.
+- [Production](/runtime/production/) before going live.
+- [Performance & Benchmarks](/runtime/benchmarks/) for measured numbers.

@@ -49,7 +49,7 @@ for (const file of htmlFiles) {
   for (const [label, pattern] of required) {
     if (!pattern.test(html)) failures.push(`${relativeFile}: missing or invalid ${label}`);
   }
-  if ((html.match(/<h1(?:\s|>)/g) ?? []).length !== 1) {
+  if ((headingSource(html).match(/<h1(?:\s|>)/g) ?? []).length !== 1) {
     failures.push(`${relativeFile}: must contain exactly one h1`);
   }
 }
@@ -64,3 +64,9 @@ if (failures.length) {
 }
 
 console.log(`SEO validation passed for ${htmlFiles.length} indexable HTML files.`);
+
+// Code samples (and the copy button's data-code attribute) may contain literal
+// <h1> markup; only count headings outside them.
+function headingSource(html) {
+  return html.replace(/data-code="[^"]*"/g, '').replace(/<pre[\s\S]*?<\/pre>/g, '');
+}

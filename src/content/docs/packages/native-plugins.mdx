@@ -1,0 +1,131 @@
+---
+title: Native Plugin Catalog
+description: Every official PAM Native plugin on Packagist, grouped by capability, with links to its guide.
+---
+
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+The PAM Native core stays small on purpose: it renders components, runs your
+PHP, and talks to the platform. Everything optional, from the camera to
+payments, ships as a separate Composer plugin. You install only what your app
+uses, so a plugin you do not require adds no code, permissions or background
+work to your build.
+
+Every plugin installs the same way, from the root of a PAM Native project:
+
+```bash
+pam composer require pushinbr/pam-native-maps
+pam mobile plugin:doctor
+```
+
+There is no manual linking step: plugins are discovered and autolinked at build
+time, and `prepare`, `build`, `run` and `dev` regenerate the native glue.
+`pam mobile plugin:doctor` checks the resolved plugin graph, and
+`pam mobile plugin:list` shows what is installed. Building your own
+plugin? See the [Plugin SDK](/native/plugins/) and
+[Plugin Kit](/packages/native-plugin-kit/).
+
+:::note
+Plugins without a guide yet link to their Packagist page, where the package
+README documents the API.
+:::
+
+## Interface
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-ui`](/packages/mobile-ui/) | Accessible native components: forms with two-way binding, sheets, lists and a light and dark theme. |
+| [`pam-native-canvas`](/packages/native-canvas/) | Retained-mode native 2D canvas. |
+| [`pam-native-charts`](https://packagist.org/packages/pushinbr/pam-native-charts) | Line, area, bar, donut, sparkline and progress ring charts drawn on `pam-native-canvas`. |
+| [`pam-native-svg`](https://packagist.org/packages/pushinbr/pam-native-svg) | Retained vector nodes, gradients, dashes and render-thread animations. |
+| [`pam-native-lottie`](https://packagist.org/packages/pushinbr/pam-native-lottie) | Lottie animations behind one host view, paused off-screen, with a bounded composition cache. |
+| [`pam-native-image`](https://packagist.org/packages/pushinbr/pam-native-image) | Cached native image loading. |
+| [`pam-native-drawer`](https://packagist.org/packages/pushinbr/pam-native-drawer) | A native navigation drawer. |
+| [`pam-native-toast`](https://packagist.org/packages/pushinbr/pam-native-toast) | Native toasts. |
+| [`pam-native-webview`](https://packagist.org/packages/pushinbr/pam-native-webview) | A hardened native WebView. |
+| [`pam-native-i18n`](https://packagist.org/packages/pushinbr/pam-native-i18n) | Message catalogs, translation, locale preferences and formatting. |
+
+## Graphics & 3D
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-3d`](/packages/native-3d/) | Real-time 3D scenes through Filament and RealityKit. |
+| [`pam-native-gpu`](/packages/native-gpu/) | Metal and OpenGL ES GPU surfaces. |
+
+## Media & Camera
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-camera`](/packages/native-camera/) | Zero-copy camera capture and native frame processors. |
+| [`pam-native-media`](/packages/native-media/) | Media inspection, image processing, video transcoding, thumbnails and embedded capture. |
+| [`pam-native-video`](/packages/native-video/) | Adaptive streaming, subtitles and Media3/AVPlayer playback. |
+| [`pam-native-audio`](https://packagist.org/packages/pushinbr/pam-native-audio) | A headless audio player (queues, playback rate, audio focus, caching) and a voice recorder. |
+| [`pam-native-scanner`](/packages/native-scanner/) | Real-time QR and barcode scanning with native camera previews. |
+
+## Device & Hardware
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-location`](https://packagist.org/packages/pushinbr/pam-native-location) | Current and last known position, watches, and the location services switch. |
+| [`pam-native-maps`](/packages/native-maps/) | Declarative native maps, cameras, markers and overlays. |
+| [`pam-native-sensors`](https://packagist.org/packages/pushinbr/pam-native-sensors) | Reads and throttled watches of the accelerometer, gyroscope, magnetometer and rotation vector. |
+| [`pam-native-bluetooth`](/packages/native-bluetooth/) | Bluetooth LE scanning, GATT and notifications. |
+| [`pam-native-nfc`](/packages/native-nfc/) | NDEF reading and writing on Android and iOS. |
+| [`pam-native-contacts`](https://packagist.org/packages/pushinbr/pam-native-contacts) | Paged contact reads, the new contact form and the prefilled SMS composer. |
+| [`pam-native-health`](/packages/native-health/) | Health Connect and HealthKit authorization, reads and writes. |
+
+## Communication
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-notifications`](https://packagist.org/packages/pushinbr/pam-native-notifications) | Local notifications, conversation actions and push rendering. |
+| [`pam-native-realtime`](/packages/native-realtime/) | Pusher/Reverb-style channels and persistent native WebSockets. |
+| [`pam-native-webrtc`](https://packagist.org/packages/pushinbr/pam-native-webrtc) | WebRTC peer connections, GPU video rendering and call audio routing. |
+| [`pam-native-calls`](https://packagist.org/packages/pushinbr/pam-native-calls) | Incoming and ongoing call notifications, lock-screen call UI and push-driven ringing. |
+
+## Data & Offline
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-nitro`](/packages/native-nitro/) | An offline-first local data engine. |
+| [`pam-native-sync`](/packages/native-sync/) | Outbox, cursors, conflict resolution and incremental synchronization. |
+| [`pam-native-sync-laravel`](/packages/native-laravel-sync/) | The Laravel server side of the PAM synchronization protocol. |
+| [`pam-native-background-transfer`](/packages/native-background-transfer/) | Durable background uploads, downloads and request chains. |
+
+## Identity & Commerce
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-auth`](/packages/native-auth/) | Secure sessions, encrypted credential vaults and OAuth 2.1/PKCE. |
+| [`pam-native-age-range`](/packages/native-age-range/) | The app store's age range from Google Play Age Signals and Declared Age Range. |
+| [`pam-native-payments`](/packages/native-payments/) | Stripe PaymentSheet payments. |
+| [`pam-native-subscriptions`](/packages/native-subscriptions/) | StoreKit 2 and Google Play Billing subscriptions. |
+
+## Platform Integration
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-intents`](/packages/native-intents/) | Android dynamic shortcuts and Apple App Intents for app routes. |
+| [`pam-native-live-activities`](/packages/native-live-activities/) | ActivityKit Live Activities and Android ongoing notifications. |
+| [`pam-native-share-extension`](/packages/native-share-extension/) | Receive text, URLs and files from the system share sheet. |
+| [`pam-native-widgets`](/packages/native-widgets/) | Android App Widgets and iOS WidgetKit timelines. |
+| [`pam-native-web`](https://packagist.org/packages/pushinbr/pam-native-web) | Compiles a PAM Native app to a static HTML/JS app for web-based TVs and browsers. |
+
+## Operations & Tooling
+
+| Package | What it does |
+| --- | --- |
+| [`pam-native-observability`](/packages/native-observability/) | Vendor-neutral telemetry and a native Sentry exporter. |
+| [`pam-native-firebase`](/packages/native-firebase/) | Firebase Analytics, Remote Config, Messaging and Crashlytics. |
+| [`pam-native-analytics`](https://packagist.org/packages/pushinbr/pam-native-analytics) | Product analytics without advertising identifiers. |
+| [`pam-native-feature-flags`](/packages/native-feature-flags/) | Typed targeting, deterministic rollouts and offline snapshots. |
+| [`pam-native-devtools`](/packages/native-devtools/) | Timeline replay, state, network and frame diagnostics. |
+| [`pam-native-testing`](/packages/native-testing/) | Deterministic bridge fakes and assertions for apps and plugins. |
+| [`pam-native-plugin-kit`](/packages/native-plugin-kit/) | Scaffold, validate and generate typed plugins. |
+
+## Next steps
+
+<CardGrid>
+  <LinkCard title="PAM Native" href="/native/overview/" description="How PAM Native renders PHP components as real native views." />
+  <LinkCard title="Plugin SDK" href="/native/plugins/" description="Ship your own components, native modules and views as a Composer package." />
+</CardGrid>

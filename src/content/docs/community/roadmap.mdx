@@ -1,40 +1,63 @@
 ---
 title: Roadmap
-description: What PAM intends to stabilize and implement next.
+description: The direction PAM is heading in, what was recently delivered, and how to propose a feature.
 ---
 
-The roadmap records direction, not a delivery guarantee. Items stay marked as planned until an executable contract and documentation exist.
+The roadmap communicates direction, not a delivery guarantee. Security,
+correctness, and compatibility regressions always take priority over scheduled
+features. For what has actually shipped, see the
+[Release Notes](/project/release-notes/).
 
-## Runtime
+## Recently Delivered
 
-- Stabilize the public server and package APIs toward `1.0`.
-- Expand real-world compatibility fixtures and long-duration memory testing.
-- Broaden supported distribution targets while retaining reproducible bundles.
-- Deepen production guidance from deployed workloads.
+Items from earlier roadmaps that shipped during the 2.2 line:
 
-## Laravel
+- **Zero-loss worker lifecycles.** Recycling and reloads keep listening sockets
+  alive, draining workers finish in-flight requests, and `pam_draining()` lets
+  readiness endpoints answer `503` while a worker drains (2.2.13 to 2.2.27).
+- **Swoole-style shared state.** `Pam\Shared\Table` shared-memory tables and task
+  workers (`--task-workers`) for Laravel Octane and plain PHP (2.2.15).
+- **Edge page cache.** Opt-in full-page caching inside the Rust HTTP layer, with
+  purge by tag or URL (2.2.15).
+- **Native PostgreSQL client.** A worker-thread PostgreSQL client with TLS and
+  prepared statements, used by Nimbus's `DB_DRIVER=pam-pg` (2.2.27).
+- **Deployment examples.** An official Nimbus skeleton image and a Helm chart
+  with probes, `preStop`, an HPA, and a PDB (2.2.27).
 
-- Continue the maintained Laravel 12 and 13 executable matrix.
-- Track upstream package constraints without bypassing them.
-- Expand package-specific persistence and worker-isolation evidence.
-- Preserve the one-request-per-worker safety rule until the framework contract supports stronger concurrency.
+## Near-Term Hardening
 
-## Native mobile
+- Expand application fixtures for common combinations of authentication, queues,
+  databases, and observability.
+- Add more fault-injection coverage around disconnects, worker crashes, reloads,
+  and partial upstream failures.
+- Improve deployment examples for containers and common orchestrators.
+- Track third-party packages that keep request state or assume a specific SAPI.
 
-- Complete the application host around the implemented Swift/UIKit renderer.
-- Establish iOS packaging, signing, device testing, and compatibility gates.
-- Complete component, navigation, accessibility, and performance parity evidence.
-- Grow the native plugin ecosystem with reviewed examples.
+## Laravel Octane
 
-## Desktop
+- Publish the runtime and `pushinbr/pam-octane` from one immutable tag.
+- Certify a fresh public installation with Laravel 12 and 13.
+- Collect reproducible compatibility reports from real applications.
+- Publish clean-commit benchmark and 30-minute soak evidence.
 
-- Preserve stable API 1, worker protocol 6, and Rust plugin protocol 1.
-- Expand Linux compositor, GPU, and distribution certification.
-- Build and certify Windows packaging without weakening the capability model.
-- Complete macOS packaging, signing, updates, and physical-device validation
-  when Apple hardware is available.
-- Grow the reviewed plugin ecosystem and signed-update deployment evidence.
+## Longer-Term Exploration
 
-## Suggest or own an item
+- Broaden cooperative database protocols without weakening transaction
+  semantics.
+- Improve cross-node cache invalidation and globally coordinated rate limits.
+- Evaluate additional PHP and Laravel release lines, but only through an
+  executable compatibility contract.
 
-Start with [Contributing](../contributing/). A useful proposal explains the current limitation, the smallest safe contract, how it will be tested, and which documentation will change.
+## Proposing a Feature
+
+Open a [discussion](https://github.com/push-in/pam/discussions) or issue that
+explains:
+
+- the user problem you want to solve;
+- the security boundary it touches;
+- its operational cost;
+- measurable acceptance criteria.
+
+Changes to stable contracts, security boundaries, persistence semantics, or wire
+formats need agreement before implementation. See the
+[Contribution Guide](/community/contributing/#core-development-discussion).

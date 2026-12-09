@@ -1,108 +1,184 @@
 ---
-title: Documentation contract
-description: How PAM documentation stays accurate, accessible, reproducible, and synchronized with public releases.
+title: Writing Documentation
+description: How to fix, improve, and add pages to the PAM documentation, from local setup to the checks every change must pass.
 ---
 
-PAM documentation is part of the product contract. A feature is not complete
-when only its implementation exists; users need an accurate task guide,
-limitations, examples, verification evidence, and a discoverable navigation
-entry.
+import { Steps } from '@astrojs/starlight/components';
 
-## Definition of documented
+The PAM documentation is part of the product. A feature is not finished until
+someone can learn it here: what problem it solves, a working example, its limits,
+and how to diagnose it when it fails. Fixing a typo, clarifying a confusing
+paragraph, or adding a missing example are all valuable contributions.
 
-Every public capability should include:
+The site lives in [`push-in/pam-docs`](https://github.com/push-in/pam-docs) and is
+built with [Astro](https://astro.build) and
+[Starlight](https://starlight.astro.build).
 
-- the user problem and supported boundary;
-- a minimal working example;
-- production or security constraints when relevant;
-- failure diagnostics;
-- a link from the appropriate sidebar section;
-- the exact maturity level; and
-- executable evidence for compatibility or performance claims.
+## Quick Fixes
 
-Avoid promises based only on a class name, successful package discovery, or a
-single happy-path boot.
+Every page has a link to edit it on GitHub. For a small correction, edit the file
+in the browser and open a pull request. For anything larger, work locally.
 
-## Release update checklist
+## Local Setup
 
-For every PAM release:
-
-1. add or update the versioned release record;
-2. update the installation page and home release banner;
-3. document new commands and configuration variables;
-4. update platform and package support matrices;
-5. link reproducible tests, benchmarks, and public artifacts;
-6. remove stale examples and unsupported image tags;
-7. run the full documentation validation; and
-8. inspect the homepage and changed guides at desktop and mobile widths.
-
-## Clean-project release gate
-
-No official PAM release may be published from build-only evidence. The release
-workflow must start from a new temporary directory and execute the same first
-run documented for the community:
+You need Node.js 22.12 or newer.
 
 ```bash
-pam init community-app --template native
-cd community-app
-pam dev
+git clone https://github.com/push-in/pam-docs.git
+cd pam-docs
+npm ci
+npm run dev
 ```
 
-The gate also creates and runs the official `raw`, `http`, `laravel`, and
-`native-ui` starters. Mobile gates use a clean Android emulator, require the
-application process to remain alive, reject fatal/plugin errors from Logcat,
-and retain a screenshot. PAM itself must discover or install Composer, Gradle,
-the Android SDK/NDK, accepted licenses, the verified PHP runtime, and native
-artifacts. A missing host prerequisite must produce one actionable diagnostic;
-it may never be silently skipped to publish a release.
+`npm run dev` serves the site with live reload, usually at
+`http://localhost:4321`.
 
-This gate is a dependency of the publication job, not a post-release smoke
-test. A compiler-only, cached-project, or manually prepared example cannot
-replace it.
+## Where Things Live
 
-## Automated contract
+```text
+src/
+├─ content/docs/        Pages, one .mdx file per page
+│  ├─ getting-started/
+│  ├─ runtime/
+│  ├─ basics/
+│  ├─ operations/
+│  ├─ reference/
+│  ├─ laravel/  native/  desktop/  packages/
+│  └─ community/  project/
+├─ sidebar/             Sidebar groups, one file per section
+└─ redirects/           Old slug → new path, one file per section
+```
 
-Every Pages publication runs:
+A page's slug is its path: `src/content/docs/basics/routing.mdx` is published at
+`/basics/routing/`.
+
+## Writing a Page
+
+<Steps>
+
+1. Create the `.mdx` file with a short Title Case `title` and a one-sentence
+   `description`:
+
+   ```mdx title="src/content/docs/runtime/example.mdx"
+   ---
+   title: Example Feature
+   description: One sentence that says what this page helps you do.
+   ---
+
+   ## Introduction
+
+   What it is, and why you would use it.
+   ```
+
+2. Add the page to the right group in `src/sidebar/<section>.mjs`. Each section
+   owns its own file; edit only yours.
+
+3. If you move or rename a page, keep the old URL working by adding a redirect to
+   `src/redirects/<section>.mjs`:
+
+   ```js title="src/redirects/core.mjs"
+   export default {
+     '/runtime/old-name': '/runtime/new-name/',
+   };
+   ```
+
+4. Build the site and run the checks (below).
+
+</Steps>
+
+## Style Rules
+
+The full rules are in `DOCS-STYLE.md` at the repository root. The essentials:
+
+- **Voice.** English, second person ("you"), friendly and direct. No marketing
+  language.
+- **Structure.** Start every page with an **Introduction**. Use `##` for main
+  sections and `###` for subsections, and keep sections short.
+- **Examples.** Teach by example. Every concept gets a small, complete example
+  that works when pasted. Put the file path in the code block title, as in
+  `` ```php title="routes.php" ``.
+- **Asides.** Use `:::tip`, `:::note`, `:::caution`, and `:::danger` sparingly.
+- **Alternatives.** Use `<Tabs>` and `<TabItem>` from
+  `@astrojs/starlight/components` to show alternatives side by side, such as
+  Linux and macOS.
+- **Links.** Link generously to related pages with absolute paths such as
+  `/runtime/async-io/`, and end long pages with a short "Next Steps" list.
+- **Neutral names.** Use `example.com`, Alice, and Acme in examples.
+
+### PAM Command Conventions
+
+Examples must use the PAM CLI the way users run it. An automated check enforces
+two rules:
+
+- Run Composer through PAM: write `pam composer require vendor/package`, never a
+  bare `composer require`.
+- Do not pass the current directory as a trailing dot argument: write
+  `pam dev` and let PAM use the current project implicitly.
+
+PAM Native templates use `p-*` directives; legacy `v-*` directives are rejected.
+
+### MDX Pitfalls
+
+MDX treats `{`, `}`, and `<` in prose as code. Wrap them in backticks
+(`` `{id}` ``) or escape them (`\{`). Inside fenced code blocks they are safe.
+
+## Accuracy
+
+Accuracy is not negotiable:
+
+- Never invent an API, CLI flag, configuration key, default, or number. Check it
+  against the source: the runtime in `push-in/pam` (`src/`, `runtime/`,
+  `packages/`), or the package's own repository. When the code and older
+  documentation disagree, the code wins.
+- Run your examples. `pam help <command>` shows every flag a command accepts, and
+  a scratch directory under `/tmp` is a good place to try them.
+- Say plainly when something is experimental or limited.
+- Publish the benchmark protocol and raw evidence next to any performance number.
+  Only use numbers from the checked-in benchmarks.
+
+## Checks
+
+Run these before you open a pull request:
+
+```bash
+node scripts/check-pam-syntax.mjs
+SITE_URL=https://pamphp.com npx astro build
+node scripts/check-links.mjs
+```
+
+The first validates command conventions, the build compiles every page, and the
+link check resolves every internal link in the built site.
+
+`npm run validate` runs the complete suite used in CI, including type checks,
+accessibility (one main landmark and heading, skip links, image dimensions, zoom,
+focus outlines), and SEO checks:
 
 ```bash
 npm run validate
 ```
 
-It builds the production site, resolves internal links, verifies one main
-landmark and one page heading, checks skip links and image dimensions, protects
-browser zoom, and rejects CSS that removes focus outlines.
+A scheduled job also runs `npm run check:freshness`, which compares the docs with
+the latest public PAM release and opens an issue when the release page or the
+installation guide falls behind.
 
-A weekly workflow additionally runs:
+## Release Updates
 
-```bash
-npm run check:freshness
-```
+When PAM ships a release, the documentation needs:
 
-The freshness check queries the latest public `push-in/pam` release and requires
-the matching versioned page, installation marker, sidebar entry, and home
-banner. A failure opens or updates a repository issue instead of becoming
-silent drift.
+1. the [Release Notes](/project/release-notes/) and, for behaviour changes, the
+   [Upgrade Guide](/project/upgrade/);
+2. the installation page updated for the new version;
+3. new commands and configuration documented in the
+   [CLI Reference](/reference/cli/) and
+   [Configuration Reference](/reference/configuration/);
+4. support matrices updated on [Project Status](/project/status/);
+5. links to the reproducible tests, benchmarks, and artifacts behind any claim.
 
-## Writing principles
+Documentation-only corrections can ship at any time. Behaviour changes should land
+with, or right after, the runtime release that introduces them, and the pull
+request should cite the source commit or release that proves the change.
 
-- Prefer direct task names such as “Deploy Laravel” over internal subsystem
-  names.
-- Keep code blocks copyable and use real public package names.
-- Distinguish implemented source, verified target, and released distribution.
-- Publish benchmark protocol and raw evidence beside any headline number.
-- State unsafe defaults, secret handling, limits, and rollback behavior.
-- Use sequential integer enums for coded status and type values.
-- Keep paragraphs short enough to scan, but do not hide necessary caveats.
+## Next Steps
 
-## Contributing a documentation fix
-
-Run locally:
-
-```bash
-npm run validate
-npm run check:freshness
-```
-
-Include the source repository commit or release that proves a changed contract.
-Documentation-only corrections may ship independently; behavior changes should
-land with or immediately after the corresponding runtime release.
+- [Contribution Guide](/community/contributing/)
+- [Repository Map](/project/repository-map/)

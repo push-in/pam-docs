@@ -1,0 +1,102 @@
+---
+/** Copy-to-clipboard button. Progressive: hidden until JS confirms clipboard support. */
+interface Props {
+  text: string;
+  label?: string;
+}
+const { text, label = 'Copy to clipboard' } = Astro.props;
+---
+
+<button type="button" class="pam-copy" data-copy={text} aria-label={label} title={label} hidden>
+  <svg class="i-copy" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+    <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.75" fill="none" stroke="currentColor" stroke-width="1.5"></rect>
+    <path d="M10.75 5V3.75A1.5 1.5 0 0 0 9.25 2.25h-5.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5H5" fill="none" stroke="currentColor" stroke-width="1.5"></path>
+  </svg>
+  <svg class="i-done" viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
+    <path d="m3.5 8.5 3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"></path>
+  </svg>
+  <span class="pam-copy-status" aria-live="polite"></span>
+</button>
+
+<script>
+  if (navigator.clipboard) {
+    for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
+      button.hidden = false;
+      const status = button.querySelector('.pam-copy-status');
+      let timer: number | undefined;
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(button.dataset.copy ?? '');
+          button.dataset.copied = '';
+          if (status) status.textContent = 'Copied';
+          clearTimeout(timer);
+          timer = window.setTimeout(() => {
+            delete button.dataset.copied;
+            if (status) status.textContent = '';
+          }, 1600);
+        } catch {
+          // Clipboard permission denied: the command stays selectable.
+        }
+      });
+    }
+  }
+</script>
+
+<style>
+  .pam-copy {
+    --copy-fg: var(--pam-muted);
+    --copy-hover-bg: var(--pam-surface-2);
+    --copy-hover-fg: var(--pam-text);
+    position: relative;
+    display: inline-grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 0;
+    border-radius: 0.5rem;
+    background: transparent;
+    color: var(--copy-fg);
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+  }
+
+  .pam-copy[hidden] {
+    display: none;
+  }
+
+  .pam-copy:hover {
+    background: var(--copy-hover-bg);
+    color: var(--copy-hover-fg);
+  }
+
+  .pam-copy svg {
+    grid-area: 1 / 1;
+    transition: opacity 160ms ease, transform 200ms var(--pam-ease);
+  }
+
+  .i-done {
+    opacity: 0;
+    transform: scale(0.6);
+    color: #3ddc84;
+  }
+
+  .pam-copy[data-copied] .i-copy {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+
+  .pam-copy[data-copied] .i-done {
+    opacity: 1;
+    transform: none;
+  }
+
+  .pam-copy-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>

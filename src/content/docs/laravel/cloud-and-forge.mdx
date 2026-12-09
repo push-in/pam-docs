@@ -1,44 +1,50 @@
 ---
-title: PAM Cloud and Forge
-description: Deploy, inspect, scale, and roll back Laravel environments through PAM Cloud or Laravel Forge.
+title: PAM Cloud & Forge
+description: Configure remote deployment targets and run deploy, rollback, status, logs, and scale operations against PAM Cloud or Laravel Forge.
 ---
 
-PAM uses one remote operations contract for deployment and day-two tasks. A
-target names an environment such as `production` or `staging`; the provider is
-an integer-backed enum in configuration.
+`pushinbr/pam-laravel` gives you one command surface for remote environments.
+A **target** is an environment name such as `production` or `staging`; each
+target has a **provider**:
 
-## PAM Cloud target
+| Value | Provider | Supported actions |
+| --- | --- | --- |
+| `1` | PAM Cloud | `deploy`, `rollback`, `status`, `logs`, `top`, `workers`, `queues`, `scheduler`, `scale` |
+| `2` | Laravel Forge | `deploy` (through the site's deployment webhook) |
+
+Providers are stored as integers in configuration, so they never depend on
+string spelling.
+
+## Configuring PAM Cloud
 
 ```dotenv
 PAM_CLOUD_URL=https://cloud.example.com
-PAM_CLOUD_PROJECT=payments
-PAM_CLOUD_TOKEN=...
+PAM_CLOUD_PROJECT=example-app
+PAM_CLOUD_TOKEN=your-api-token
 PAM_REMOTE_PRODUCTION_PROVIDER=1
 ```
 
-Provider values are stable sequential integers:
-
-| Value | Provider |
-| --- | --- |
-| `1` | PAM Cloud |
-| `2` | Laravel Forge |
-
-PAM Cloud uses:
+Requests go to:
 
 ```text
-/v1/projects/{project}/environments/{target}/{action}
+{PAM_CLOUD_URL}/v1/projects/{project}/environments/{target}/{action}
 ```
 
-Read operations use `GET`. Deploy, rollback, and scale use `POST` with bearer
-authentication.
+with a bearer token. Read actions (`status`, `logs`, `top`, `workers`, `queues`,
+`scheduler`) use `GET`; `deploy`, `rollback`, and `scale` use `POST` with a JSON
+body. The action path segments are `deployments`, `rollbacks`, `status`,
+`logs`, `top`, `workers`, `queues`, `scheduler`, and `scale`.
 
-## Operate an environment
+## Operating an Environment
 
 ```bash
 pam artisan pam:deploy production
+pam artisan pam:deploy production --release=2026.12.02
+pam artisan pam:deploy production --rollback
+
 pam artisan pam:remote status production
 pam artisan pam:remote logs production --lines=200
-pam top production
+pam artisan pam:remote top production
 pam artisan pam:remote workers production
 pam artisan pam:remote queues production
 pam artisan pam:remote scheduler production
@@ -46,55 +52,63 @@ pam artisan pam:remote scale production --process=queue --instances=8
 pam artisan pam:remote rollback production
 ```
 
-The equivalent generic form is:
+- `--lines` is clamped to `1..10000` (default `200`).
+- `scale` requires `--process` (matching `^[a-z][a-z0-9_-]*$`) and
+  `--instances=1..128`.
+- Target names must match `^[a-z][a-z0-9_-]{0,62}$`; `production` and
+  `staging` are preconfigured, and you can add more in `config/pam.php`.
+- The response is printed as JSON.
 
-```bash
-pam artisan pam:remote <action> production
+### Adding a Target
+
+```php title="config/pam.php"
+'remote' => [
+    // ...
+    'targets' => [
+        'production' => [
+            'provider' => (int) env('PAM_REMOTE_PRODUCTION_PROVIDER', 1),
+            'webhook' => env('PAM_FORGE_PRODUCTION_WEBHOOK'),
+        ],
+        'eu-production' => [
+            'provider' => 1,
+            'webhook' => null,
+        ],
+    ],
+],
 ```
 
-Scale accepts `1..128` instances. Keep deploy and rollback authorization
-separate from read-only status and log access.
+```bash
+pam artisan pam:remote status eu-production
+```
 
 ## Laravel Forge
 
-Forge deployment webhooks support deploy:
+Forge targets trigger the site's deployment webhook:
 
 ```dotenv
 PAM_REMOTE_PRODUCTION_PROVIDER=2
-PAM_FORGE_PRODUCTION_WEBHOOK=https://forge.laravel.com/servers/.../deploy/http
+PAM_FORGE_PRODUCTION_WEBHOOK=https://forge.laravel.com/servers/123/sites/456/deploy/http?token=...
 ```
-
-Generate a zero-downtime deployment script:
 
 ```bash
-pam artisan pam:forge-script --output=deploy/forge-deploy.sh
+pam artisan pam:deploy production
 ```
 
-The generated script uses Forge's release creation and activation macros,
-installs authoritative production dependencies, runs PAM's production audit,
-migrations, and optimization, then restarts queues and the PAM HTTP cluster.
-Review it with your migration and rollback policy before first use.
+Any other action against a Forge target fails with "Forge webhook targets
+support deploy." Use Forge's own dashboard, or PAM Cloud, for rollbacks, logs,
+and scaling.
 
-## Local atomic releases
+Configure the Forge site itself (daemons, Nginx proxy, deploy script) as shown
+in [Deploying Laravel](/laravel/deployment/#laravel-forge).
 
-For infrastructure without a remote provider:
+## Security
 
-```bash
-pam artisan pam:deploy /srv/app/releases/20260725-1900 --local
-```
-
-The active release changes atomically. PAM starts a fresh worker generation,
-waits for readiness, and drains the old one. Keep the prior release until the
-rollback window closes.
-
-An edge may retry an idempotent request during turnover. Never replay a write
-unless the endpoint has a domain-safe idempotency contract.
-
-## Security boundaries
-
-- Remote endpoints require HTTPS by default.
-- `PAM_REMOTE_ALLOW_HTTP=true` is for deliberate local testing only.
-- Keep Cloud tokens and Forge webhooks in a secret manager.
-- Bind the PAM admin listener to loopback or a protected network.
-- Give CI the smallest set of remote operations it requires.
-- Keep MCP mutations disabled unless a trusted automation path needs them.
+- Remote endpoints must use HTTPS. `PAM_REMOTE_ALLOW_HTTP=true` exists for
+  local testing only.
+- Requests time out after `PAM_REMOTE_TIMEOUT` seconds (default `15`, max `120`).
+- Keep `PAM_CLOUD_TOKEN` and Forge webhook URLs in a secret store; a Forge
+  webhook URL is itself a credential.
+- Give CI only the token it needs, and keep read-only operations separate from
+  deploy, rollback, and scale.
+- If you expose these operations to AI tools, read [MCP Automation](/laravel/mcp/)
+  first: mutations are disabled there by default.

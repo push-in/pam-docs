@@ -1,0 +1,141 @@
+---
+/**
+ * Small horizontal bar chart rendered as inline SVG (no JS). Colors come from
+ * CSS custom properties so it follows the light/dark theme.
+ */
+interface Row {
+  label: string;
+  value: number;
+  /** Upper end of a measured range (draws a lighter extension). */
+  upper?: number;
+  display: string;
+  highlight?: boolean;
+}
+interface Props {
+  title: string;
+  rows: Row[];
+  /** Sentence for screen readers summarising the comparison. */
+  summary: string;
+}
+
+const { title, rows, summary } = Astro.props;
+const width = 320;
+const rowHeight = 40;
+const height = rows.length * rowHeight;
+const max = Math.max(...rows.map((row) => row.upper ?? row.value));
+const scale = (value: number) => Math.max(3, (value / max) * width);
+const id = `bars-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+---
+
+<figure class="pam-bars">
+  <figcaption id={`${id}-title`}>{title}</figcaption>
+  <svg
+    viewBox={`0 0 ${width} ${height}`}
+    role="img"
+    aria-labelledby={`${id}-title ${id}-desc`}
+    preserveAspectRatio="xMinYMin meet"
+  >
+    <desc id={`${id}-desc`}>{summary}</desc>
+    {
+      rows.map((row, index) => {
+        const y = index * rowHeight;
+        return (
+          <g class:list={['pam-bars-row', { 'is-pam': row.highlight }]} style={`--i:${index}`}>
+            <title>{`${row.label}: ${row.display}`}</title>
+            <text x="0" y={y + 13} class="pam-bars-label">
+              {row.label}
+            </text>
+            <text x={width} y={y + 13} text-anchor="end" class="pam-bars-value">
+              {row.display}
+            </text>
+            <rect x="0" y={y + 20} width={width} height="10" rx="4" class="pam-bars-track" />
+            {row.upper && (
+              <rect x="0" y={y + 20} width={scale(row.upper)} height="10" rx="4" class="pam-bars-range" />
+            )}
+            <rect x="0" y={y + 20} width={scale(row.value)} height="10" rx="4" class="pam-bars-bar" />
+          </g>
+        );
+      })
+    }
+  </svg>
+</figure>
+
+<style>
+  .pam-bars {
+    margin: 0;
+  }
+
+  figcaption {
+    margin-bottom: 0.75rem;
+    color: var(--pam-text);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+
+  .pam-bars-label {
+    fill: var(--pam-muted);
+    font-family: var(--sl-font);
+    font-size: 12px;
+  }
+
+  .pam-bars-value {
+    fill: var(--pam-text-2);
+    font-family: var(--sl-font-mono);
+    font-size: 12px;
+  }
+
+  .is-pam .pam-bars-label {
+    fill: var(--pam-text);
+    font-weight: 600;
+  }
+
+  .is-pam .pam-bars-value {
+    fill: var(--pam-text);
+    font-weight: 600;
+  }
+
+  .pam-bars-track {
+    fill: var(--pam-chart-track);
+  }
+
+  .pam-bars-bar {
+    fill: var(--pam-chart-other);
+    transform-box: fill-box;
+    transform-origin: left center;
+  }
+
+  .pam-bars-range {
+    fill: var(--pam-chart-other);
+    opacity: 0.4;
+  }
+
+  .is-pam .pam-bars-bar {
+    fill: var(--pam-accent);
+  }
+
+  @supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+      .pam-bars-bar {
+        animation: pam-grow linear both;
+        animation-timeline: view();
+        animation-range: entry 10% cover 35%;
+      }
+    }
+  }
+
+  @keyframes pam-grow {
+    from {
+      transform: scaleX(0.04);
+    }
+    to {
+      transform: scaleX(1);
+    }
+  }
+</style>

@@ -1,166 +1,99 @@
 ---
 title: PAM Desktop
-description: Build fast, secure Linux desktop applications with expressive PHP, Servo, and a Rust-enforced native boundary.
+description: Build native Linux, macOS and Windows applications in PHP, with components, state and styles rendered by a Rust host into real platform views.
 ---
 
-import { Aside, Card, CardGrid, LinkCard, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-<p class="pam-kicker">PHP-FIRST · NATIVE LINUX · NO NODE RUNTIME</p>
+PAM Desktop lets you write desktop applications in PHP. You describe the interface with components, reactive state and stylesheets; a small Rust host lays the tree out and drives the real views of the platform: GTK 4 on Linux, AppKit on macOS and Win32 with Direct2D on Windows. There is no Electron, no Node.js and no web view in the rendering path.
 
-**Desktop software that reads like your application—not like host plumbing.**
-PAM Desktop keeps product logic in typed PHP, renders trusted local HTML and
-CSS directly with Servo, and puts Rust in charge of every operating-system
-boundary.
+```php title="index.php"
+<?php
 
-```php title="app/NotesApp.php"
-#[Desktop(id: 'com.acme.notes', name: 'Notes')]
-final class NotesApp extends App
+declare(strict_types=1);
+
+use Pam\Desktop\App;
+use Pam\Desktop\Attributes\State;
+use Pam\Desktop\Component;
+use Pam\Desktop\Style;
+use Pam\Desktop\UI\Button;
+use Pam\Desktop\UI\Column;
+use Pam\Desktop\UI\Text;
+
+require __DIR__.'/vendor/autoload.php';
+
+final class Counter extends Component
 {
-    #[Command]
-    public function save(
-        DocumentData $document,
-        DocumentRepository $documents,
-        WindowHandle $window,
-    ): DocumentResource {
-        $saved = $documents->save($document);
-        $window->title("Saved · {$saved->title}");
+    #[State]
+    public int $count = 0;
 
-        return new DocumentResource($saved);
+    public function render(): Column
+    {
+        return Column::make(
+            Text::make("Count: {$this->count}")->style(new Style(fontSize: 18)),
+            Button::make('Increment')->onPress(function (): void {
+                $this->count++;
+            }),
+        )->style(new Style(padding: 24, gap: 16));
     }
 }
+
+App::run(new Counter());
 ```
 
-No payload parsing. No hand-built response envelope. No effect tree in the use
-case. PHP types describe the command; PAM hydrates input, resolves services,
-collects native effects, and returns the result.
+Assigning to a `#[State]` property schedules a render. PHP computes what changed and the host receives a patch with the one text that differs. Animations, scrolling, text editing, gestures and media playback run in the host and never wait for PHP.
 
-<div class="pam-proof-strip" aria-label="PAM Desktop release facts">
-  <div><strong>1.2.1</strong><span>current release</span></div>
-  <div><strong>API 1</strong><span>stable PHP contract</span></div>
-  <div><strong>Protocol 6</strong><span>versioned bridge</span></div>
-  <div><strong>Linux x86-64</strong><span>supported target</span></div>
-</div>
+:::note[PAM Desktop 2 is a different product from 1.x]
+Version 1 rendered a web interface in a Servo web view behind a typed command gateway. Version 2, documented here, renders a native interface from PHP components. Applications written for 1.x do not run on 2.x. See [Migrating from 1.x](/desktop/migrating-from-1x/).
+:::
 
-## Start here
+## Why PAM Desktop
 
-PAM Desktop is a Composer ecosystem product running on the PAM runtime. Install
-the runtime first; then create the project and install the desktop package with
-PAM's Composer passthrough.
+- **One language.** Components, state, application logic, persistence and tests are PHP 8.5. Templates are `.pam.php` files with a familiar tag syntax and scoped CSS.
+- **Native views.** Text is shaped by the platform, inputs are native text fields, menus are the system's menus, and accessibility goes through AT-SPI, NSAccessibility and UI Automation.
+- **Idle costs nothing.** PHP sleeps in a blocking read between events, the frame clock stops when nothing animates, and pool threads exit after 30 seconds without work. On the reference Linux measurements an idle window uses 0.2% of one core and about 75 MB across both processes.
+- **Self-contained bundles.** `pam-desktop build` ships the host, the application and a PHP runtime, so the machine the application runs on needs neither PHP nor Composer.
 
-<Steps>
-1. Install and verify PAM.
+## Platform status
 
-   ```bash
-   curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
-   pam doctor
-   ```
+Be clear about where each backend stands before you choose it:
 
-2. Create the application and install PAM Desktop.
+| System | Backend | Status |
+| --- | --- | --- |
+| Linux | GTK 4 | The reference backend. Every example and feature was run and checked on Linux. |
+| macOS | AppKit | Run on macOS 26 (x86_64) in a virtual machine without a GPU: core examples, hot reload, input, a real application and a DMG. Not run on Apple Silicon. |
+| Windows | Win32, Direct2D, DirectWrite | Written against the same backend contract and type-checked by cross compilation. Not run on a real Windows machine yet: expect the first runs to need fixes. |
 
-   ```bash
-   pam init notes --template desktop
-   cd notes
-   pam composer require pushinbr/pam-desktop
-   ```
+[Platforms & Compatibility](/desktop/platforms/) lists the status of each feature per system.
 
-3. Validate the machine and project contract.
+## How it fits together
 
-   ```bash
-   pam desktop doctor
-   ```
+```text
+┌──────────────────────┐  events, module results  ┌──────────────────────────────┐
+│ PHP worker           │ ◀─────────────────────── │ pam-desktop host (Rust)      │
+│ components, state    │                          │ layout, scene, animations    │
+│ render() → frames    │ ───────────────────────▶ │ GTK 4 / AppKit / Win32       │
+└──────────────────────┘  frames, module calls    └──────────────────────────────┘
+```
 
-4. Start the persistent development session.
+The host starts your entry script in a PHP worker process and talks to it over standard input and output with binary frames. For each frame the host computes the layout, diffs it against what is on screen and updates the platform views. Read [Architecture](/desktop/architecture/) for the full picture.
 
-   ```bash
-   pam desktop dev
-   ```
-</Steps>
+## What ships in the box
 
-Edit PHP, HTML, CSS, or JavaScript and save. PAM safely replaces the affected
-worker or rendering generation. You now have a native Linux window, hot reload,
-typed PHP commands, frontend events, and no application-level Node runtime.
+| Area | What you get |
+| --- | --- |
+| Interface | Layout boxes, text, buttons, inputs with masks, images, scroll views, virtualized lists and grids, modals and sheets, navigation stacks and tabs, canvas, media player, embedded web view. |
+| Styling | An immutable `Style` value in PHP, or scoped CSS in templates with state selectors, media and container queries, CSS variables, dark mode and fractional grid tracks. |
+| Desktop shell | Window control, secondary windows, menu bar, context menus, tray icon, local and global shortcuts, file dialogs, notifications, drag and drop, clipboard. |
+| Modules | Key/value storage, the system keychain, a private file sandbox, HTTPS, SQLite with migrations, WebSocket, timers, device status, deep links. |
+| Bundled packages | DesktopUI controls, charts, Markdown, code highlighting, OAuth sign-in, SSH and terminals, printing, QR codes, Reverb channels, a durable sync outbox. |
+| Shipping | Directory bundles, portable archives, AppImage, `.deb`, `.rpm`, DMG, PKG, MSIX and MSI, plus signed Ed25519 update feeds. |
 
-<LinkCard title="Build the Notes app in 5 minutes →" href="../quickstart/" description="Create, invoke, persist, react, and package one small application end to end." />
-
-## Why it feels different
+## Where to start
 
 <CardGrid>
-  <Card title="PHP is the application" icon="seti:php">
-    Commands are ordinary typed methods or invokable classes. DTOs, enums,
-    services, return values, and exceptions retain familiar PHP semantics.
-  </Card>
-  <Card title="Rust owns authority" icon="padlock">
-    Files, SQLite, HTTP, processes, secrets, portals, clipboard, notifications,
-    plugins, and updates are capability-scoped and denied by default.
-  </Card>
-  <Card title="Servo owns the document" icon="window">
-    Your local HTML, CSS, and JavaScript render directly in an independent
-    native window. There is no bundled Chromium-plus-Node application runtime.
-  </Card>
-  <Card title="Production is part of the design" icon="rocket">
-    Reproducible bundles, integrity metadata, supervised workers, signed
-    updates, rollback, diagnostics, and compatibility fixtures ship together.
-  </Card>
+  <LinkCard title="Installation" href="/desktop/installation/" description="Install PAM and the system libraries for your platform." />
+  <LinkCard title="Your First App" href="/desktop/quickstart/" description="Create, run and change an application with hot reload." />
+  <LinkCard title="Components" href="/desktop/components/" description="The elements you build an interface from." />
+  <LinkCard title="Windows, Menus & Tray" href="/desktop/native-shell/" description="Make the window a real desktop application." />
 </CardGrid>
-
-## One runtime, two authoring levels
-
-<Tabs>
-  <TabItem label="Convention first">
-    Use `App`, `#[Desktop]`, `#[Command]`, typed DTOs, injected services,
-    window classes, and event classes. This is the default for product code.
-  </TabItem>
-  <TabItem label="Advanced control">
-    Use immutable `Application`, `Capabilities`, `Shell`, `Window`, and
-    `CommandResult` builders when infrastructure or framework code needs exact
-    protocol-level policy.
-  </TabItem>
-</Tabs>
-
-Both APIs compile into the same versioned runtime contracts. The elegant layer
-is not a wrapper around a second engine, and the advanced layer is never taken
-away.
-
-## What you can build today
-
-- focused productivity tools, internal operations apps, launchers, editors,
-  dashboards, media utilities, and offline-first business software;
-- multi-window applications with menus, tray behavior, shortcuts, drag and
-  drop, clipboard, notifications, native dialogs, and background jobs;
-- data-heavy local tools using capability-scoped SQLite, filesystem roots,
-  binary streaming, native HTTP, secrets, authorized processes, and portals;
-- extensible products with composable PHP plugins or process-isolated Rust
-  plugins behind versioned exports; and
-- distributable Linux applications with portable archives, Debian packages,
-  per-file integrity, signed updates, atomic install, and rollback.
-
-<Aside type="caution" title="The current support boundary">
-  PAM Desktop 1.x supports Linux x86-64. Windows and macOS packaging code is
-  experimental and outside the release contract. Servo is evolving, so verify
-  the web-platform features your interface needs instead of assuming Chromium
-  parity.
-</Aside>
-
-## Read by outcome
-
-<CardGrid>
-  <Card title="I want my first win" icon="rocket">
-    Follow the [five-minute tutorial](../quickstart/) from scaffold to package.
-  </Card>
-  <Card title="I want the mental model" icon="puzzle">
-    Understand [how PHP, Servo, Rust, and the bridge fit](../mental-model/).
-  </Card>
-  <Card title="I need working patterns" icon="open-book">
-    Copy focused solutions from the [desktop cookbook](../cookbook/).
-  </Card>
-  <Card title="I am evaluating the stack" icon="code-branch">
-    Read the honest [PAM Desktop vs Electron](../electron-comparison/) guide.
-  </Card>
-</CardGrid>
-
-## Continue the journey
-
-<LinkCard title="Convention-first authoring" href="../authoring/" description="Configure only what changes and keep native authority explicit." />
-<LinkCard title="Commands & dependency injection" href="../commands-and-di/" description="Bind scalars, enums and DTOs; inject services; organize command classes." />
-<LinkCard title="Windows, events & menus" href="../windows-events-and-menus/" description="Model desktop surfaces and actions as types instead of loose identifiers." />
-<LinkCard title="Security model" href="../security/" description="See where PHP, Servo, the gateway, and the Rust host trust—or reject—each other." />

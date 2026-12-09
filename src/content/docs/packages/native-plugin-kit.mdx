@@ -3,13 +3,11 @@ title: PAM Native Plugin Kit
 description: Scaffold cross-platform PAM Native packages, validate manifests, and compile one typed IDL into deterministic PHP, Kotlin, and Swift contracts.
 ---
 
-## Start here
-
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
 create a Native application, and add this package through PAM Composer:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam init my-app --template native
 cd my-app
@@ -19,9 +17,9 @@ pam native dev
 ```
 
 ```bash
-vendor/bin/pam-native-plugin new acme/pam-native-biometric ./pam-native-biometric
-vendor/bin/pam-native-plugin validate ./pam-native-biometric/pam-native.plugin.json
-vendor/bin/pam-native-plugin compile ./pam-native-biometric/pam-native.idl.json ./generated
+pam vendor/bin/pam-native-plugin new acme/pam-native-biometric ./pam-native-biometric
+pam vendor/bin/pam-native-plugin validate ./pam-native-biometric/pam-native.plugin.json
+pam vendor/bin/pam-native-plugin compile ./pam-native-biometric/pam-native.idl.json ./generated
 ```
 
 `Scaffolder` creates a package plus CI; `ManifestValidator` verifies metadata,

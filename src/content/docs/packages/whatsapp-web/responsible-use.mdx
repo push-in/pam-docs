@@ -1,0 +1,42 @@
+---
+title: Responsible Use
+description: Rules for using PAM WhatsApp Web lawfully and safely, protecting accounts, recipients, and session data.
+---
+
+PAM WhatsApp Web automates a personal or business WhatsApp account through the official web client. That makes it powerful and also easy to misuse. This page explains the limits you must respect. Following them protects the people you message, your account, and your users' data.
+
+:::danger
+This is an unofficial library. It is not affiliated with, endorsed by, or supported by WhatsApp or Meta. WhatsApp's terms restrict automated and bulk messaging, and WhatsApp can restrict or ban accounts that break them. You are responsible for how you use it.
+:::
+
+## Choose the right product
+
+Use the official [WhatsApp Business Platform](https://business.whatsapp.com/products/business-platform) when you need:
+
+- marketing or notification messages to people who have not just written to you;
+- guaranteed delivery, support, and an approved sender identity;
+- high volume or critical workloads.
+
+PAM WhatsApp Web is a good fit for assisting a human-operated account: answering people who wrote to you, internal tools, archiving your own conversations, and prototypes.
+
+## Messaging rules
+
+- **Only message people who expect it.** Answer people who contacted you, or who explicitly opted in. Never send unsolicited bulk messages.
+- **Honor opt-outs immediately.** When someone asks you to stop, stop and remember it.
+- **Pace your sends.** Do not burst messages to many chats. Do not retry blindly; sends are attempted once by default for a reason.
+- **Do not scrape or harvest.** Do not collect phone numbers, profile pictures, or group members to build contact lists, and do not check numbers in bulk with `getNumberId()` or `isRegisteredUser()`.
+- **Be transparent.** Tell people when they are talking to an automated assistant.
+
+## Protect session data
+
+- The session directory (or `RemoteAuth` store) **is** the account. Anyone with a copy can read and send messages. Keep it out of version control, logs, shared backups, and container images.
+- Treat QR payloads and pairing codes as secrets. Show them only to the account owner, and never print them to shared CI logs.
+- Use `logout()` when an account is decommissioned, so the linked device disappears from the phone.
+
+## Protect personal data
+
+Messages, phone numbers, and media are personal data under laws such as the GDPR and Brazil's LGPD. Store only what you need, encrypt it at rest, define retention periods, and give people a way to have their data deleted.
+
+## Expect change
+
+WhatsApp can change its web client at any time. A web update can break features until the package is updated. Pin package versions, monitor [session health](/packages/whatsapp-web/deployment/#health-and-diagnostics), and have a fallback plan for anything business-critical.

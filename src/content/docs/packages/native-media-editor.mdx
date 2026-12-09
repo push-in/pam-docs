@@ -3,14 +3,16 @@ title: PAM Native Media Editor
 description: Compose and export native photo and video timelines with trims, ranges, grading, timed text and sticker overlays, soundtracks and pushed progress.
 ---
 
+PAM Native Media Editor composes and exports native photo and video timelines from typed PHP 8.5 contracts.
+
 ## Start here
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+:::caution
+`pushinbr/pam-native-media-editor` is not published on Packagist yet, so the install command below will not resolve until it is released.
+:::
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
-pam doctor
+curl -fsSL https://pamphp.com/install | sh
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-media-editor
@@ -21,7 +23,7 @@ pam native dev
 `pushinbr/pam-native-media-editor` 0.2 exports a non-destructive timeline
 natively: Media3 Transformer 1.10.1 on Android, AVAssetReader/AVAssetWriter
 with Core Image on iOS. Encoded media never crosses the PHP boundary frame by
-frame. Requires PAM Native `>=1.0.35 <2.0.0`.
+frame. Requires PAM Native `^1.53.1`.
 
 ```php
 use Pam\Native\MediaEditor\{MediaAdjustments, MediaClip, MediaEditor, MediaExportOptions, MediaExportResult, MediaTimeline, OverlayPlacement, TextOverlay, VideoCodec};

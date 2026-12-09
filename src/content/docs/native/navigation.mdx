@@ -1,5 +1,5 @@
 ---
-title: Named routes
+title: Navigation
 description: Declare Laravel-inspired native stacks and tabs by name, with typed screen parameters and no URL-shaped internal routes.
 ---
 
@@ -213,6 +213,10 @@ The final configurator exposes router-specific behavior without expanding the
 common `Route` API. Registrar scope is restored after each nested declaration,
 so modules can compose graphs without declaration-order coupling.
 
+:::note
+`Route::topTabs()` is part of the core. Drawer navigation (`Route::drawer()`, `DrawerRouter` and the `Drawer*` types) lives in the optional `pushinbr/pam-native-drawer` plugin; install it with `pam composer require pushinbr/pam-native-drawer` before declaring a drawer.
+:::
+
 ## Deep links
 
 Register every accepted path on the router:
@@ -318,89 +322,14 @@ If session restoration is asynchronous, hold the initial URL until the launch
 screen finishes its `reset()`. This prevents the session route from replacing
 the destination that the user requested.
 
-## Receive content shared by other Android apps
+## Shared content and notification opens
 
-PAM Native `0.5.33` and PAM CLI `0.1.40` add a typed share-target pipeline.
-Declare only the MIME types your application accepts:
+Two plugins feed the router from outside the app:
 
-```json
-{
-  "android": {
-    "shareTargets": [
-      "image/*",
-      "video/*",
-      "text/plain"
-    ]
-  }
-}
-```
+- **Content shared by other apps** arrives through `pushinbr/pam-native-share-extension` (`ShareExtension\IncomingShares`). See [Incoming shares](/native/capabilities/#incoming-shares).
+- **Tapped push notifications** can open a route directly with `PushNotifications::listenAndRoute($navigator)`. See [Receive and route](/native/notifications/#receive-and-route).
 
-The CLI generates `ACTION_SEND` and `ACTION_SEND_MULTIPLE` intent filters.
-Cold-start and warm-start payloads use the same PHP API:
-
-```php
-use Pam\Native\IncomingShare;
-use Pam\Native\System\IncomingShares;
-
-$openComposer = static function (IncomingShare $share): void {
-    foreach ($share->files as $file) {
-        // A normal FileReference, ready for Image or an upload.
-        $source = $file->uri();
-    }
-
-    $caption = $share->text;
-};
-
-IncomingShares::initial(
-    static function (?IncomingShare $share) use ($openComposer): void {
-        if ($share !== null) {
-            $openComposer($share);
-        }
-    },
-);
-
-$subscription = IncomingShares::listen($openComposer);
-```
-
-Android imports shared files into the private application cache before PHP is
-notified. The application therefore does not depend on a temporary
-`content://` grant after the source app closes. A payload is bounded to 10
-files and 64 KiB of text; the warm-start queue keeps at most 16 events.
-Call `IncomingShares::unsubscribe($subscription)` when a short-lived owner no
-longer needs the listener.
-
-### Route notification opens
-
-Push notifications use the same router contract:
-
-```php
-use Pam\Native\System\PushNotifications;
-
-PushNotifications::register(
-    fn ($token) => $this->sendTokenToServer($token),
-    fn (string $message) => $this->recordPushRegistrationFailure($message),
-);
-PushNotifications::listenAndRoute($navigator);
-```
-
-Since PAM Native `0.6.40`, `register()` accepts an optional second callback for
-FCM/APNs provider or configuration failures. Handling that callback keeps an
-expected asynchronous registration failure in application control; omitting it
-preserves the earlier exception behavior.
-
-The route is opened only for an `Opened` push event with a non-empty deep link.
-On Android, add the Firebase client file at
-`.pam/google-services.json` (preferred) or `google-services.json` in the
-project root. PAM conditionally compiles Firebase Messaging, receives data and
-notification payloads, and persists up to 64 unconsumed events across process
-startup. The generated Android host synchronizes the client file through an
-incremental task, so `mobile prepare` remains safe with Gradle's configuration
-cache. Projects without the file do not package Firebase.
-
-PAM Native `0.5.70` and newer ship the Google Services plugin declaration,
-Firebase source set, and ProGuard rules inside the versioned Android renderer
-artifact. An SDK assembled from official release assets can therefore build a
-Firebase-enabled application without copying files from a PAM Native checkout.
+In both cases, route to a screen by name and pass safe identifiers as parameters, exactly as you would for a [deep link](#deep-links).
 
 ## Persistence
 
@@ -541,7 +470,7 @@ string-backed enum plus typed target helpers:
 ```
 
 ```bash
-vendor/bin/pam-native-routes routes.json src/Navigation/Generated
+pam vendor/bin/pam-native-routes routes.json src/Navigation/Generated
 ```
 
 The generated `Routes::chatThread(threadId: 42)->push()` call is checked by PHP

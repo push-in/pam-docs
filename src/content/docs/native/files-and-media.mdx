@@ -3,9 +3,26 @@ title: Files and media picker
 description: Pick files, images, videos, audio, or a filtered image-and-video gallery with PAM Native.
 ---
 
-PAM Native imports selected content into the application sandbox and returns a
-`FileReference`. The absolute device path stays private; use `uri()` as the
-opaque source for `Image` and `MediaPlayer`.
+Most apps let the user bring content in — a profile photo, a receipt, a video
+for a post. PAM Native uses the system pickers and camera, copies the chosen
+item into the application's private sandbox, and returns a `FileReference`.
+The absolute device path stays private; pass `uri()` to `Image` or
+`MediaPlayer` as an opaque source and the renderer reads the file directly,
+without moving bytes through PHP.
+
+| Need | API | Package |
+| --- | --- | --- |
+| Pick one file or many | `Files::pick()`, `Files::pickMany()` | core |
+| Draw over an image | `DrawingCanvas` | core |
+| Read, write, download, or delete app files | [Storage](../storage/#private-files) | core |
+| Take a photo or record a video | `MediaCapture::capture()` | `pushinbr/pam-native-media` |
+| Build your own gallery grid | `MediaLibrary::assets()`, `MediaLibrary::albums()` | `pushinbr/pam-native-media` |
+| Crop, filter, compose, or resize an image | `ImageEditor::render()` | `pushinbr/pam-native-media-editor` |
+
+The system pickers need no permission: the user grants access to exactly the
+items they choose. Camera capture and a custom gallery need permissions, which
+`pam-native-media` declares for you; request them at the point of use — see
+[Permissions](../permissions/).
 
 ## Pick one file
 
@@ -16,11 +33,19 @@ use Pam\Native\System\Files;
 
 Files::pick(
     MediaPickerType::Image,
-    function (FileReference $file): void {
+    function (?FileReference $file): void {
+        if ($file === null) {
+            return; // The user cancelled.
+        }
         $this->previewSource = $file->uri();
     },
+    failure: fn (string $message) => $this->error = $message,
+    maximumBytes: 20 * 1024 * 1024,
 );
 ```
+
+`maximumBytes` (default 64 MiB) bounds each imported file; `failure` receives
+native errors instead of an exception.
 
 The available filters are sequential integer enum cases:
 
@@ -60,21 +85,64 @@ The native picker owns selection UI and enforces a bounded limit between 1 and
 50. PAM copies each accepted item once into its sandbox, preserving the
 provider's display name and MIME type.
 
-## Build a custom Android gallery
+## Capture a photo or video
 
-PAM Native 0.5.57 adds a direct, typed Android gallery API. It queries
-MediaStore on a dedicated worker, returns bounded pages of metadata, and gives
-the renderer stable `content://` thumbnail sources. No thumbnail bytes cross
+`MediaCapture::capture()`, from `pushinbr/pam-native-media`, opens the system
+camera UI and returns the captured file, already in the sandbox. The plugin
+declares the camera permission and a default `NSCameraUsageDescription`;
+request `PermissionKind::Camera` first.
+
+```bash
+pam composer require pushinbr/pam-native-media
+```
+
+```php title="src/Profile/AvatarCapture.php"
+use Pam\Native\Media\CaptureType;
+use Pam\Native\Media\MediaCapture;
+use Pam\Native\FileReference;
+use Pam\Native\PermissionDecision;
+use Pam\Native\PermissionKind;
+use Pam\Native\System\Permissions;
+
+Permissions::requestKind(PermissionKind::Camera, function (PermissionDecision $decision): void {
+    if (!$decision->granted()) {
+        return; // Offer Files::pick(MediaPickerType::Image) instead.
+    }
+
+    MediaCapture::capture(
+        CaptureType::Photo,
+        function (?FileReference $photo): void {
+            if ($photo === null) {
+                return; // The user cancelled.
+            }
+            $this->avatarSource = $photo->uri();
+            $this->avatarPath = $photo->path;
+        },
+        fn (string $message) => $this->error = $message,
+    );
+});
+```
+
+Use `CaptureType::Video` to record a video. For a custom in-app camera with a
+live preview, frame processing, or manual controls, install the
+[Camera](../../packages/native-camera/) plugin.
+
+## Build a custom gallery
+
+`MediaLibrary`, also in `pushinbr/pam-native-media`, is a typed gallery API
+for Android (MediaStore) and iOS (PhotoKit). It queries on a dedicated worker,
+returns bounded pages of metadata, and gives the renderer stable asset
+sources. No thumbnail bytes cross
 the PHP bridge and no source file is copied while the user scrolls.
 
 ```php
 use Pam\Native\FileReference;
-use Pam\Native\MediaAsset;
-use Pam\Native\MediaAssetPage;
+use Pam\Native\Media\MediaAsset;
+use Pam\Native\Media\MediaAssetPage;
+use Pam\Native\Media\MediaLibrary;
 use Pam\Native\MediaPickerType;
 use Pam\Native\PermissionKind;
 use Pam\Native\System\Files;
-use Pam\Native\System\MediaLibrary;
 use Pam\Native\System\Permissions;
 
 Permissions::requestKind(PermissionKind::Photos, function ($decision): void {
@@ -111,13 +179,15 @@ MediaLibrary::albums(
 );
 ```
 
-Android 13 distinguishes image and video access. Android 14 may grant only the
-photos selected by the user; PAM reports this as
+Android 13 distinguishes image and video access. Android 14 and iOS may grant
+only the photos selected by the user; PAM reports this as
 `PermissionStatus::Limited`, and `PermissionDecision::granted()` accepts it.
-The query naturally returns only assets visible to the application.
+The query naturally returns only assets visible to the application;
+`MediaLibrary::refreshLimitedSelection()` lets the user change that selection.
 
 Keep gallery cells pointed at `$asset->uri`. When the user confirms an item,
-materialize only that asset into app-owned storage:
+materialize only that asset into app-owned storage (`importUri()` accepts
+Android `content://` and iOS PhotoKit asset URIs):
 
 ```php
 public function select(MediaAsset $asset): void
@@ -132,9 +202,8 @@ public function select(MediaAsset $asset): void
 }
 ```
 
-`MediaLibrary` is Android-only in 0.5.57. Keep `Files::pick()` or
-`Files::pickMany()` visible as the portable fallback and as an escape hatch
-when gallery access is denied or blocked.
+Keep `Files::pick()` or `Files::pickMany()` visible as the fallback and escape
+hatch when gallery access is denied or blocked — they need no permission.
 
 ## Display imported content
 
@@ -155,6 +224,14 @@ when gallery access is denied or blocked.
 Keep the returned URI in component state while the editor is mounted. This
 avoids reopening the provider, copying the file again, or decoding a new source
 on every render.
+
+:::tip
+Gallery grids are the classic memory trap. Render them with a recycled
+[`FlatList` or `VirtualGrid`](../components/scroll-and-lists/), page
+`MediaLibrary::assets()` with `limit`/`offset` as the user scrolls, and size
+thumbnails to the cell instead of decoding full-resolution photos. Delete
+imported files you no longer need with `Files::delete()`.
+:::
 
 ## Draw over images without pointer traffic
 
@@ -186,16 +263,16 @@ dimensions do not shift the drawing.
 
 ## Edit and resize images off the UI thread
 
-`ImageEditor::render()` performs crop, rotation, horizontal flip, filters,
+`ImageEditor::render()`, from `pushinbr/pam-native-media-editor`, performs crop, rotation, horizontal flip, filters,
 color adjustments, text/sticker composition, resize, and JPEG encoding on a
 dedicated native worker. The callback returns another sandboxed
 `FileReference`.
 
 ```php
 use Pam\Native\FileReference;
-use Pam\Native\ImageCropRatio;
-use Pam\Native\ImageFilterType;
-use Pam\Native\System\ImageEditor;
+use Pam\Native\MediaEditor\ImageCropRatio;
+use Pam\Native\MediaEditor\ImageEditor;
+use Pam\Native\MediaEditor\ImageFilterType;
 
 ImageEditor::render(
     source: $selected,
@@ -227,3 +304,10 @@ thumbnail, avatar, or bounded attachment.
 When `drawing` is provided, PAM flattens the native drawing document into the
 source before rotation, crop, filters, overlays, resize, and encoding. Android
 and iOS do this work outside the UI thread.
+
+## Next steps
+
+- [Storage](../storage/) — app files, downloads, caches, and secrets.
+- [Images and cache](../components/images-and-cache/) — rendering and caching images.
+- [HTTP networking](../networking/#uploading-files) — upload a picked file.
+- [Media](../../packages/native-media/) and [Media Editor](../../packages/native-media-editor/) — transcoding, thumbnails, and timelines.

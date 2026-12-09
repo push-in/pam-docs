@@ -1,0 +1,33 @@
+---
+/** The PAM mascot (from the runtime's wordmark). Decorative unless a label is given. */
+interface Props {
+  size?: number;
+  label?: string;
+  class?: string;
+}
+const { size = 28, label, class: className } = Astro.props;
+---
+
+<svg
+  class:list={['pam-mascot', className]}
+  viewBox="16 18 88 88"
+  width={size}
+  height={size}
+  role={label ? 'img' : undefined}
+  aria-label={label}
+  aria-hidden={label ? undefined : 'true'}
+  focusable="false"
+>
+  <g fill="#f53003">
+    <rect x="30" y="88" width="9" height="14" rx="4.5" class="pam-mascot-foot"></rect>
+    <rect x="47" y="88" width="9" height="14" rx="4.5" class="pam-mascot-foot"></rect>
+    <rect x="64" y="88" width="9" height="14" rx="4.5" class="pam-mascot-foot"></rect>
+    <rect x="81" y="88" width="9" height="14" rx="4.5" class="pam-mascot-foot"></rect>
+    <rect x="20" y="22" width="80" height="72" rx="26"></rect>
+  </g>
+  <g fill="#1b1b18" class="pam-mascot-face">
+    <circle cx="47" cy="58" r="5.5"></circle>
+    <circle cx="73" cy="58" r="5.5"></circle>
+    <path d="M54 70q6 6 12 0" stroke="#1b1b18" stroke-width="4" stroke-linecap="round" fill="none"></path>
+  </g>
+</svg>

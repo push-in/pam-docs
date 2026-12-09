@@ -1,0 +1,59 @@
+---
+title: Nimbus
+description: Nimbus (pushinbr/nimbus) is the PHP framework that pam init --template api creates, with routes, middleware, validation, Arcano models, queues and auth on PAM's persistent workers.
+---
+
+[Nimbus](https://github.com/push-in/nimbus) (`pushinbr/nimbus`) is the framework of new PAM APIs: `pam init --template api` creates a Nimbus project. It boots once per worker, and the container and the compiled routes stay in memory for every request that worker serves. Nimbus replaces `pushinbr/pam-http`, which stays in maintenance mode for existing apps.
+
+## Create a Project
+
+```bash
+pam init my-api --template api
+cd my-api
+pam dev index.php
+```
+
+In another terminal:
+
+```bash
+curl http://127.0.0.1:3000/api/ping
+# {"message":"pong"}
+```
+
+The project keeps its routes in `routes.php`, which receives the router as `$router`:
+
+```php title="routes.php"
+<?php
+
+declare(strict_types=1);
+
+use App\Controllers\PingController;
+use Nimbus\RouteRegistrar;
+
+/** @var RouteRegistrar $router */
+
+$router->get('api/ping', [PingController::class, 'show']);
+```
+
+`index.php` loads the application from `bootstrap/app.php` and listens:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+/** @var \Nimbus\App $app */
+$app = require __DIR__ . '/bootstrap/app.php';
+
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+## Learn Nimbus
+
+- [Routing](/basics/routing/), [Middleware](/basics/middleware/), [Controllers](/basics/controllers/), [Requests](/basics/requests/), [Responses](/basics/responses/), [Validation](/basics/validation/), [Error Handling](/basics/errors/) and [Logging](/basics/logging/) on this site.
+- The complete framework guide, including the database, queues, authentication and deployment, lives in [`docs/nimbus/`](https://github.com/push-in/pam/tree/main/docs/nimbus) of the PAM monorepo.
+- Optional features ship as `pushinbr/nimbus-*` packages (admin, Redis, OpenAPI, tenancy, OpenTelemetry...), so the core stays small. [Packagist](https://packagist.org/packages/pushinbr/nimbus) lists every release.
+
+## Coming from pam-http
+
+`Pam\App` belongs to `pushinbr/pam-http`, which Packagist marks as abandoned in favor of Nimbus. A Nimbus project does not have it, so code written for `Pam\App` stops with `Class "Pam\App" not found`. The routing API has the same shape; the namespace changes from `Pam\Api\` to `Nimbus\`. See the [Upgrade Guide](/project/upgrade/).

@@ -1,79 +1,230 @@
 ---
-title: Artisan and workers
-description: Run Artisan, queues, Horizon, and the scheduler with an explicit console lifecycle.
+title: Artisan, Queues & Scheduler
+description: Run Artisan, queue workers, the scheduler, Horizon, and other long-running Laravel processes with PAM, and supervise them with the process manifest.
 ---
 
-PAM HTTP workers truthfully use the Embed SAPI. Artisan receives a separate, explicit console lifecycle with normal arguments, streams, exit codes, console environment, and package discovery.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Run commands
+HTTP traffic is served by `pam start pam.php`. Everything else your
+application runs (migrations, queue workers, the scheduler, Horizon,
+Nightwatch, custom daemons) is an Artisan command, and PAM runs Artisan with
+its embedded PHP through `pam artisan`.
+
+Keep the two worlds separate: never consume a queue or run the scheduler inside
+an HTTP request. Each long-running role is its own process with its own restart,
+scaling, and memory policy.
+
+## Running Artisan
 
 ```bash
-pam artisan migrate
+pam artisan migrate --force
 pam artisan route:list
-pam artisan test
-pam artisan queue:work
+pam artisan tinker
+pam artisan about
+```
+
+`pam artisan` gives Artisan a real console identity:
+
+- `app()->runningInConsole()` is `true` and `PHP_SAPI` is `cli`, so packages
+  register their commands and publishables;
+- arguments, standard input/output/error, and exit codes behave normally; and
+- `PHP_BINARY` is the `pam` binary. Laravel features that spawn
+  `PHP_BINARY artisan ...` (the scheduler's background tasks, Horizon's
+  supervisors) therefore start `pam artisan ...` automatically.
+
+:::note
+You do not need a system PHP. If you also have one, keep using `pam artisan` so
+commands run with the same PHP version and extensions as your HTTP workers.
+:::
+
+## Queue Workers
+
+Queue workers run exactly as in any Laravel application:
+
+```bash
+pam artisan queue:work redis --sleep=1 --tries=3 --max-time=3600
+```
+
+A job dispatched from an HTTP request goes through the request's sandboxed Bus
+dispatcher to the shared queue connection, and a worker picks it up:
+
+```php title="app/Http/Controllers/InvoiceController.php"
+public function store(StoreInvoiceRequest $request): JsonResponse
+{
+    $invoice = Invoice::create($request->validated());
+
+    SendInvoice::dispatch($invoice);
+
+    return response()->json($invoice, 201);
+}
+```
+
+```bash
+pam artisan queue:work --once --stop-when-empty
+```
+
+```text
+2026-12-02 18:50:09 App\Jobs\DemoJob .......... RUNNING
+2026-12-02 18:50:09 App\Jobs\DemoJob .......... 3.69ms DONE
+```
+
+`queue:work` is itself a long-running PHP process, so the advice from
+[Request Lifecycle](/laravel/request-lifecycle/) applies here too. PAM's
+request sandbox does **not** wrap queue jobs: follow Laravel's own guidance
+for `--max-jobs`, `--max-time`, `--memory`, timeouts, and idempotent jobs.
+
+:::caution[Use an asynchronous queue in production]
+`QUEUE_CONNECTION=sync` runs jobs inside the HTTP worker, holding its only
+request slot. `pam:check-production` fails on `sync` unless you set
+`PAM_QUEUE_SYNC_ALLOWED=true`.
+:::
+
+## Task Scheduling
+
+Run the scheduler as one long-lived process:
+
+```bash
 pam artisan schedule:work
 ```
 
-`PHP_BINARY`, `APP_RUNNING_IN_CONSOLE`, standard input/output/error, command arguments, and exit status are available to console code.
+or from cron, once a minute:
 
-## Separate process roles
+```text title="crontab"
+* * * * * cd /srv/app/current && pam artisan schedule:run >> /dev/null 2>&1
+```
 
-Do not run queue consumption or the scheduler inside a persistent HTTP request.
+Scheduled closures and commands run as usual:
 
-Supervise these as independent processes:
+```php title="routes/console.php"
+use Illuminate\Support\Facades\Schedule;
 
-- `pam start pam.php` for HTTP and Socket traffic;
-- `pam artisan queue:work` for Laravel queues;
-- `pam artisan horizon` for Horizon;
-- `pam artisan schedule:work` for the scheduler; and
-- any custom long-running Artisan worker.
+Schedule::command('reports:daily')->dailyAt('02:00')->onOneServer();
+Schedule::job(new PruneExports)->hourly();
+```
 
-Each role has different restart, scaling, memory, and failure semantics.
+Run exactly one scheduler per environment, or use `onOneServer()` with a
+shared cache store.
 
-Publish and run a managed process manifest:
+## Horizon, Reverb, and Nightwatch
+
+These packages ship their own long-running Artisan commands. Run each as a
+separate process:
+
+| Package | Command | Notes |
+| --- | --- | --- |
+| Laravel Horizon | `pam artisan horizon` | Horizon spawns its supervisors with `PHP_BINARY`, which is `pam`. Horizon is exercised on Laravel 12 in PAM's compatibility suite. |
+| Laravel Reverb | `pam artisan reverb:start` | PAM's suite covers Reverb provider discovery; validate the WebSocket server under your own load. |
+| Laravel Nightwatch | `pam artisan nightwatch:agent` | `pam artisan pam:nightwatch --install-process` adds it to the manifest. |
+
+PAM also has its own WebSocket transport. Pass `--socket` to `pam init` to
+serve WebSockets on the same listener as HTTP.
+
+## The Process Manifest
+
+`pushinbr/pam-laravel` can start, stop, and scale your long-running roles from
+one JSON file. `pam artisan pam:install` publishes this default:
+
+```json title="pam.processes.json"
+{
+    "processes": {
+        "http": {
+            "command": ["pam", "start", "pam.php", "--workers", "2", "--admin-address", "127.0.0.1:3011"],
+            "instances": 1
+        },
+        "queue": {
+            "command": ["pam", "artisan", "queue:work", "--sleep=1", "--tries=3"],
+            "instances": 1
+        },
+        "scheduler": {
+            "command": ["pam", "artisan", "schedule:work"],
+            "instances": 1
+        }
+    }
+}
+```
+
+Commands are arrays, not shell strings, so arguments cannot be injected. Process
+names must match `^[a-z][a-z0-9_-]*$`; instances are clamped to `1..128`.
+
+Manage it with `pam:process`:
 
 ```bash
-pam artisan pam:install --preset=api
-pam artisan pam:process up
+pam artisan pam:process up              # start every stopped instance
+pam artisan pam:process up queue        # start one process
 pam artisan pam:process status
 pam artisan pam:process restart queue
+pam artisan pam:process scale queue 4
+pam artisan pam:process logs queue 1    # print queue-1.log
 pam artisan pam:process stop
 ```
 
-`pam.processes.json` owns independent process instances. It does not replace
-the HTTP worker cluster configured by `pam start ... --workers N`.
+```text
++-----------+----------+---------+---------+
+| Process   | Instance | PID     | State   |
++-----------+----------+---------+---------+
+| http      | 1        | 1055981 | running |
+| queue     | 1        | 1055983 | running |
+| scheduler | 1        | 1055987 | running |
++-----------+----------+---------+---------+
+```
 
-## Writable storage
+How it works:
 
-In a hardened deployment, application code may be read-only. Point Laravel storage to a writable directory:
+- Each instance runs detached, with output appended to
+  `storage/logs/pam/<name>-<instance>.log`.
+- PIDs are recorded in `storage/pam/processes/<name>-<instance>.pid` together
+  with the process start time from `/proc`, so a recycled PID is never mistaken
+  for your process (Linux only).
+- `stop` sends `SIGTERM`, waits up to `PAM_PROCESS_STOP_TIMEOUT` seconds
+  (default `10`), then sends `SIGKILL`.
+- `scale` stores overrides in `storage/pam/processes/scale.json`, then restarts
+  that process with the new instance count.
+
+:::caution[It is not a service manager]
+`pam:process` starts processes and records them; it does not restart a process
+that crashes and it does not start at boot. In production, run each role under
+systemd, Docker, Kubernetes, or Forge daemons (see
+[Deploying Laravel](/laravel/deployment/)), or use PAM's own process manager
+(`pam up`, `pam apply`).
+:::
+
+:::tip
+When you capture `pam:process up` output in a script, redirect it to a file
+rather than a pipe: the detached children inherit the pipe and keep it open.
+:::
+
+## Writable Storage
+
+When releases are read-only, every role must share the same writable storage:
 
 ```bash
-PAM_LARAVEL_STORAGE_PATH=/var/lib/pam \
-  pam start pam.php --workers 8
+export PAM_LARAVEL_STORAGE_PATH=/var/lib/pam
+pam start pam.php --workers 4
 ```
 
-Before boot, PAM calls Laravel's `useStoragePath()` and creates the standard subdirectories when absent:
+`PAM_LARAVEL_STORAGE_PATH` is applied by `pam.php`. For Artisan processes, set
+Laravel's storage path the same way your application does (for example, a
+symlinked `storage` directory in each release), so logs and cache files end up
+in one place.
 
-```text
-app/
-framework/cache/
-framework/sessions/
-framework/views/
-logs/
+## Framework Caches
+
+Build Laravel's caches in the release before starting any process:
+
+```bash
+pam artisan optimize    # config, events, routes, views
 ```
 
-The packaged systemd unit provisions `/var/lib/pam` through `StateDirectory=pam`.
+Because workers boot once, a cached configuration is read once per worker
+generation. After you change `.env` or config, rebuild the cache and reload the
+workers (see [zero-downtime reloads](/laravel/deployment/#zero-downtime-reloads)).
+Queue workers and the scheduler must be restarted too:
 
-## Caches
+```bash
+pam artisan queue:restart
+```
 
-Build configuration, route, view, and package caches during deployment rather than mutating a read-only application directory at runtime.
+## Next Steps
 
-Only cache configuration or routes when the release does not depend on runtime-dynamic configuration. Warm the new worker generation before declaring it ready.
-
-## Long-running console state
-
-Queue workers and Horizon are also persistent processes. Follow Laravel's own retry, timeout, idempotency, and recycling guidance, and add package-specific soak tests. The HTTP request sandbox does not wrap an unrelated long-running Artisan loop.
-
-See [autoscaling](../autoscaling/) before dynamically changing queue process
-instances.
+- [Deploying Laravel](/laravel/deployment/): supervising every role in production.
+- [Autoscaling](/laravel/autoscaling/): scaling queue instances from metrics.

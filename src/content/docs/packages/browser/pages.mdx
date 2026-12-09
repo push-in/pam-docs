@@ -1,0 +1,189 @@
+---
+title: Pages & JavaScript
+description: Open pages, navigate, evaluate JavaScript, wait for conditions, take screenshots, and control requests with PAM Browser.
+---
+
+A `Pam\Browser\Page` is one browser tab with its own CDP session. You create pages from a launched `Browser`, then navigate them, run JavaScript in them, and read the results back as plain PHP values.
+
+```php
+use Pam\Browser\Browser;
+
+$browser = Browser::launch();
+$page = $browser->newPage('https://example.com');
+
+$heading = $page->evaluate('document.querySelector("h1").textContent');
+```
+
+## Creating pages
+
+`newPage()` creates a target, attaches to it, enables the `Page` and `Runtime` domains, and, when you pass a URL, navigates and waits for the `load` event:
+
+```php
+$blank = $browser->newPage();                                  // about:blank
+$page = $browser->newPage('https://example.com', 20.0);        // wait up to 20 s
+```
+
+Each page exposes its CDP identifiers as read-only properties:
+
+```php
+$page->targetId;   // the CDP target id
+$page->sessionId;  // the flattened CDP session id
+```
+
+If you only need a target without attaching to it, `createTarget()` returns its id:
+
+```php
+$targetId = $browser->createTarget('https://example.com');
+```
+
+## Navigating
+
+`navigate()` loads a URL and blocks until the page fires its `load` event:
+
+```php
+$page->navigate('https://example.com/pricing');
+$page->navigate('https://example.com/slow', timeoutSeconds: 60.0);
+```
+
+If Chrome reports a navigation error (for example a DNS failure), `navigate()` throws `Pam\Browser\Exception\ProtocolException` with Chrome's error text, such as `Page navigation failed: net::ERR_NAME_NOT_RESOLVED`. A timeout also throws `ProtocolException`.
+
+`data:` URLs work too, which is handy for tests and for rendering HTML you generated:
+
+```php
+$page->navigate('data:text/html,<h1>Invoice 42</h1>');
+```
+
+## Evaluating JavaScript
+
+`evaluate()` runs an expression in the page and returns its value, converted to PHP:
+
+```php
+$page->evaluate('document.title');                          // string
+$page->evaluate('document.querySelectorAll("a").length');   // int
+$page->evaluate('({ width: innerWidth, height: innerHeight })'); // array
+$page->evaluate('undefined');                               // null
+```
+
+Promises are awaited by default, so asynchronous code returns its resolved value:
+
+```php
+$status = $page->evaluate('fetch("/api/health").then(r => r.status)');
+```
+
+Pass `awaitPromise: false` to get the value immediately without awaiting it.
+
+The value is returned by value, so it must be JSON-serializable. DOM nodes and functions come back as empty arrays or `null`; extract the fields you need in JavaScript instead.
+
+When the script throws, `evaluate()` throws a `ProtocolException` that contains the JavaScript error:
+
+```php
+use Pam\Browser\Exception\ProtocolException;
+
+try {
+    $page->evaluate('missingFunction()');
+} catch (ProtocolException $exception) {
+    echo $exception->getMessage();
+    // JavaScript evaluation failed: ReferenceError: missingFunction is not defined ...
+}
+```
+
+:::caution
+`evaluate()` runs code with the page's privileges. Never build the expression by concatenating untrusted input. Encode values with `json_encode()` when you must pass data in:
+
+```php
+$query = json_encode($userInput, JSON_THROW_ON_ERROR);
+$page->evaluate("document.querySelector('input[name=q]').value = {$query}");
+```
+:::
+
+## Waiting for conditions
+
+Many pages keep rendering after the `load` event. `waitForFunction()` polls an expression until it returns something other than `false` or `null`, and returns that value:
+
+```php
+$count = $page->waitForFunction(
+    'document.querySelectorAll(".result").length || null',
+    timeoutSeconds: 10.0,
+    pollIntervalSeconds: 0.1,
+);
+```
+
+Polling uses `Pam\Async\delay()` when it is available, so other fibers keep running while you wait. On timeout it throws `ProtocolException` with `Timed out waiting for a JavaScript condition.`
+
+## Scripts on every document
+
+`addScriptOnNewDocument()` registers a script that runs before any page script on every subsequent navigation, and returns its CDP identifier:
+
+```php
+$page->addScriptOnNewDocument('window.__acme = { startedAt: Date.now() };');
+$page->navigate('https://example.com');
+
+$page->evaluate('typeof window.__acme'); // "object"
+```
+
+## Screenshots
+
+`captureScreenshot()` returns the visible viewport as PNG bytes:
+
+```php
+file_put_contents(__DIR__.'/example.png', $page->captureScreenshot());
+```
+
+The bytes are validated as a PNG before they are returned. Combine it with the `--window-size` [launch argument](/packages/browser/launching/#extra-arguments) to control the size.
+
+## User agent and CSP
+
+```php
+$page->setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AcmeBot/1.0');
+$page->setBypassCsp(true); // let injected scripts run on pages with a strict Content-Security-Policy
+```
+
+Both apply to the page they are called on.
+
+## Request control
+
+PAM Browser uses the CDP `Fetch` domain for three focused features.
+
+### Proxy authentication
+
+Launch Chrome with `--proxy-server`, then give the page the proxy credentials. They are answered automatically whenever the proxy asks:
+
+```php
+$browser = Browser::launch(new LaunchOptions(arguments: [
+    '--proxy-server=http://proxy.example.com:3128',
+]));
+
+$page = $browser->newPage();
+$page->authenticate('alice', getenv('PROXY_PASSWORD'));
+$page->navigate('https://example.com');
+```
+
+### Serving a document from PHP
+
+`serveDocument()` answers the top-level document request for one exact URL with HTML you provide. Other requests (scripts, images, API calls) still go to the network:
+
+```php
+$page->serveDocument('https://example.com/preview', '<h1>Draft preview</h1>');
+$page->navigate('https://example.com/preview');
+```
+
+This is useful for loading a cached copy of a page while keeping its real origin, so relative URLs and cookies still behave.
+
+### Capturing a response body
+
+`captureDocument()` calls your callback with the body of every response whose URL matches exactly:
+
+```php
+$page->captureDocument('https://example.com/', function (string $html): void {
+    file_put_contents(__DIR__.'/example.html', $html);
+});
+
+$page->navigate('https://example.com/');
+```
+
+The callback runs while PAM Browser processes CDP events, for example during `navigate()`, `evaluate()`, or `pump()`.
+
+## Next steps
+
+- [Bindings & events](/packages/browser/bindings/): send data from the page back to PHP.
+- [API reference](/packages/browser/reference/).

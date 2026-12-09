@@ -1,0 +1,214 @@
+---
+title: PAM 2.2.29
+description: The runtime is C and PHP, with the command line, pam.json, PHP APIs and HTTP behaviour of 2.2.28. A new release archive layout, HTTP/3 on every target, h2c proxied by the ingress, and project templates that pass their own checks.
+---
+
+PAM 2.2.29 (released 2026-12-09) is the current stable runtime release. The
+runtime is now a C core that embeds PHP through the Embed SAPI; the Rust
+implementation is gone. Projects keep working as they are: the command line,
+`pam.json`, the PHP APIs and the HTTP behaviour are those of
+[2.2.28](/project/release-notes/#pam-2228). This runtime was briefly tagged
+3.0.0 on 2026-12-05; that tag is withdrawn, and 2.2.29 is the same runtime on
+the 2.2 line. For the whole 2.2 line at a glance, read the
+[Release Notes](/project/release-notes/).
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.29/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version
+pam doctor
+```
+
+An existing installation updates in place:
+
+```bash
+pam self-update
+pam --version   # pam 2.2.29
+```
+
+Installed 3.0.0 between 2026-12-05 and 2026-12-08? `pam self-update` refuses it
+because 3.0.0 sorts above 2.2.29: run `pam self-update v2.2.29 --allow-downgrade`
+or the installer again.
+
+## What to Check When You Upgrade
+
+Most applications need no change. Five things behave differently; the
+[Upgrade Guide](/project/upgrade/#upgrading-to-2229-from-2228) explains the
+first three with their impact.
+
+- **Release archive layout.** On Linux x86_64, `bin/pam` is a small C front and
+  PHP is linked into `libexec/pam-engine`; that archive has no
+  `lib/libphp.so`. Scripts and images that copy `libphp.so` out of the release
+  directory, or point `LD_LIBRARY_PATH` at it, must use `bin/pam-run` and
+  `bin/php` instead.
+- **h2c on the ingress.** A cleartext HTTP/2 request on the ingress
+  (`--ingress-address`) is proxied to the worker pool over HTTP/2. The previous
+  ingress answered every h2c stream with `503`.
+- **`pam test` runs the `test` script.** Without runner arguments, `pam test`
+  runs the `test` script of `composer.json` when the project declares one.
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later.** `bin/pam` is now
+  a launcher for `libexec/pam-engine`, which PAM Desktop 2.4.0 does not package:
+  an application it builds with this runtime does not start (`PAM-E007`). Run
+  `pam composer update pushinbr/pam-desktop` before `pam desktop build`.
+- **`pam start --workers N` forks workers from the booted application.**
+  Connections an application opens at boot (a PDO or socket client created at
+  the top of the script) are closed in the parent before the fork and are not
+  reopened for you, so every request that uses them fails. Open them on first
+  use, reconnect them in a `Pam\Fork::afterFork()` callback, or set
+  `PAM_PREFORK_BOOT=engine` to boot each worker on its own, as 2.2.28 did. Start
+  helper processes (`proc_open`) the same way. Laravel, Octane, Nimbus and the
+  `pam init` templates are not affected.
+
+## Known Issues
+
+Fixes are on their way in the next patch releases.
+
+- **Output to a file without `O_APPEND`.** `pam start --workers N` loses lines
+  when standard output or error goes to a file opened that way
+  (`pam start app.php > app.log`, systemd `StandardOutput=file:`). Use `>>`,
+  journald or `StandardOutput=append:`. Fixed in 2.2.30.
+- **Laravel sessions through `pam.php`.** With `SESSION_DRIVER=database` (the
+  `laravel` template's default) or `cookie`, every visitor after the first one a
+  worker serves loses the session, and forms answer 419. Use
+  `SESSION_DRIVER=file` until the fix ships. 2.2.28 behaves the same.
+- **`pam build` on Linux x86_64 leaves the ICU data out of the bundle.** In the
+  built application `NumberFormatter`, `IntlDateFormatter`, `Collator` and
+  `Transliterator` throw `IntlException`, and some calls return a wrong value
+  without an error. Copy the data into the bundle after building:
+
+  ```bash
+  mkdir -p dist/share/pam/icu
+  cp "$(dirname "$(readlink -f "$(command -v pam)")")"/../share/pam/icu/* dist/share/pam/icu/
+  ```
+- **A request that blocks past `requestTimeoutMs`** (30 s by default) gets its
+  504, but the requests already queued on that worker get a connection reset
+  instead of being served. Keep blocking work under the timeout, raise
+  `requestTimeoutMs` for slow endpoints, or run more than one worker.
+- **PHP extension isolation does not work in 2.2.29.** On Linux x86_64 and
+  macOS every extension is built in, so `--php-extension` and the extension
+  profiles leave the worker with all of them. On Linux aarch64, which loads
+  extensions as shared modules, they look for the listed extensions in PHP's
+  built-in directory (`/usr/lib/php/20250925`) instead of PAM's
+  `lib/php/extensions`, so the worker starts without them, or with a system
+  PHP's copies when one is installed. On every target they also turn off the
+  `conf.d` scan. Where you relied on isolation, drop those flags and the
+  profile, then put `disable_functions` in an `.ini` file in a directory listed
+  in `PAM_PHP_INI_SCAN_DIR`. PHP 8.5 has no `disable_classes`, so classes such
+  as `SoapClient` cannot be removed through configuration: never
+  `unserialize()` untrusted data without `allowed_classes`. FFI stays
+  unavailable to application code under the default `ffi.enable=preload`.
+- **`PAM_IO_THREADS` has no effect.** The 2.2.29 core does not read it: each
+  worker serves HTTP on the thread that runs PHP, so a blocking call holds that
+  worker's other connections until it returns or `requestTimeoutMs` expires.
+  Keep blocking work short or move it to a queue, and run more workers.
+- **Port already in use.** `pam: serving http://…` is printed before the port is
+  bound, and a single worker exits with `pam: cannot listen on …` (status 70)
+  instead of `PAM-E008`. Check that the port is free before starting.
+
+## The C Runtime
+
+The runtime is the C core in [`c/src`](https://github.com/push-in/pam/tree/main/c/src)
+with the PHP Embed SAPI. It serves HTTP/1.1, HTTP/2 (TLS and h2c), HTTP/3,
+TLS and WebSocket, and it runs the cluster supervisor, the admin plane, the
+ingress and the process manager. The CLI is PHP
+([`c/cli`](https://github.com/push-in/pam/tree/main/c/cli)) running inside the
+same runtime; the tooling commands on the hot path are answered in C.
+
+- **Same command line.** The CLI parity harness (`c/tools/cli-parity.py`) ran
+  2,951 argument lists against 2.2.28 and found no difference in standard
+  output, standard error, exit code or written files, apart from 23 reworded
+  `pam doctor` texts.
+- **Measured against the Rust 2.2.27:** HTTP/1.1 1.03x to 1.98x faster, HTTP/3
+  1.35x to 1.73x, TLS up to 2.59x, WebSocket 1.22x to 1.30x, Laravel 1.05x to
+  1.08x, tooling commands 2.5x to 13.7x, and a `pam start` reload 3.68x, with
+  1.3x to 1.8x less memory. The method and every row are in
+  [`docs/benchmarks-rustless.md`](https://github.com/push-in/pam/blob/main/docs/benchmarks-rustless.md).
+- **Building PAM** needs a C compiler, the PHP Embed SDK and Composer. There is
+  no Rust toolchain in the build any more.
+
+### Release Archive Layout
+
+Each release directory, such as
+`~/.local/share/pam/v2.2.29-linux-x86_64/`, contains:
+
+| Path | Contents |
+| --- | --- |
+| `bin/pam` | The C runtime. On Linux x86_64, a front of about 1 MB that starts `libexec/pam-engine`. |
+| `libexec/pam-engine` | Linux x86_64 only: the engine with PHP 8.5 linked in statically (built with PGO and LTO). |
+| `bin/pam-run`, `bin/php` | The launchers. They stay the entry points for services, scripts and IDEs. |
+| `lib/` | `libphp.so` (Linux aarch64) or `libphp.dylib` (macOS) with the shared PHP extensions; on Linux x86_64, the libraries the engine loads on demand. |
+| `etc/php.ini`, `etc/conf.d/` | The bundled PHP configuration. |
+| `share/pam/` | The PHP tooling, the runtime prelude, ICU data (Linux x86_64), the pinned PAM Native SDK and the self-update files. |
+
+### HTTP/3 on Every Target
+
+HTTP/3 ships in every archive. OpenSSL 3.5 is linked statically: a private copy
+on Linux, and the one of the PHP SDK on macOS. See
+[Protocols and TLS](/runtime/http/#protocols-and-tls).
+
+## Project Templates
+
+A project fresh from `pam init` passes its own `pam lint`, `pam test` and
+`pam release --check` with the `raw`, `api`, `web`, `laravel` and `desktop`
+templates. The `product` template passes `pam lint` and `pam test`; its release
+check still stops at the formatter of the native app.
+
+- Following the `Next` line that `pam init` prints works, with or without
+  `--no-install`. After `--no-install` the line lists the remaining steps, for
+  example `pam composer install &&` and, for `web`, `pam exec bin/migrate`.
+- The `web` template's first sign-up works: `pam init` runs `bin/migrate` after
+  installing the packages. Registration used to answer HTTP 500
+  (`no such table: users`) until the database was migrated by hand.
+- Generated texts and scripts no longer need `php` on `PATH`, which the PAM
+  installer does not provide: they use `pam`, `pam exec` or Composer's `@php`.
+- The `laravel` template keeps the key order of Laravel's `composer.json`, so
+  the lock file's content hash stays valid and `pam lint` passes.
+- The `api` template's `.gitignore` also ignores `/.env`.
+
+### `pam test` and Composer's `test` Script
+
+Without runner arguments, `pam test` runs the `test` script of `composer.json`
+when the project declares one, through `pam composer run-script test` and
+without Composer's 300-second timeout. In a Laravel project this runs
+`artisan config:clear` and `artisan test`. With runner arguments
+(`pam test --filter UserTest`), `--pest` or `--phpunit`, it runs Pest or
+PHPUnit directly, as before. At the root of a `product` workspace, `pam test`
+runs the tests of `apps/server`, `apps/native` and `apps/desktop`, then the
+contract test.
+
+## Runtime and CLI Fixes
+
+- A request sent as `application/json` whose body is not valid JSON reaches the
+  application. Its parsed body is `null` (`$_POST` is empty, as in PSR-7), the
+  raw body is kept, and `Request::json()` still throws, so the application
+  answers it: Nimbus `Input`, `FormRequest` and the account routes answer
+  `422`. It used to end in HTTP 500 before the application ran.
+- `pam deploy:remote --init` writes production values into the `shared/.env`
+  it creates from `.env.example`: `APP_ENV=production`, `APP_DEBUG=false`,
+  `LOG_LEVEL=info` and `SESSION_SECURE_COOKIE=true`, and prints what it forced.
+  A server that already has `shared/.env` keeps it, so check `APP_DEBUG` there.
+- Every 2.2.28 fix is part of this runtime: the bundled PHP configuration in
+  `pam build`, probes that run from `/`, `sources` for `pam format` and
+  `pam lint`, `pam dev` stopping its runtime on `SIGTERM` and `SIGHUP`, task
+  workers counted in `desiredWorkers`, `bin/pam-run` in `pam startup` units, the
+  `pam start` entry resolved again in each generation, and CORS preflights
+  passed to the application unless `corsOrigins` is set.
+
+## Packages
+
+- The bundled PAM Native SDK is 1.55.0, with the C engine. The Android runtime
+  bundle carries the PHP runtimes only, and every app compiles the engine with
+  CMake. See [PAM Native](/native/overview/).
+- Nimbus, Arcano and the other Composer packages are versioned on their own;
+  each package's `CHANGELOG.md` in
+  [`push-in/pam`](https://github.com/push-in/pam/tree/main/packages) lists what
+  it ships.
+
+The complete list of changes is the `2.2.29` section of
+[`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md).

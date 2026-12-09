@@ -1,80 +1,323 @@
 ---
-title: Reference application
-description: Copy a production-shaped Laravel 13 SaaS API with PAM, thin controllers, services, repositories, resources, and tests.
+title: Reference Application
+description: Build a small, production-shaped Laravel API on PAM step by step, with a model, repository, service, form request, resource, tests, and a persistent-worker check.
 ---
 
-`examples/laravel-saas-api` is a deliberately small Laravel 13 application that
-demonstrates PAM's production layout without hiding domain code behind a demo
-framework.
+import { Steps } from '@astrojs/starlight/components';
 
-It includes:
+This page builds a small workspace API from a fresh project, the way you would
+structure a real one: a migration and model, an integer-backed enum, a
+repository for queries, a service for the use case, a form request for
+validation, an API resource for the response, a thin controller, and feature
+tests. Every file below was run on PAM 2.2.27 with Laravel 13.45.
 
-- a real migration and Eloquent model;
-- an integer-backed domain enum;
-- a repository for persistence and reusable queries;
-- a service for the use case;
-- a Form Request for validation;
-- an API Resource for the response contract;
-- a thin controller; and
-- endpoint feature tests.
+Nothing in it is PAM-specific, which is the point: the same code runs under
+`pam start` with the persistence rules from
+[Request Lifecycle](/laravel/request-lifecycle/) respected by design (no
+statics, no request captured in singletons, transactions always closed).
 
-## Start it
-
-From the PAM repository:
+## Create the Project
 
 ```bash
-cd examples/laravel-saas-api
-cp .env.example .env
-touch database/database.sqlite
-pam composer install
-pam artisan key:generate
-pam artisan migrate
+pam init workspaces --template laravel
+cd workspaces
+pam composer require pushinbr/pam-laravel
 pam artisan pam:install --preset=api
+```
+
+## The Domain
+
+Statuses are stored as integers and represented by a PHP enum:
+
+```php title="app/Enums/WorkspaceStatus.php"
+<?php
+
+namespace App\Enums;
+
+enum WorkspaceStatus: int
+{
+    case Active = 1;
+    case Archived = 2;
+}
+```
+
+```php title="database/migrations/2026_12_02_000000_create_workspaces_table.php"
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('workspaces', function (Blueprint $table) {
+            $table->id();
+            $table->string('name');
+            $table->unsignedTinyInteger('status')->default(1);
+            $table->timestamps();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('workspaces');
+    }
+};
+```
+
+```php title="app/Models/Workspace.php"
+<?php
+
+namespace App\Models;
+
+use App\Enums\WorkspaceStatus;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+
+class Workspace extends Model
+{
+    use HasFactory;
+
+    protected $fillable = ['name', 'status'];
+
+    protected function casts(): array
+    {
+        return ['status' => WorkspaceStatus::class];
+    }
+}
+```
+
+## Persistence and Use Case
+
+The repository owns queries; the service owns the business operation and its
+transaction. `DB::transaction()` always commits or rolls back, so a failure
+can never leave the worker's shared connection inside a transaction.
+
+```php title="app/Repositories/WorkspaceRepository.php"
+<?php
+
+namespace App\Repositories;
+
+use App\Enums\WorkspaceStatus;
+use App\Models\Workspace;
+use Illuminate\Contracts\Pagination\CursorPaginator;
+
+final class WorkspaceRepository
+{
+    public function create(string $name): Workspace
+    {
+        return Workspace::create(['name' => $name, 'status' => WorkspaceStatus::Active]);
+    }
+
+    public function active(int $perPage = 20): CursorPaginator
+    {
+        return Workspace::query()
+            ->where('status', WorkspaceStatus::Active)
+            ->orderBy('id')
+            ->cursorPaginate($perPage);
+    }
+}
+```
+
+```php title="app/Services/WorkspaceService.php"
+<?php
+
+namespace App\Services;
+
+use App\Models\Workspace;
+use App\Repositories\WorkspaceRepository;
+use Illuminate\Support\Facades\DB;
+
+final readonly class WorkspaceService
+{
+    public function __construct(private WorkspaceRepository $workspaces)
+    {
+    }
+
+    public function open(string $name): Workspace
+    {
+        return DB::transaction(fn () => $this->workspaces->create(trim($name)));
+    }
+}
+```
+
+Both classes are resolved per request by the container (they are not
+registered as singletons), so they hold no state between requests.
+
+## HTTP Layer
+
+```php title="app/Http/Requests/StoreWorkspaceRequest.php"
+<?php
+
+namespace App\Http\Requests;
+
+use Illuminate\Foundation\Http\FormRequest;
+
+class StoreWorkspaceRequest extends FormRequest
+{
+    public function rules(): array
+    {
+        return ['name' => ['required', 'string', 'max:120']];
+    }
+}
+```
+
+```php title="app/Http/Resources/WorkspaceResource.php"
+<?php
+
+namespace App\Http\Resources;
+
+use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\JsonResource;
+
+class WorkspaceResource extends JsonResource
+{
+    public function toArray(Request $request): array
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'status' => $this->status->value,
+            'created_at' => $this->created_at?->toIso8601String(),
+        ];
+    }
+}
+```
+
+```php title="app/Http/Controllers/WorkspaceController.php"
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Requests\StoreWorkspaceRequest;
+use App\Http\Resources\WorkspaceResource;
+use App\Repositories\WorkspaceRepository;
+use App\Services\WorkspaceService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
+
+class WorkspaceController extends Controller
+{
+    public function index(WorkspaceRepository $workspaces): AnonymousResourceCollection
+    {
+        return WorkspaceResource::collection($workspaces->active());
+    }
+
+    public function store(StoreWorkspaceRequest $request, WorkspaceService $service): JsonResponse
+    {
+        $workspace = $service->open($request->validated('name'));
+
+        return WorkspaceResource::make($workspace)->response()->setStatusCode(201);
+    }
+}
+```
+
+```php title="routes/api.php"
+use App\Http\Controllers\WorkspaceController;
+
+Route::apiResource('workspaces', WorkspaceController::class)->only(['index', 'store']);
+```
+
+## Run It
+
+```bash
+pam artisan migrate
 pam dev pam.php
 ```
 
-Create and list workspaces:
-
 ```bash
 curl -X POST http://127.0.0.1:3000/api/workspaces \
-  -H 'Content-Type: application/json' \
-  -d '{"name":"Community"}'
+  -H 'Content-Type: application/json' -H 'Accept: application/json' \
+  -d '{"name":"Acme"}'
+```
 
+```json
+{"data":{"id":1,"name":"Acme","status":1,"created_at":"2026-12-02T18:58:05+00:00"}}
+```
+
+```bash
 curl http://127.0.0.1:3000/api/workspaces
 ```
 
-Production uses:
+```json
+{"data":[{"id":1,"name":"Acme","status":1,"created_at":"2026-12-02T18:58:05+00:00"}],"links":{"first":null,"last":null,"prev":null,"next":null},"meta":{"path":"http:\/\/127.0.0.1:3000\/api\/workspaces","per_page":20,"next_cursor":null,"prev_cursor":null}}
+```
+
+A request without a name returns `422`:
+
+```json
+{"message":"The name field is required.","errors":{"name":["The name field is required."]}}
+```
+
+## Tests
+
+```php title="tests/Feature/WorkspaceTest.php"
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class WorkspaceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_it_creates_and_lists_workspaces(): void
+    {
+        $this->postJson('/api/workspaces', ['name' => 'Acme'])
+            ->assertCreated()
+            ->assertJsonPath('data.name', 'Acme')
+            ->assertJsonPath('data.status', 1);
+
+        $this->getJson('/api/workspaces')
+            ->assertOk()
+            ->assertJsonCount(1, 'data');
+    }
+
+    public function test_it_validates_the_name(): void
+    {
+        $this->postJson('/api/workspaces', [])->assertUnprocessable();
+    }
+}
+```
 
 ```bash
-pam start pam.php --workers N
+pam artisan test
 ```
 
-Queue and scheduler roles come from the process manifest published by
-`pam:install`.
+Then add the [persistent smoke test](/laravel/testing/#persistent-worker-smoke-test),
+pointing it at `/api/workspaces`, to prove the API stays clean across thousands
+of requests in one worker.
 
-## Architecture
+## Production
 
-```text
-HTTP request
-  └─ Form Request
-      └─ thin controller
-          └─ application service
-              └─ repository
-                  └─ Eloquent model / database
-          └─ API Resource
-              └─ JSON response
-```
+<Steps>
 
-The controller only orchestrates the request and response. Business rules live
-in the service. Persistence and reusable Eloquent queries live in the
-repository. Domain statuses and types are sequential integers represented by
-PHP enums rather than string magic values.
+1. Switch to shared drivers (`DB_CONNECTION=pgsql` or `mysql`,
+   `CACHE_STORE=redis`, `SESSION_DRIVER=redis`, `QUEUE_CONNECTION=redis`) and
+   run `pam artisan pam:check-production`.
 
-## Reference versus compatibility fixture
+2. Build and start:
 
-Use `examples/laravel-saas-api` as readable code to copy and extend.
+   ```bash
+   pam composer install --no-dev --classmap-authoritative
+   pam artisan optimize
+   pam artisan migrate --force
+   pam start pam.php --workers 4 --admin-address 127.0.0.1:3010
+   ```
 
-Use `compat/laravel-smoke` to investigate the broad executable contract. It is
-intentionally dense and exercises Blade, Livewire, Inertia, Sanctum, Scout,
-Reverb discovery, uploads, queues, scheduler, cache, databases, Telescope, and
-Pulse under persistent workers.
+3. Supervise the queue worker and scheduler separately
+   ([Deploying Laravel](/laravel/deployment/)).
+
+</Steps>
+
+## The Compatibility Fixture
+
+For a dense application that exercises many packages at once (Blade,
+Livewire, Inertia, Sanctum, Scout, Telescope, Pulse, queues, uploads,
+streaming), see `compat/laravel-smoke` in the PAM repository. It is the
+fixture behind the [Compatibility Matrix](/laravel/package-matrix/), written
+for coverage rather than readability.

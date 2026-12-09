@@ -1,107 +1,288 @@
 ---
-title: Create your first app
-description: Create and run a persistent PHP API with PAM.
+title: Your First Application
+description: Create a Nimbus API with pam init, add a route and a controller, run it with hot reload, test it and build a production bundle.
 ---
 
-Create an API project and start its development server:
+This guide takes you from an empty directory to a tested, running JSON API in a few minutes. Along the way you will see what makes PAM different from PHP-FPM: your application boots **once**, stays in memory, and serves every request from the same warm process.
 
-:::note[Install the CLI first]
-Every initializer and project command below depends on PAM. Complete
-[Install PAM](../installation/) once before running `pam init`.
-:::
+You will use the `api` template, which creates a [Nimbus](/basics/routing/) application. Nimbus is PAM's API-first framework: a Laravel-like structure, one routes file and controllers resolved through a container.
+
+Before you start, [install PAM](/getting-started/installation/) and check that `pam --version` works.
+
+## Creating the Project
 
 ```bash
-pam init hello-pam --template http
-cd hello-pam
-mkdir -p storage && touch storage/database.sqlite
-pam composer migrate
+pam init hello-api --template api
+cd hello-api
+```
+
+`pam init` writes the project files and then installs the Composer dependencies with PAM's embedded Composer. When it finishes you will see:
+
+```text
+● PROJECT ONLINE
+────────────────────────────────────────────────────────────
+  Preset       API
+  Directory    hello-api
+  Next         cd hello-api && pam dev index.php
+```
+
+:::tip
+`--template http` is an alias of `--template api`. Add `--no-install` to generate the files without running Composer, and `--socket` to add WebSocket support through `pushinbr/pam-socket`.
+:::
+
+The interesting files are small. `index.php` loads the application and starts listening:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+/** @var \Nimbus\App $app */
+$app = require __DIR__ . '/bootstrap/app.php';
+
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+`bootstrap/app.php` builds the application without starting a listener, so tests and the `bin/nimbus tinker` shell can reuse it:
+
+```php title="bootstrap/app.php"
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+See [Directory Structure](/getting-started/directory-structure/) for every file the template creates.
+
+## Running the Development Server
+
+```bash
 pam dev index.php
 ```
 
-The generated project exposes `GET /api/ping` on port `3000`.
+```text
+PAM / DEV MATRIX  hot reload active
+────────────────────────────────────────────────────────────
+● [ok] Watching /home/alice/hello-api
+  Ctrl+C stops the development runtime.
+● READY Pam listening on http://127.0.0.1:3000
+```
+
+In another terminal, call the starter route:
 
 ```bash
-curl http://127.0.0.1:3000/api/ping
+curl -i http://127.0.0.1:3000/api/ping
+```
+
+```text
+HTTP/1.1 200 OK
+content-type: application/json; charset=utf-8
+content-length: 18
+
+{"message":"pong"}
+```
+
+`pam dev` watches your PHP files, `composer.json`, `composer.lock` and `.env`. When one changes, it restarts the runtime and prints `Change detected · reloading runtime`. Stop it with <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+
+To use another port, set `PAM_PORT` for the process:
+
+```bash
+PAM_PORT=8080 pam dev index.php
+```
+
+## Adding a Route and a Controller
+
+Routes live in `routes.php`, which receives the router as `$router`. Add a route with a parameter:
+
+```php title="routes.php"
+<?php
+
+declare(strict_types=1);
+
+use App\Controllers\GreetingController;
+use App\Controllers\PingController;
+use Nimbus\RouteRegistrar;
+
+/** @var RouteRegistrar $router */
+
+$router->get('api/ping', [PingController::class, 'show']);
+$router->get('api/hello/{name}', [GreetingController::class, 'show']);
+```
+
+Generate the controller class with the API generator. It creates `app/Controllers/GreetingController.php` with an `index` action; replace it with a `show` action:
+
+```bash
+pam make:controller GreetingController
+```
+
+```php title="app/Controllers/GreetingController.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+final readonly class GreetingController
+{
+    public function show(Request $request, Response $response): Response
+    {
+        $name = $request->route('name');
+
+        return $response->json([
+            'message' => "Hello, {$name}!",
+            'worker' => getmypid(),
+        ]);
+    }
+}
+```
+
+Save the files. `pam dev` reloads on its own, so you can call the new route right away:
+
+```bash
+curl http://127.0.0.1:3000/api/hello/Alice
 ```
 
 ```json
-{"data":{"status":1,"message":"pong","requestId":null}}
+{"message":"Hello, Alice!","worker":823692}
 ```
 
-This is already a persistent PHP application. PAM loaded the Composer autoloader and application once; subsequent requests execute inside isolated Fibers.
-
-The starter is structured from its first route: `PingController::show`
-orchestrates `ReadinessService`, returns a readonly snapshot through
-`PingResource`, and represents readiness with a sequential integer-backed enum.
-`index.php` validates typed port configuration and enables security headers
-before the listener starts.
+Unknown paths return a [Problem Details](/basics/errors/) response with a stable integer code:
 
 ```bash
-pam composer test
+curl -i http://127.0.0.1:3000/api/missing
 ```
-
-The generated test invokes the same named action through PAM API's in-memory
-client and asserts the Resource envelope and request ID. It also executes a
-complete SQLite/Eloquent create-and-list flow through named
-`ProductController::store` and `ProductController::index` actions, Form Request,
-DTO, service, repository and Resource. Product creation returns `201 Created`;
-its status is transmitted as sequential integer enum value `1`.
-
-## What `pam init` does
-
-The initializer creates a normal Composer project, selects the first-party packages required by the preset, and installs them using Composer inside PAM's Embed SAPI. There is no PAM-specific dependency lockfile.
-
-Use `--no-install` when you want source generation without dependency resolution:
-
-```bash
-pam init hello-pam --template http --no-install
-```
-
-The structured starter installs the published PAM HTTP 2 line directly from
-Packagist. Use `--no-install` only when you intentionally want to inspect or
-modify the generated sources before Composer resolves dependencies.
-
-## Add WebSockets
-
-The socket preset enables PAM's native WebSocket transport on the same listener:
-
-```bash
-pam init realtime-api --template http --socket
-```
-
-## Build the product you came for
-
-The same project workflow drives every PAM target:
-
-| Product | Create it | First visible result |
-| --- | --- | --- |
-| Persistent HTTP | `pam init my-api --template http` | JSON endpoint on port 3000 |
-| Laravel | `pam init my-app --template laravel` | Warm Laravel route and working Artisan |
-| Native mobile | `pam init my-app --template native` | Real Android/iOS controls with hot reload |
-| Native UI | `pam init my-app --template native-ui` | Retained Material Design 3 screen |
-| Desktop | `pam init my-app --template desktop` | Capability-secured native window |
 
 ```text
-pam doctor → pam dev → pam test → pam build → pam package
+HTTP/1.1 404 Not Found
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pam.dev\/problems\/4","title":"Route not found.","status":404,"code":4}
 ```
 
-Choose one explicitly:
+## Seeing Persistence in Action
+
+Under PHP-FPM, every request starts from scratch. Under PAM, the worker that served the previous request is still alive. Add a closure route with a static counter to see it (put the two `use` lines with the other imports at the top of the file):
+
+```php title="routes.php"
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+$router->get('api/visits', static function (Request $request, Response $response): Response {
+    static $visits = 0;
+
+    return $response->json(['visits' => ++$visits]);
+});
+```
 
 ```bash
-pam init my-laravel-app --template laravel
-pam init native-core --template native
-pam init native-ui --template native-ui
-pam init my-desktop-app --template desktop
+curl http://127.0.0.1:3000/api/visits   # {"visits":1}
+curl http://127.0.0.1:3000/api/visits   # {"visits":2}
+curl http://127.0.0.1:3000/api/visits   # {"visits":3}
 ```
 
-Run `pam` without arguments for the guided launcher. Inside any generated
-project, prefer the contextual workflow: `pam doctor`, `pam dev`, `pam test`,
-`pam build`, and `pam package`.
+The counter survives between requests because the process does. That is where PAM's speed comes from, and it is also the one rule you must keep in mind: anything you store in a static property, a global or a singleton is shared by every later request on that worker. Each worker also has its own copy, so a cluster of workers does not share the count. Read [Memory & State](/runtime/memory-and-state/) before you keep per-user data anywhere but the request.
 
-Read [Choose a target](../choose-a-target/) for the exact platform contracts.
-Use the [CLI & project console](../cli/) as the command reference for daily
-development, automation, Composer, Artisan, generators, and releases.
+:::caution
+Never cache request data (the current user, headers, input) in statics or singletons. Use the request object, or a `scoped` container binding that Nimbus discards after each request.
+:::
 
-When the product needs maps, authentication, offline sync, video, payments,
-observability, hardware, or platform services, continue in the
-[capability catalog](/ecosystem/).
+## Testing the Application
+
+The template ships a PHPUnit suite that boots the application in memory, without opening a socket. Add a test for the new route:
+
+```php title="tests/GreetingTest.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class GreetingTest extends TestCase
+{
+    public function test_it_greets_by_name(): void
+    {
+        $this->getJson('/api/hello/Alice')
+            ->assertOk()
+            ->assertJsonPath('message', 'Hello, Alice!');
+    }
+
+    public function test_unknown_routes_return_problem_details(): void
+    {
+        $this->getJson('/api/missing')
+            ->assertNotFound()
+            ->assertJsonPath('code', 4);
+    }
+}
+```
+
+Run the suite inside PAM's embedded PHP:
+
+```bash
+pam test
+```
+
+```text
+PHPUnit 12.5.45 by Sebastian Bergmann and contributors.
+
+Runtime:       PHP 8.5.13
+Configuration: /home/alice/hello-api/phpunit.xml
+
+...                                                                 3 / 3 (100%)
+
+OK (3 tests, 9 assertions)
+```
+
+`pam test` picks PHPUnit or Pest automatically; force one with `--phpunit` or `--pest`, and pass any runner arguments after it, such as `pam test --filter GreetingTest`. The template also defines `pam composer test` as a shortcut.
+
+## Running a Production Cluster Locally
+
+`pam dev` runs one process with hot reload. In production you run several workers under a supervisor with `pam start`:
+
+```bash
+pam start index.php --workers 4 --admin-address 127.0.0.1:3010
+```
+
+```text
+Pam control plane listening on http://127.0.0.1:3010
+● READY Pam listening on http://127.0.0.1:3000 worker=1
+● READY Pam listening on http://127.0.0.1:3000 worker=2
+...
+Pam master 1068555 started 4 worker(s); send SIGHUP for zero-downtime reload
+```
+
+The control plane answers `/live`, `/ready`, `/startup` and `/metrics`. Send `SIGHUP` to the master for a zero-downtime reload and `SIGTERM` to drain in-flight requests and stop. [Workers & Supervision](/runtime/cluster-services/) explains the model in depth.
+
+## Building a Bundle
+
+`pam build` copies the project, the `pam` binary and its PHP library into a new directory with an integrity manifest:
+
+```bash
+pam build
+```
+
+```text
+● PRODUCTION BUNDLE READY
+────────────────────────────────────────────────────────────
+  Output       /home/alice/hello-api/dist
+  Launch       /home/alice/hello-api/dist/bin/pam-run
+```
+
+The output directory must not exist yet; choose another one with `--output`, and another entry file with `--entry`. [Deployment](/getting-started/deployment/) explains what the bundle contains and how to run it, along with containers and the process manager.
+
+## Next Steps
+
+- [Configuration](/getting-started/configuration/): ports, environment, `php.ini` and extensions.
+- [Request Lifecycle](/runtime/request-lifecycle/): what happens between `listen()` and your controller.
+- [Routing](/basics/routing/), [Controllers](/basics/controllers/) and [Validation](/basics/validation/) with Nimbus.
+- [Choose a Target](/getting-started/choose-a-target/) if you are building Laravel, mobile or desktop applications.

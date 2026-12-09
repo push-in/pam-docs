@@ -1,62 +1,224 @@
 ---
-title: Worker supervision and control plane
-description: Run PAM's current multi-process supervisor with readiness, metrics, recycling, watchdogs and zero-downtime generations.
+title: Workers & Supervision
+description: How the PAM master starts, restarts, recycles and reloads worker processes, and how task workers and fork hooks fit in.
 ---
 
-PAM 1.0 supervises isolated worker processes on one host. The master owns
-generation changes, restart policy and the native control plane; application
-PHP never serves the admin endpoints.
+A long-lived process needs a supervisor. When you run `pam start`, PAM starts a **master** process that keeps a fixed number of **workers** alive: it waits for them to boot, restarts them when they crash, replaces them when they reach their request limit, reloads them without dropping traffic, and drains them on shutdown. The master never runs your PHP code, so it stays responsive even when a worker is stuck.
+
+This page explains what the master does and how your application can cooperate with it. For the operational flags in day-to-day use, see [Clustering](/operations/clustering/); for running clusters in the background, see [Process Management](/operations/process-management/).
+
+## Starting a Cluster
 
 ```bash
-pam start public/index.php \
-  --workers 8 \
-  --max-requests 1000000 \
-  --graceful-timeout 15000 \
-  --startup-timeout 10000 \
-  --restart-backoff 250 \
-  --watchdog-grace 250 \
-  --admin-address 127.0.0.1:3010
+pam start index.php --workers 4 --admin-address 127.0.0.1:3010
 ```
 
-## Worker lifecycle
+```text
+Pam control plane listening on http://127.0.0.1:3010
+● READY Pam listening on http://127.0.0.1:3000 worker=1
+● READY Pam listening on http://127.0.0.1:3000 worker=2
+● READY Pam listening on http://127.0.0.1:3000 worker=3
+● READY Pam listening on http://127.0.0.1:3000 worker=4
+Pam master 1019501 started 4 worker(s); send SIGHUP for zero-downtime reload
+```
 
-Each worker publishes an atomically replaced, versioned record containing its
-integer lifecycle state, deadline and bounded metrics snapshot. The master:
+When you omit the script, `pam start` uses `index.php`. Arguments after `--` are passed to your script.
 
-- waits for the desired generation to become ready before serving it;
-- replaces crashed workers with exponential backoff;
-- recycles workers after `--max-requests`;
-- terminates work that remains busy past its deadline plus watchdog grace;
-- drains accepted connections on shutdown before forcing termination.
+### Supervision Options
 
-On `SIGHUP`, the master starts a new generation, waits for every replacement to
-be ready, then signals the old generation. If the replacement fails startup,
-only the replacement is removed and the serving generation stays alive.
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--workers N` | Number of CPUs | HTTP worker processes (at most 256) |
+| `--max-requests N` | `10000000` | Recycle a worker after `N` PHP requests (staggered, see below) |
+| `--task-workers N\|auto` | `0` | Extra workers for background tasks and ticks (at most 64; `auto` = number of CPUs) |
+| `--graceful-timeout MS` | `15000` | How long a draining worker may finish in-flight requests |
+| `--startup-timeout MS` | `30000` | How long a new worker may take to become ready |
+| `--restart-backoff MS` | `100` | First delay before restarting a crashed worker |
+| `--watchdog-grace MS` | `250` | Extra time before the master kills a worker stuck past its request deadline |
+| `--admin-address IP:PORT` | off | Bind the control plane (`/live`, `/startup`, `/ready`, `/metrics`, `/diagnostics`) |
+| `--php-extension NAME` | all bundled | Load only the listed extensions (repeatable); see [Composer Integration](/runtime/composer/#extension-profiles) |
 
-## Control plane
+Every worker receives its identity in the environment: `PAM_WORKER_ID` (1 to N), `PAM_WORKER_GENERATION` and, for task workers, `PAM_TASK_WORKER=1`.
 
-The address selected by `--admin-address` exposes:
+## Worker Readiness
+
+A new worker counts as ready once it has booted your entrypoint and is listening. The master waits for **every** worker of a generation to be ready before it reports the cluster as ready, and fails the start if a worker does not become ready within `--startup-timeout`.
+
+The control plane exposes this state for load balancers and orchestrators:
 
 | Path | Meaning |
 | --- | --- |
-| `/health` | Master process is alive |
-| `/ready` | Desired workers are ready/busy and within their deadlines |
-| `/metrics` | Aggregated worker counters plus PID, generation and lifecycle |
-
-Bind the admin listener to loopback or a protected operations network. Use:
+| `/live` | The master is running |
+| `/startup` | The master is running and the first generation finished starting |
+| `/ready` | The desired number of workers are ready or busy, and none is past its deadline |
+| `/metrics` | Prometheus metrics aggregated across workers, plus PID, generation and lifecycle |
+| `/diagnostics` | Per-worker lifecycle and event-loop lag as JSON |
 
 ```bash
-pam top http://127.0.0.1:3010
+curl -s http://127.0.0.1:3010/diagnostics
 ```
 
-## Scaling boundary
+```json
+{"schemaVersion":1,"surfaceCode":1,"resultCode":1,"generation":1,"desiredWorkers":2,"readyWorkers":2,"workers":[{"workerId":2,"generation":1,"pid":1026730,"pool":"default","lifecycleCode":2,"resultCode":1,"currentLagMicros":0,"maxLagMicros":1083,"averageLagMicros":541,"lagSampleCount":2}]}
+```
 
-This supervisor coordinates one host. PAM 1.0 does not ship the former
-experimental `Pam\Cluster\RedisCoordinator`, distributed locks, shared queues,
-presence or cross-host circuit breakers. Use infrastructure-owned discovery
-and coordination for multi-host deployments.
+:::danger
+Bind the control plane to loopback or a private operations network. A non-loopback `--admin-address` requires a bearer token in `PAM_ADMIN_TOKEN` or `PAM_ADMIN_TOKEN_FILE`.
+:::
 
-Laravel workers intentionally keep one active PHP request/callback per process
-because framework managers and facades can retain process-global state. Scale
-Laravel by increasing isolated workers, not by forcing unsafe in-process
-concurrency.
+## Crash Restarts
+
+When a worker exits unexpectedly, the master logs it and starts a replacement in the same slot:
+
+```text
+pam: worker 2 generation 1 exited with signal: 9 (SIGKILL); restarting
+```
+
+Restarts back off exponentially: the first restart waits `--restart-backoff`, and each consecutive failure doubles the delay, up to 30 seconds. A worker that ran for at least a minute before crashing starts the count again, and a worker that exits cleanly (because it was recycled on purpose) is replaced immediately. While a slot waits for its restart, its listener is closed so the kernel sends new connections to the healthy siblings.
+
+## Recycling
+
+A worker asks to be recycled when it reaches `--max-requests`, when a PHP fatal error or `exit()` leaves its engine unusable, or when a blocking request wedged its PHP thread. Recycling is **make-before-break**:
+
+1. the master starts a replacement worker in the same slot;
+2. the old worker keeps serving until the replacement is ready;
+3. the old worker receives `SIGTERM`, drains, and exits.
+
+If the replacement fails to start, the old worker keeps serving and the master tries again later.
+
+The request limit is staggered so workers do not recycle together: with `--workers 4 --max-requests 1000`, the limits are spread between 1,000 and 750. Requests answered entirely by Rust, such as edge-cache hits and `/metrics`, never count toward the limit.
+
+```bash
+pam start index.php --workers 8 --max-requests 500000
+```
+
+## Request Deadline Watchdog
+
+Each worker enforces its own request deadline (`requestTimeoutMs`, see [Request Lifecycle](/runtime/request-lifecycle/#deadlines-and-timeouts)): it answers `504` and asks to be recycled when PHP blocks past the deadline. The master is the second line of defense. If a worker stays busy past its deadline plus a one-second allowance and `--watchdog-grace`, the master kills it with `SIGKILL` and starts a replacement:
+
+```text
+pam: worker 3 generation 1 exceeded the hard request deadline (3-48211-17); killing it
+```
+
+## Zero-Downtime Reloads
+
+Send `SIGHUP` to the master to deploy new code without dropping connections:
+
+```bash
+kill -HUP <master-pid>
+```
+
+The master:
+
+1. starts a complete new **generation** of workers, which boot the current code;
+2. waits until every new worker is ready;
+3. activates the new generation and drains the old one.
+
+```text
+Pam master activated worker generation 2
+```
+
+If any new worker fails to boot (a syntax error, a missing environment variable), the new generation is discarded and the old one keeps serving:
+
+```text
+pam: generation 2 failed readiness; keeping generation 1: ...
+```
+
+:::tip
+Applications started with `pam up` are reloaded by name with `pam reload <name>`, which performs the same generational reload. See [Process Management](/operations/process-management/).
+:::
+
+## Graceful Shutdown
+
+`SIGTERM` or `Ctrl+C` stops the cluster gracefully. Each worker stops accepting connections, finishes its in-flight requests within `--graceful-timeout`, and exits; workers still running after that deadline are terminated. During the drain, `pam_draining()` returns `true` inside the worker, so readiness endpoints can answer `503`:
+
+```php
+if (pam_draining()) {
+    return $response->json(['ready' => false], 503);
+}
+```
+
+A request that is already running when `SIGTERM` arrives completes normally:
+
+```text
+$ curl -s http://127.0.0.1:3000/work   # sent just before SIGTERM
+{"finished":true,"drainingAtEnd":true}
+```
+
+## Prefork and the Zygote
+
+On Linux, with two or more workers, the master does not start each worker from scratch. A **zygote** process initializes the Zend Engine and its OPcache/JIT shared memory once, then forks workers on request. All workers of a generation share one compiled-code segment, which saves memory and keeps the CPU cache warm. Set `PAM_PREFORK=0` to disable it.
+
+By default the fork happens **before** your application boots, so every worker still runs your entrypoint itself. With `PAM_PREFORK_BOOT=app` (the default for Laravel Octane on PAM), the zygote boots your application first and workers are forked from that warm state:
+
+```bash
+PAM_PREFORK_BOOT=app pam start index.php --workers 8
+```
+
+```text
+pam: post-boot zygote ready in 5 ms; forking workers from the booted application
+```
+
+### Fork Hooks
+
+When workers are forked from a booted application, anything that the boot phase opened is inherited by every worker. PAM already re-seeds random number generators, resets timers, reopens files with independent offsets and disconnects sockets left open at fork time. For everything else, register fork hooks:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+pam_before_fork(static function (): void {
+    // Runs once in the zygote, before the first fork.
+    // Close connections so each worker opens its own.
+    Database::disconnect();
+});
+
+pam_on_fork(static function (): void {
+    // Runs in every worker right after its fork.
+    // PAM_WORKER_ID is already set here.
+    Metrics::setWorker((int) getenv('PAM_WORKER_ID'));
+});
+```
+
+`pam_before_fork()` and `pam_on_fork()` are shortcuts for `Pam\Fork::beforeFork()` and `Pam\Fork::afterFork()`. `Pam\Fork::isForkedWorker()` tells you whether the current worker was forked from a booted application. The hooks are harmless when the application is not forked; they simply never run.
+
+## Task Workers
+
+`--task-workers N` starts extra workers that do not serve public traffic. They listen on a private loopback address protected by a random per-cluster token, and they run two kinds of work:
+
+- **Tasks** sent from HTTP workers with `Pam\Shared\Tasks`;
+- **Ticks**: one per second from the master, skipped while the previous tick is still running.
+
+```bash
+pam start index.php --workers 8 --task-workers 2
+```
+
+```php
+use Pam\Shared\Tasks;
+
+if (Tasks::available()) {
+    // Run two payloads on task workers concurrently; wait up to 3 seconds.
+    // A null result means that task was still running when the wait ended.
+    [$first, $second] = Tasks::resolve([$payloadA, $payloadB], 3000);
+
+    // Fire and forget.
+    Tasks::dispatch([$payloadC]);
+}
+```
+
+A task worker receives each task as an HTTP request to your application with an `x-pam-task` header (`run`, `dispatch` or `tick`) and an `x-pam-task-token` header that must match `PAM_TASK_TOKEN`. Nimbus answers ticks for you and uses them to run its scheduler and queue workers without a system cron. Laravel Octane's `concurrently()` and task dispatch use task workers too. See [Background Tasks](/runtime/tasks/) for the full API.
+
+## Shared Memory Across Workers
+
+Workers are separate processes, so ordinary PHP variables are never shared between them. When workers must see the same data, such as counters, rate-limit buckets or a small cache, use `Pam\Shared\Table`. The master owns the memory, so rows survive worker crashes, recycling and reloads. See [Shared Memory & Caching](/runtime/cache/).
+
+## Scaling Beyond One Host
+
+The master supervises the workers of **one** host. PAM does not ship distributed locks, cross-host queues or cluster-wide coordination. Run one PAM cluster per host behind a load balancer, and use infrastructure you already trust (Redis, a database, a message broker) for state that crosses hosts. WebSocket broadcasts across hosts use the Redis Streams or NATS adapters described in [WebSockets](/runtime/websockets/).
+
+## Next Steps
+
+- [Clustering](/operations/clustering/): sizing and operating `pam start`
+- [Request Lifecycle](/runtime/request-lifecycle/): draining and deadlines from the worker's point of view
+- [Observability & Diagnostics](/runtime/observability/): `pam top` and the metrics endpoint

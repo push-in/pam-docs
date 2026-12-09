@@ -1,0 +1,205 @@
+---
+title: Installation
+description: Create a new Laravel application on PAM or move an existing one onto it, then add the pam-laravel production tooling.
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+There are two ways to start: create a fresh Laravel application with
+`pam init`, or add one small entrypoint file to an application you already
+have. Either way, your Laravel code does not change. PAM only needs:
+
+- the `pam` binary (it includes PHP 8.5 and Composer); and
+- a `pam.php` file in the project root that boots Laravel and starts listening.
+
+## Installing PAM
+
+Install the binary and check the toolchain:
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam --version
+pam doctor
+```
+
+See the main [installation guide](/getting-started/installation/) for macOS,
+Windows, and pinned versions. You do not need a system PHP or Composer: use
+`pam composer` and `pam artisan` everywhere.
+
+## New Applications
+
+<Steps>
+
+1. Create the project:
+
+   ```bash
+   pam init example-app --template laravel
+   cd example-app
+   ```
+
+   PAM downloads the official Laravel skeleton, installs its dependencies,
+   generates `APP_KEY`, creates the SQLite database, and runs the default
+   migrations. On top of the stock skeleton it adds:
+
+   | File | Change |
+   | --- | --- |
+   | `pam.php` | The PAM entrypoint |
+   | `routes/api.php` | A stateless `GET /api/ping` route |
+   | `bootstrap/app.php` | Registers `routes/api.php` and renders JSON errors for `api/*` |
+   | `composer.json` | `pam:dev` and `pam:start` scripts |
+
+   Add `--socket` to also register PAM's native WebSocket transport on the
+   same listener.
+
+2. Start the development server:
+
+   ```bash
+   pam dev pam.php
+   ```
+
+3. Call the API:
+
+   ```bash
+   curl http://127.0.0.1:3000/api/ping
+   ```
+
+   ```json
+   {"message":"pong"}
+   ```
+
+</Steps>
+
+## Existing Applications
+
+Any Laravel 12 or 13 application that boots with `php artisan serve` can run on
+PAM.
+
+<Steps>
+
+1. Install dependencies with PAM's Composer, from the project root:
+
+   ```bash
+   pam composer install
+   ```
+
+2. Create the entrypoint:
+
+   ```php title="pam.php"
+   <?php
+
+   declare(strict_types=1);
+
+   use Pam\Laravel\Application;
+
+   $app = Application::boot(__DIR__);
+   $app->listen(
+       port: (int) (getenv('PAM_PORT') ?: 3000),
+       host: (string) (getenv('PAM_HOST') ?: '127.0.0.1'),
+       options: [
+           // Laravel managers and facades are process-global. PAM keeps one request
+           // active per worker and scales safely with `pam start --workers N`.
+           'maxConcurrentRequests' => 1,
+           'responseStreamQueueCapacity' => 16,
+           'maxResponseBytes' => 256 * 1024 * 1024,
+           'maxResponseChunkBytes' => 1024 * 1024,
+           'exposeErrors' => filter_var(
+               getenv('APP_DEBUG') ?: 'false',
+               FILTER_VALIDATE_BOOLEAN,
+           ),
+       ],
+   );
+   ```
+
+   This is the exact file `pam init` generates. `Pam\Laravel\Application` is
+   built into the `pam` binary, so there is nothing to `require`.
+
+3. Run it:
+
+   ```bash
+   pam dev pam.php
+   ```
+
+   Your existing routes now answer on `http://127.0.0.1:3000`. Set
+   `PAM_PORT` and `PAM_HOST` to listen elsewhere.
+
+4. Use PAM for Artisan too:
+
+   ```bash
+   pam artisan migrate
+   pam artisan route:list
+   ```
+
+</Steps>
+
+:::caution[Audit static state first]
+Code that was harmless under PHP-FPM can leak between requests in a persistent
+worker: static properties, singletons that capture the request, or a database
+transaction left open. Read [Request Lifecycle](/laravel/request-lifecycle/)
+and run the [persistent smoke test](/laravel/testing/#persistent-worker-smoke-test)
+before sending production traffic.
+:::
+
+## Installing the PAM Laravel Package
+
+`pushinbr/pam-laravel` adds production tooling on top of the runtime: a request
+state guard, health and metrics routes, OpenTelemetry traces, a process
+manifest for queues and the scheduler, deployment commands, and an MCP server.
+
+```bash
+pam composer require pushinbr/pam-laravel
+pam artisan pam:install --preset=api
+```
+
+Package discovery registers `Pam\Laravel\PamServiceProvider` automatically.
+`pam:install` publishes these files:
+
+| File | Purpose |
+| --- | --- |
+| `config/pam.php` | Package configuration ([reference](/laravel/configuration/#the-configpamphp-file)) |
+| `pam.processes.json` | HTTP, queue, and scheduler process manifest |
+| `docker-compose.pam.yml` | Docker Compose starting point |
+| `deploy/pam.service` | systemd unit starting point |
+| `deploy/kubernetes.yaml` | Kubernetes Deployment starting point |
+| `deploy/forge-deploy.sh` | Laravel Forge deployment script starting point |
+| `.pam/laravel.json` | The chosen preset, stored as an integer (`api` = `1`, `livewire` = `2`, `inertia` = `3`, `realtime` = `4`) |
+
+Pass `--force` to overwrite files you already published.
+
+:::caution[Review the generated deployment stubs]
+The published Docker, systemd, Kubernetes, and Forge files are starting points
+and need edits before use. In particular they set `PORT`, but the generated
+`pam.php` reads `PAM_PORT`. [Deploying Laravel](/laravel/deployment/) shows
+corrected, tested versions of each.
+:::
+
+Then check what still needs attention:
+
+```bash
+pam artisan pam:check-production
+```
+
+On a fresh local project this fails `environment`, `debug`, and `config-cache`,
+which is expected outside production. See the
+[Production Checklist](/laravel/production-platform/).
+
+## Running Commands Through PAM
+
+Use the PAM-prefixed equivalents of the tools you already know:
+
+| Instead of | Use |
+| --- | --- |
+| `composer install` | `pam composer install` |
+| `php artisan migrate` | `pam artisan migrate` |
+| `php artisan serve` | `pam dev pam.php` |
+| `php artisan test` | `pam artisan test` or `pam test` |
+| `php-fpm` + Nginx | `pam start pam.php --workers N` |
+
+`pam artisan` runs Artisan in PAM's embedded PHP with a real console identity:
+`runningInConsole()` is `true`, arguments, standard streams, and exit codes work
+normally, and packages register their console commands as usual.
+
+## Next Steps
+
+- [Configuration](/laravel/configuration/)
+- [Request Lifecycle](/laravel/request-lifecycle/)
+- [Artisan, Queues & Scheduler](/laravel/artisan-and-workers/)

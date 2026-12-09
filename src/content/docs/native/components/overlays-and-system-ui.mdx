@@ -1,5 +1,5 @@
 ---
-title: Overlays and system UI
+title: Overlays and System UI
 description: Present native modals, bottom sheets, drawers, indicators, status bars, safe keyboards, and input accessories.
 ---
 
@@ -31,6 +31,11 @@ $modal = Modal::make(
     ->onRequestClose(fn () => $this->state->showDialog = false)
     ->onDismiss(fn () => $this->afterDismiss());
 ```
+
+Presentations are `FullScreen`, `Dialog` and `Sheet`. Animation types are
+`None`, `Slide`, `Fade` and `SlideFade`, which fades the backdrop while the
+content slides up. Always handle `onRequestClose` so Android Back closes the
+modal.
 
 ## Bottom Sheet
 
@@ -64,6 +69,64 @@ $sheet = BottomSheet::make(
     <Filters />
 </BottomSheet>
 ```
+
+Keyboard behaviors are `Interactive`, `Extend`, `FillParent` and `Contain`.
+`Interactive` keeps the detent and moves the sheet with the keyboard so a
+bottom composer stays visible. `Contain` keeps the sheet's position and
+publishes the keyboard inset to its content, so a `KeyboardAvoidingView` inside
+the sheet lifts a composer while the list above it shrinks.
+
+### Size sheets to their content
+
+A sheet without snap points fits its content, adds the part of the bottom inset
+the content does not already clear, and caps itself at the available height:
+
+```php
+$menu = BottomSheet::make($menuItems, [])->handleVisible()->backdropDismiss();
+```
+
+```xml
+<BottomSheet snapPoints="content">
+    <MenuItems />
+</BottomSheet>
+```
+
+Prefer it for menus and pickers whose content can grow; a fixed detent that is
+too short clips the last rows. Content taller than the screen must scroll, so
+put a `ScrollView` or `VirtualizedList` with `flexGrow` inside the sheet.
+
+### Safe areas in modals and sheets
+
+Each `Modal` and `BottomSheet` is its own window. Its content is kept out of
+the status bar, navigation bar, gesture handle and home indicator by default:
+the engine pads the content container by `max(inset, authored padding)`, so
+you do not need `SafeAreaView` or manual `safeAreaBottom` padding, and existing
+padding is not doubled. The sheet's background still reaches the bottom of the
+screen. A `SafeAreaView` you add inside a modal receives that window's insets,
+never the activity's; see [Safe Areas](/native/safe-areas/#modals-and-bottom-sheets).
+
+:::caution
+Always scroll a sheet to its very end on a device with three-button navigation
+and on one with gesture navigation, and confirm that its last action is fully
+above the bar. `pam native safe-area-lint` checks both configurations in CI.
+:::
+
+### Closing by unmounting
+
+Removing a presented sheet or modal from the tree (for example with
+`p-if="$open"`) plays the same exit animation as `visible = false`. PHP state
+already closed it, so no `on:sheetDismiss`, `on:dismiss` or `on:requestClose`
+event is sent for that exit, and touches reach the screen below at once.
+
+```xml
+<BottomSheet p-if="$filtersOpen" snapPoints="content" on:sheetDismiss="filtersDismissed">
+    <Filters />
+</BottomSheet>
+```
+
+Keep `on:sheetDismiss` to synchronize state when the user swipes the sheet
+away. A closed sheet that stays mounted keeps its content alive; unmount
+sheets you rarely open so their images and lists are released.
 
 ## Loading, status bar, and keyboard
 
@@ -131,7 +194,7 @@ system-scrimmed bar with icons for the app theme, a fitted modal the app's
 window background, and `navigationBarHidden` hides it.
 
 `DrawerLayoutAndroid` supports overlay, front, back and permanent/adaptive
-drawer presentations with open/close events. `InputAccessoryView` hosts native
+drawer presentations with open/close events (install the optional `pushinbr/pam-native-drawer` plugin to use it). `InputAccessoryView` hosts native
 keyboard accessory content. Their names are retained for platform clarity;
 verify the target-specific behavior before depending on exact cross-platform
 appearance.

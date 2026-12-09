@@ -1,11 +1,13 @@
 ---
-title: PAM Native PHP API index
-description: Namespace-by-namespace index of the public PHP types shipped by pushinbr/pam-native 1.x.
+title: PHP API Index
+description: Namespace-by-namespace index of the public PHP types shipped by pushinbr/pam-native, with links to the guide for each area.
 ---
 
-This index maps the Composer-autoloaded surface in `packages/native/src`. Use
-the focused guides for behavior and examples; use this page to discover the
-exact type responsible for a capability.
+This index maps the Composer-autoloaded surface of `pushinbr/pam-native`
+(`packages/native/src`, namespace `Pam\Native`). Use it to discover the exact
+type responsible for a capability, then follow the linked guide for behavior
+and examples. Optional features ship in plugins with their own namespaces —
+see the [plugin catalog](../plugin-catalog/).
 
 ```bash
 pam composer require pushinbr/pam-native
@@ -25,8 +27,9 @@ pam doctor
 | Styling | `Style`, `Theme`, `PropKey`, `CssColor` |
 
 Component attributes live in `Pam\Native\Attributes`: `Prop`, `State`,
-`Computed`, `Expose`, `Action`, `Event`, `Slot`, `Tag` and `AlwaysRender`
-(opts a component out of [render memoization](/native/performance/)).
+`Computed`, `Action`, `Event`, `Slot`, `Tag`, `Expose`, and `AlwaysRender`, which
+opts a component out of [render memoization](/native/memoization/). See
+[Component runtime](../component-runtime/).
 
 ## Layout, text and input enums
 
@@ -61,20 +64,19 @@ Input and interaction event values are `InputContentSizeEvent`, `InputKeyEvent`,
 | Animation | `AnimationKind`, `AnimationEasing`, `AnimationFillMode`, `AnimationKeyframe`, `AnimationPlayState`, `MotionPreset`; `Pam\Native\Animation\{Animation, AnimationPreset, Drag, Easing, Spring, TapEffect, Transition}` ([guide](/native/gestures-and-animation/)) |
 | Events | `PressEvent`, `GestureEvent`, `GestureSettleEvent`, `ScrollPhaseEvent`, `LayoutEvent`, `TextLayoutEvent`, `MediaReadyEvent` |
 | Modal/sheet | `ModalAnimationType`, `ModalPresentation`, `ModalOrientation`, `BottomSheetEvent`, `BottomSheetKeyboardBehavior` |
-| Image | `ImageFit`, `ImageResizeMethod`, `ImageFilterType`, `ImageCropRatio`, `ImageCachePolicy`, `ImageLoadEvent`, `ImageErrorEvent`, `ImageProgressEvent`, `ImageTextLayerStyle` |
-| Media | `MediaType`, `MediaPickerType`, `MediaPriority`, `MediaCachePolicy`, `MediaCacheEntryState`, `MediaCacheEvent`, `MediaAsset`, `MediaAssetPage`, `MediaAlbum` |
-| Capture/audio | `CaptureType`, `AudioRecording`, `AudioRecordingProgress`, `DrawingMode` |
+| Image | `ImageFit`, `ImageResizeMethod`, `ImageCachePolicy`, `ImageLoadEvent`, `ImageErrorEvent`, `ImageProgressEvent`, `ImagePrefetchResult` |
+| Media | `MediaType`, `MediaPickerType`, `MediaPriority`, `MediaCachePolicy`, `MediaCacheEntryState`, `MediaCacheEvent`, `MediaReadyEvent`, `MediaTracksEvent` |
+| Drawing | `DrawingMode` |
+| Motion (`Animation` namespace) | `Animation`, `AnimationPreset`, `Motion`, `Spring`, `Easing`, `Transition`, `Drag`, `TapEffect`, `KeyboardProgress` |
 
 ## System data and enums
 
-`Contact`, `LocationPosition`, `IncomingShare`, `FileReference`,
-`FileDownloadProgress`, `DeviceStatus`, `NetworkType`, `SensorReading`,
-`SensorType`, `PermissionKind`, `PermissionStatus`, `PermissionDecision`,
-`NotificationImportance`, `PushProvider`, `PushToken`, `PushMessage`,
-`PushEventType`, `NativeMenuItem`, `HapticFeedback`, `CacheUsage`, `NodeKind`,
-`ModuleResultStatus`, and `BinaryValue`. Uncaught errors are described by
-`Pam\Native\Diagnostics\RuntimeError` (`RuntimeErrorPhase`, `StackFrame`) for
-`App::onError()` listeners.
+`FileReference`, `FileDownloadProgress`, `DeviceStatus`, `DeviceStatusField`,
+`NetworkType`, `PermissionKind`, `PermissionStatus`, `PermissionDecision`,
+`PermissionRationale`, `NativeMenuItem`, `HapticFeedback`, `CacheUsage`,
+`NodeKind`, and `ModuleResultStatus`.
+Uncaught errors are described by `Pam\Native\Diagnostics\RuntimeError`
+(`RuntimeErrorPhase`, `StackFrame`) for `App::onError()` listeners.
 
 ## UI namespace
 
@@ -90,23 +92,45 @@ Input and interaction event values are `InputContentSizeEvent`, `InputKeyEvent`,
 | Overlay/system | `Modal`, `BottomSheet`, `StatusBar`, `ActivityIndicator`, `Suspense`, `WebView`, `DrawerLayoutAndroid` |
 | Extension | `CustomView`, `Animated`, `Icon` |
 
-Shared behavior traits are `HasImageBehavior`, `HasInputBehavior`, and
-`HasMediaCacheBehavior`.
+Shared behavior traits are `HasImageBehavior`, `HasInputBehavior`,
+`HasMediaCacheBehavior`, `HasRefreshControl`, and `HasScrollPhaseEvents`.
+
+`WebView` and `DrawerLayoutAndroid` (and the `Drawer*` navigation types) are
+aliases kept for the `pushinbr/pam-native-webview` and `pushinbr/pam-native-drawer`
+plugins; install the plugin to use them. `System\ToastPosition` likewise points
+to `pushinbr/pam-native-toast`.
 
 ## System facade namespace
 
 Static/native facades in `Pam\Native\System`:
 
-`Alert`, `AudioRecorder`, `BackgroundTasks`, `Caches`, `Clipboard`, `Contacts`,
-`DeviceInfo`, `DeviceStatus`, `Files`, `Haptics`, `ImageEditor`,
-`IncomingShares`, `Keyboard`, `Linking`, `Location`, `MediaCapture`,
-`MediaLibrary`, `Notifications`, `Permissions`, `PushNotifications`, `Sensors`,
-`Screen`, `Share`, `Sms`, `Timers`, `TimerHandle`, `Toast` (`ToastType`,
-`ToastPosition`), `Accessibility`, and `Vibration`.
+`Accessibility`, `Alert`, `AlertButton`, `BackgroundTasks`, `Caches`,
+`Clipboard`, `DeviceInfo`, `DeviceStatus`, `Files`, `Haptics`, `Keyboard`,
+`Linking`, `Permissions`, `Screen`, `Share`, `TextScale`, `Timers`,
+`TimerHandle`, `Vibration`, and `ViewRef`.
 
-See [platform capabilities](/native/capabilities/) and
-[files and media](/native/files-and-media/) for permissions, result values,
-lifecycle limits and examples.
+### Plugin namespaces
+
+These APIs left the core in PAM Native 1.46 and ship in official plugins
+(the old `Pam\Native\…` aliases were removed in 1.54):
+
+| Namespace | Main types | Package |
+| --- | --- | --- |
+| `Pam\Native\Notifications` | `Notifications`, `PushNotifications`, `PushMessage`, `PushToken`, `PushProvider`, `PushEventType`, `NotificationImportance` | `pushinbr/pam-native-notifications` |
+| `Pam\Native\Location` | `Location`, `LocationPosition`, `LocationError`, `LocationServicesResult` | `pushinbr/pam-native-location` |
+| `Pam\Native\Sensors` | `Sensors`, `SensorReading`, `SensorType` | `pushinbr/pam-native-sensors` |
+| `Pam\Native\Contacts` | `Contacts`, `Contact`, `Sms` | `pushinbr/pam-native-contacts` |
+| `Pam\Native\Audio` | `AudioRecorder`, `AudioRecording`, `AudioRecordingProgress`, `AudioPlayer` | `pushinbr/pam-native-audio` |
+| `Pam\Native\Media` | `MediaCapture`, `CaptureType`, `MediaLibrary`, `MediaAsset`, `MediaAssetPage`, `MediaAlbum`, `ViewCapture` | `pushinbr/pam-native-media` |
+| `Pam\Native\MediaEditor` | `ImageEditor`, `ImageCropRatio`, `ImageFilterType`, `ImageTextLayerStyle` | `pushinbr/pam-native-media-editor` |
+| `Pam\Native\ShareExtension` | `IncomingShares`, `IncomingShare` | `pushinbr/pam-native-share-extension` |
+| `Pam\Native\Toast` | `Toast` | `pushinbr/pam-native-toast` |
+| `Pam\Native\Auth` | `AuthVault`, `Biometrics`, `Pkce` | `pushinbr/pam-native-auth` |
+
+Guides: [platform capabilities](../capabilities/), [permissions](../permissions/),
+[storage](../storage/), [files and media](../files-and-media/),
+[notifications](../notifications/), and
+[location and sensors](../location-and-sensors/).
 
 ## Navigation and routing
 
@@ -122,35 +146,52 @@ lifecycle limits and examples.
 | Shared elements | `SharedTransitionStyle`, `SharedTransitionEasing`, `SharedTransitionResizeMode` |
 | `Routing` facade | `Navigation`, `Route`, `RouteDefinition`, `RouteName`, `RoutePreset`, `RouteTarget`, `RouteModule`, `RouteRegistrar`, `RouteCodeGenerator`, `ScreenFactory`, `TabRegistrar`, `TopTabRegistrar`, `DrawerRegistrar` |
 
-See the [navigation guide](/native/navigation/) for stacks, tabs, drawers,
+See the [navigation guide](../navigation/) for stacks, tabs, drawers,
 deep links, predictive back and shared elements.
 
 ## Data, forms and synchronization
 
-| Namespace | Public types |
-| --- | --- |
-| `Database` | `SQLite` |
-| `Storage` | `Storage` |
-| `Http` | `Http`, `HttpResponse` |
-| `Forms` | `NativeForm`, `FormStatus`, `ValidationRule`, `Required`, `Email`, `MinLength`, `MaxLength`, `Matches` |
-| `Store` | `Store`, `Stores`, `StoreManager`, `StoreSelector`, `StoreChange`, `StoreChangeKind`, `StoreMiddleware`, `ActionPolicy`, `Computed`, `StoreDevTools`, `StorePersistence`, `StatePersistence`, `EncryptedStatePersistence`, `StoreMigration`, `StoreReplica` |
-| `Sync` | `OfflineMutationQueue`, `Mutation`, `MutationStatus` |
-| Crypto | `Crypto` (Ed25519 verify, AES-256-GCM on every runtime), `CryptoBackend`, `CryptoUnavailableException` ([guide](/native/platform-runtime/#crypto-without-ext-sodium-and-ext-openssl)) |
+| Namespace | Public types | Guide |
+| --- | --- | --- |
+| `Database` | `SQLite` | [SQLite database](../database/) |
+| `Storage` | `Storage`, `SecureStorage`, `StorageBudget` | [Storage](../storage/) |
+| `Http` | `Http`, `HttpResponse`, `HttpClient`, `Request`, `Response`, `PendingResponse`, `HttpError`, `MultipartRequest`, `HttpTransfer`, `TransferProgress`, `OutboundTraceContext` | [HTTP networking](../networking/) |
+| `Async` | `Promise`, `Thenable`, `PromiseState` | [HTTP networking](../networking/#an-api-client) |
+| `Composables` | `Resource`, `NetworkState`, `SafeAreaInsets`, `ColorScheme`, `WindowDimensions`, `KeyboardState`, `AppStateRef`, `LocaleState`, `TimezoneState`, `FontScale`, `FormFactor` (returned by `useResource()`, `useNetwork()`, `useSafeAreaInsets()`, …) | [State and lifecycle](../state-and-lifecycle/) |
+| `Cache` | `BoundedStore`, `CachePersistence`, `StoragePersistence`, `MemoryPersistence`, `CallbackPersistence`, `IdLedger` | [Storage](../storage/) |
+| `Events` | `EventBus`, `Observable`, `Subscription` | [State and lifecycle](../state-and-lifecycle/) |
+| `I18n`, `Support` | `I18n`; `Format`, `Text`, `DateStyle`, `RelativeTimeStyle`, `ProgressiveListWindow` | — |
+| `Testing` | `Harness`, `Mounted`, `RouteTester` | [Testing](../../packages/native-testing/) |
+| `Forms` | `NativeForm`, `FormStatus`, `ValidationRule`; attributes `Required`, `Email`, `MinLength`, `MaxLength`, `Matches` | [Forms](../forms/) |
+| `Store` | `Store`, `Stores`, `StoreManager`, `StoreSelector`, `StoreChange`, `StoreChangeKind`, `StoreMiddleware`, `ActionPolicy`, `StoreDevTools`, `StorePersistence`, `StatePersistence`, `EncryptedStatePersistence`, `StoreMigration`, `StoreReplica` | [Global store](../global-store/) |
+| `Signals` | `Signal`, `Signals`, `ComputedSignal`, `ReadableSignal`, `Watcher`, `EffectScope`, `ReactiveEffect`, `ReactiveScope`, `ReactiveSource`, `ReactiveObserver` | [State and lifecycle](../state-and-lifecycle/) |
+| `LocalFirst` | `LocalStore`, `LocalRecord`, `ConflictPolicy`, `EncryptedJournal` | [Offline Sync](../../packages/native-sync/) |
+| `Sync` | `OfflineMutationQueue`, `Mutation`, `MutationStatus` | [Offline Sync](../../packages/native-sync/) |
+| `Update` | `SignedUpdateManifest`, `UpdateChannel`, `UpdateDecision`, `UpdateDecisionStatus`, `UpdateActivationStatus`, `UpdateSlotManager`, `UpdateVerifier` | [OTA updates](../ota-updates/) |
+| `Pam\Native` | `Crypto` (Ed25519 verify, AES-256-GCM on every runtime), `CryptoBackend`, `CryptoUnavailableException` | [Platform runtime](../platform-runtime/#crypto-without-ext-sodium-and-ext-openssl) |
+
+## Visual DOM and styling
+
+| Namespace | Public types | Guide |
+| --- | --- | --- |
+| `Dom` | `Document`, `Element`, `ElementCollection`, `Selector`, `ClassList`, `StyleDeclaration`, `MutationObserver`, `MutationRecord`, `DocumentSnapshot` | [Visual DOM](../visual-dom/) |
+| `Style` | `StyleScope`, `StyleVariables`, `StylePropertyCatalog`, `StylePropertyDefinition`, `StyleInteractionState`, `StyleQueryFeature`, `StyleQueryKind`, `StyleQueryOperator`, `StyleQueryValueKind`, `StyleValueUnit`, `StyleExpressionKind`, `StyleInvalidationKind`, `StyleRenderCost`, `StyleCompatibility` | [Styling](../styling/) |
 
 ## Scheduling, bridge and extension APIs
 
-| Namespace | Public types |
-| --- | --- |
-| `Scheduling` | `Scheduler`, `ScheduledTask`, `TaskPriority`, `CancellationToken`, `TaskCancelledException` |
-| `Jobs` | `BackgroundJobs` |
-| `Modules` | `NativeModules`, `NativeModuleTransport`, `NativeModuleResult` |
-| `Bridge` | `IdlCompiler`, `IdlArtifacts`, `IdlType` |
-| `Plugin` | `PluginProvider`, `PluginManager`, `PluginException` |
-| `Canvas` | `CanvasCommandKind` |
-| `Worklets` | `Worklet`, `WorkletOpcode`, `WorkletTarget` |
-| `ServerDriven` | `ServerDrivenUi`, `ServerNodeKind` |
-| `Diagnostics` | `Profiler`, `ProfileSpan` |
-| `Tooling` | `PamFormatter` |
+| Namespace | Public types | Guide |
+| --- | --- | --- |
+| `Scheduling` | `Scheduler`, `ScheduledTask`, `TaskGroup`, `TaskPriority`, `Deferred`, `AsyncStream`, `CancellationToken`, `TaskCancelledException`, `DeadlineExceededException`, `BackpressureException` | [Platform runtime](../platform-runtime/) |
+| `Jobs` | `BackgroundJobs` | [Platform runtime](../platform-runtime/) |
+| `Modules` | `NativeModules`, `NativeModuleTransport`, `NativeModuleResult`, `NativeModuleException` | [Writing plugins](../plugins/#native-modules) |
+| `Bridge` | `IdlCompiler`, `IdlArtifacts`, `IdlType` | [Platform runtime](../platform-runtime/) |
+| `Plugin` | `PluginProvider`, `PluginManager`, `PluginRegistry`, `RegistryEntry`, `TrustTier`, `PluginException` | [Writing plugins](../plugins/) |
+| `Canvas` | `CanvasCommandKind` | [Platform runtime](../platform-runtime/) |
+| `Worklets` | `Worklet`, `WorkletOpcode`, `WorkletTarget` | [Platform runtime](../platform-runtime/) |
+| `ServerDriven` | `ServerDrivenUi`, `ServerNodeKind` | [Platform runtime](../platform-runtime/) |
+| `HotReload` | `HotReloadCoordinator`, `StateSnapshot` | [Hot reload](../hot-reload/) |
+| `Diagnostics` | `Profiler`, `ProfileSpan`, `ReplayTimeline` | [DevTools](../devtools/) |
+| `Tooling` | `PamFormatter` | [Editor setup](../editor-tooling/) |
 
 ## Internal namespace
 
@@ -161,7 +202,7 @@ runtime supervision. Do not couple application code to `Runtime`,
 `TemplateRenderer`, `PamPhpCompiler`, `PamPhpComponent`, `PamPhpRegistry`,
 `PamPhpPreloader`, `EncodedNode`, `EncodedSubtree`, `CompiledTemplateNode`,
 `CompiledComponentView`, `DependencyTracker`, `ComponentLifecycle`,
-`ScopedStyleCompiler`, `TemplateExpression`, or `SubtreeCacheCandidate`.
+`ScopedStyleCompiler`, or `TemplateExpression`.
 
 Their presence in Composer autoloading is not a stability promise. Public
 application contracts live outside `Internal` and follow the Native protocol

@@ -1,160 +1,555 @@
 ---
-title: Performance and memoization
-description: How PAM Native re-renders only what changed, keeps list and loop identity stable, compiles components at build time and starts fast.
+title: Performance
+description: Keep PAM Native apps fast and frugal with windowed lists, sized media, work that stops when it is hidden, native-thread motion, and on-device measurement.
 ---
 
-PAM Native 1.2 through 1.14 rebuilt the render pipeline around one rule: a
-change re-renders the components it touches and nothing else. Most apps get
-this for free. This page explains the rules so you can keep a screen at 60 fps
-and know what to do when one does not.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Component memoization
+A PAM Native app keeps its PHP runtime alive, reconciles the interface in Rust,
+and renders real Android Views and UIKit controls. Scrolling, animation, text
+editing, image decoding, and media playback run natively without calling PHP
+on every frame. Most of the time, a slow or battery-hungry app is caused by
+application code: lists that mount every row, images that load full-size
+originals, or timers and requests that keep running on a screen nobody is
+looking at.
 
-Memoization is on by default. A component is reused (its previous element
-subtree and encoded bytes are kept) when all of these are unchanged since its
-last render:
+This page covers the rules that keep an app lean and how to check them on a
+real device. The rules are simple:
 
-- its own properties: public, protected and private; arrays compared by
-  value, plain objects two levels deep, components and closures by identity;
-- its props and slots;
-- the tracked state, stores and signals it read;
-- the providers it injected;
+- **Render only what is visible.** Use windowed lists and grids for collections.
+- **Size every image and video for its view.** Never decode a 4000 px original
+  for a 64 pt avatar.
+- **Stop work that cannot be seen.** Timers, polling, players, and
+  subscriptions pause when the screen is covered or the app goes to the
+  background, and end when the component unmounts.
+- **Keep per-frame work native.** Animate with keyframes or worklets, not with
+  PHP timers.
+- **Measure on a device**, with a release-optimized build, before you ship.
 
-and no template event handler ran on it. A press, double tap, press-in/out,
-input change, image, media, modal or sheet event marks only the component that
-owns the handler (since 1.14.0), so tapping a row re-renders that row.
+## Lists and grids
 
-Writes made from module-result or timer callbacks are detected before the next
-render: assigning `$this->progress` inside an `AudioPlayer` or HTTP callback
-re-renders only that component and its ancestors.
+Never build a long collection with a `Column` and a `foreach`. Every row would
+be built, laid out, and mounted, even the ones thousands of points below the
+screen. Use the recycled list components instead:
 
-```php
-final class ChatListItem extends Component
+| Component | Use it for |
+| --- | --- |
+| `FlatList` | Plain text rows with a fixed row height. |
+| `VirtualizedList` | Rich or mixed rows (cards, media, rows with components). |
+| `VirtualGrid` | Multi-column cells with the same recycled contract. |
+| `SectionList` | Sectioned text rows. |
+
+`VirtualizedList::of()` is the data-driven form, similar to React Native's
+`data` + `renderItem` + `keyExtractor`. The row closure runs only for rows
+inside the window (plus a margin), never for the whole collection up front:
+
+```php title="src/Screens/FeedScreen.php"
+use Pam\Native\UI\VirtualizedList;
+
+$list = VirtualizedList::of(
+    $this->posts,
+    fn (array $post, int $index) => PostRow::make($post),
+    key: fn (array $post) => $post['id'],
+)
+    ->estimatedRowHeight(320)
+    ->windowSize(5)
+    ->prefetch(4)
+    ->onEndReached(fn () => $this->loadNextPage());
+```
+
+- **Stable keys.** Keys default to the item's `key` or `id`, then its index.
+  Pass `key:` when neither exists, and never use the index for data that can be
+  reordered or prepended.
+- **`windowSize($size)`** mounts the rows within `($size - 1) / 2` screens above
+  and below the visible ones. Rows outside the window become placeholders with
+  their last measured height, and their components unmount. Small values such
+  as `5` suit tall media rows. Without `windowSize`, vertical lists of more
+  than 96 rows are windowed automatically.
+- **`estimatedRowHeight()`** is the placeholder height before a row was ever
+  shown. An explicit cell height always wins, so give media rows a real height.
+- **`prefetch()`** is clamped to 1–32 rows.
+
+See [Scroll and lists](../components/scroll-and-lists/) for every list option,
+pull-to-refresh, and scroll restoration.
+
+:::tip
+Rows that leave the window lose their local component state, as in React
+Native. Keep anything the user typed or toggled in the screen component or a
+[store](../global-store/), not in the row.
+:::
+
+## Images
+
+The native image pipeline deduplicates requests, decodes off the UI thread,
+downsamples to a target size, and keeps bounded memory and disk caches. Give it
+the information it needs:
+
+```php title="src/Components/PostRow.php"
+use Pam\Native\ImageFit;
+use Pam\Native\MediaCachePolicy;
+use Pam\Native\MediaPriority;
+use Pam\Native\Style;
+use Pam\Native\UI\Image;
+
+$thumbnail = Image::make($post['imageUrl'])
+    ->fit(ImageFit::Cover)
+    ->resize(720, 405)
+    ->sourceSet("{$post['imageUrl']} 1x, {$post['image2xUrl']} 2x")
+    ->cache(MediaCachePolicy::StaleWhileRevalidate)
+    ->cacheKey("post:{$post['id']}:v1")
+    ->priority(MediaPriority::Visible)
+    ->style(new Style(widthPercent: 100, height: 203));
+```
+
+- **`resize($width, $height)`** decodes at the target size instead of the
+  source size. This is the biggest memory win for photos and avatars.
+- **Ask your server for the right size.** `resize()` saves memory; only a
+  smaller URL saves network and disk. Use `sourceSet()` for density variants.
+- **A fixed height** (or `aspectRatio`) keeps rows from jumping as images load.
+- **`priority()`** tells the pipeline which requests matter: `Visible` for
+  on-screen content, `Prefetch` or `Background` for warming the cache.
+- **Animated GIF/WebP** belongs inside a `VirtualizedList` so only visible
+  rows animate. Prefer animated WebP, which is usually smaller.
+
+Cache policies, offline pinning, and cache usage reporting are covered in
+[Images and cache](../components/images-and-cache/).
+
+## Video and audio
+
+`MediaPlayer` already releases resources you cannot see:
+
+- A player whose route is covered by a full-screen route, or whose tab is
+  inactive, releases its decoder and recreates it at the same position when
+  the route is visible again. Call `keepAliveWhenCovered()` only for audio that
+  must continue under another screen.
+- The host pauses active media with the application lifecycle and only resumes
+  what was playing.
+- On Android, a playing player keeps the screen on and releases that hold as
+  soon as it pauses, ends, fails, or is hidden.
+
+For feeds and vertical pagers, let the list decide which player runs:
+
+```php title="src/Components/ClipRow.php"
+use Pam\Native\MediaType;
+use Pam\Native\UI\MediaPlayer;
+
+$player = MediaPlayer::make($clip['url'], MediaType::Video)
+    ->thumbnail($clip['posterUrl'])
+    ->muted()
+    ->loop()
+    ->autoPlayWhenVisible(0.6, group: 'feed')
+    // Release the decoder for cells far from the current page.
+    ->idleSurface(!$isNearCurrentPage);
+```
+
+- **`autoPlayWhenVisible($fraction, $group)`** plays only while the given
+  fraction of the player is visible; players in the same group inside one list
+  play one at a time. This is implemented by the Android renderer; on other
+  renderers keep your own visibility gate.
+- **`idleSurface()`** releases the player, decoder, and network work while
+  keeping the view and its poster mounted, so a neighbouring cell can play
+  again without building a new video view.
+- **`downloadWhilePlaying()`** reads the file twice (stream and cache copy).
+  Use it only when caching the whole file is worth it.
+
+See [Video and audio](../components/video-and-audio/).
+
+## Stop work that cannot be seen
+
+Anything that repeats (polling, countdowns, refresh loops, sensor or socket
+listeners) must stop when its screen is covered, when the app goes to the
+background, and when the component unmounts. PAM gives you hooks for each of
+these, and most of them clean up automatically.
+
+### Component timers
+
+`$this->timers()` returns timers owned by the component. They are cancelled on
+unmount, and by default they **suspend in the background** and re-arm when the
+app returns:
+
+```php title="src/Components/Countdown.php"
+use Pam\Native\Attributes\State;
+use Pam\Native\Component;
+use Pam\Native\System\TimerBackgroundPolicy;
+
+final class Countdown extends Component
 {
-    public array $chat = [];       // compared by value: an unchanged row is reused
-    private bool $pressed = false;
+    #[State]
+    public int $seconds = 60;
 
-    public function open(): void   // template handler: marks only this row
+    public function setup(): void
     {
-        $this->pressed = true;
+        $this->timers()->every(1_000, function ($timer): void {
+            if (--$this->seconds <= 0) {
+                $timer->cancel();
+            }
+        });
+
+        // A one-off timeout that should never fire after the app was backgrounded.
+        $this->timers()->timeout(
+            30_000,
+            fn () => $this->expire(),
+            background: TimerBackgroundPolicy::Cancel,
+        );
+    }
+
+    private function expire(): void
+    {
+        $this->seconds = 0;
     }
 }
 ```
 
-What still re-renders the whole tree: element closures that are not template
-handlers, `App::onBack()` handlers, app-state and memory-pressure handlers,
-theme and window-metric changes.
-
-### When a component reads something PAM cannot see
-
-| Situation | Use |
+| `TimerBackgroundPolicy` | Behavior in the background |
 | --- | --- |
-| The template reads a mutable service or static registry | `#[AlwaysRender]` on the class (`Pam\Native\Attributes\AlwaysRender`) |
-| A service changed and you know which component shows it | `$this->markForRender()` inside that component |
-| Fine-grained control over prop changes | `shouldUpdate(ComponentChanges $changes): bool` |
-| Debugging a suspected memoization bug | `App::memoization(false)` restores whole-tree re-renders |
+| `Suspend` (default) | Stops the native timer and re-arms it on return. A timeout keeps its remaining delay; an interval restarts a full period. |
+| `Cancel` | Cancels the timer for good. |
+| `Continue` | Keeps running. Use it only for work that must finish in the background. |
 
-```php
-use Pam\Native\Attributes\AlwaysRender;
+Intervals must be at least 16 ms. `$this->timers()` also provides
+`debounce()` and `throttle()`, which are released on unmount as well.
+`Pam\Native\System\Timers` remains available for work that is not tied to a
+component, but you must cancel those timers yourself.
 
-#[AlwaysRender]
-final class ConnectionBadge extends Component
+### Screen focus
+
+A screen stays mounted while another screen is pushed on top of it, and tabs
+stay mounted while they are inactive. Use `onFocus()` and `onBlur()` inside
+`setup()` to run work only while the screen is visible:
+
+```php title="src/Screens/InboxScreen.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Screens;
+
+use Pam\Native\Attributes\State;
+use Pam\Native\Component;
+use Pam\Native\Http\Http;
+use Pam\Native\Http\HttpResponse;
+use Pam\Native\Renderable;
+use Pam\Native\System\ComponentTimer;
+use Pam\Native\UI\Screen;
+use Pam\Native\UI\Text;
+use Pam\Native\UI\VirtualizedList;
+
+use function Pam\Native\onBlur;
+use function Pam\Native\onFocus;
+
+final class InboxScreen extends Component
 {
-    // Reads RealtimeClient::state() on every render.
+    #[State]
+    public array $messages = [];
+
+    private ?ComponentTimer $poll = null;
+
+    public function setup(): void
+    {
+        onFocus(function (): void {
+            $this->refresh();
+            $this->poll = $this->timers()->every(30_000, fn () => $this->refresh());
+        });
+
+        onBlur(function (): void {
+            $this->poll?->cancel();
+        });
+    }
+
+    private function refresh(): void
+    {
+        Http::get('https://api.example.com/messages', function (HttpResponse $response): void {
+            if ($response->successful()) {
+                $this->messages = json_decode($response->body, true)['data'] ?? [];
+            }
+        });
+    }
+
+    public function render(): Renderable
+    {
+        return Screen::make(
+            VirtualizedList::of(
+                $this->messages,
+                fn (array $message) => Text::make($message['subject']),
+            )->estimatedRowHeight(56),
+        );
+    }
 }
 ```
 
-`App::memoization(false)` is a diagnostic switch, not a production setting.
+`onFocus()` runs each time the screen becomes visible (after its first mount),
+and `onBlur()` runs each time it is covered or left, and on unmount while
+focused. A component that is not under a route counts as focused while it is
+mounted. Classes that prefer methods can implement
+`Pam\Native\Navigation\NavigationLifecycleAware` (with the
+`InteractsWithNavigationLifecycle` trait) and override `navigationFocused()`
+and `navigationBlurred()`.
 
-## Identity: keys, loops and conditionals
+### Foreground and background
 
-Native views keep their state (focus, IME, scroll offset, playing media) only
-while their identity is stable.
+Every component receives `paused()` when the app leaves the foreground and
+`resumed()` when it returns. Use them to flush drafts or stop work that is not
+a component timer:
 
-- **Loops:** `p-for` children are identified by `p-key`, or by `:key`/`key` on
-  the loop child (1.11.1+). The component instance, its state and the native
-  view follow the item across reorders, inserts and removals. Duplicate keys
-  are reported. Unkeyed loops with more than one item log a one-time
-  development warning and fall back to one identity per index.
-- **Conditionals:** unkeyed siblings are identified by their static template
-  position, not by their output index (1.11.0+). A false `p-if`, the inactive
-  branch of `p-if`/`p-else`, an empty `p-for` and `null`/`false` children of
-  the Element API leave a hole, so the siblings after them keep their
-  identity. A `VirtualizedList` or `TextInput` after a conditional banner is no
-  longer remounted when the banner appears.
-- **PHP builders:** `Element::key()` gives a node an explicit identity.
-
-```html
-<VirtualizedList estimatedRowHeight="72">
-    <ChatListItem p-for="$chat in $chats" :key="$chat['id']" :chat="$chat" />
-</VirtualizedList>
+```php title="src/Components/Editor.php"
+public function paused(): void
+{
+    $this->autosave->flush();
+}
 ```
 
-Upgrading to 1.11 gives unkeyed template nodes new identities once (one
-remount on the first frame).
+For app-wide work, subscribe to state changes and keep the subscription owned
+by a component so it is released on unmount:
 
-## Rendering pipeline
+```php title="src/Components/LiveStatus.php"
+use Pam\Native\App;
+use Pam\Native\AppState;
+use Pam\Native\Events\Subscription;
 
-- **Templates** are planned once per node: directives, attribute
-  classification, events and slots. Resolved styles are cached per node, sheet
-  environment, class list, ancestor chain and inherited styles.
-- **Expressions** compile to plain PHP closures with the same grammar,
-  evaluation order and diagnostics as the reference evaluator.
-- **Encoder:** memoized subtrees are reused with their callbacks and encoded
-  bytes; unchanged node objects are skipped in patches; when the tree is
-  identical nothing is encoded or committed.
-- **Events and module results** are drained in batches and rendered once per
-  batch (12 ms budget), and interactive input (press, change, back, submit)
-  has its own priority lane ahead of module results and scroll traffic.
-- **Navigation:** screens below the top of a stack, and outgoing screens
-  during a transition, are frozen: their last element is reused and their
-  components stay mounted until they become the top again.
+public function setup(): void
+{
+    $id = App::onStateChange(function (AppState $state): void {
+        $state === AppState::Active ? $this->connect() : $this->disconnect();
+    });
 
-Measured on Zé Chat's inbox (Galaxy S10, release build, 1.13.3 → 1.14.0): one
-inbox row render + encode went from 1.79 ms to 0.44 ms and the first inbox
-render (12 rows) from 43.4 ms to 13.1 ms.
-
-## Startup
-
-| Release | What changed | Zé Chat effect |
-| --- | --- | --- |
-| 1.2.2 | Bundle installation and OTA resolution off the main thread; OPcache with a file cache under the app state directory | No ANR on first launch |
-| 1.13.0 | Component discovery reuses cached classes and templates keyed by an xxh128 of the source, `src/app.css` and every imported stylesheet; templates decode lazily | Discovery 590 ms → 16 ms per cold start |
-| 1.13.0 | An unchanged dimensions event keeps the `WindowMetrics` instance | No full re-render right after boot |
-| 1.14.0 | **Prebuilt components**: `pam-native build` and update bundles compile every component on the host into `pam-prebuilt/components`, validated by source and stylesheet fingerprints | First launch after install: discovery 2,066 ms → 28–38 ms, process start to first commit 3,396 ms → ~1,750 ms |
-| 1.14.0 | Android copies the bundle from `assets/pam-files.txt` in parallel and verifies SHA-256 while streaming | `bundleInstallMs` logged in debug/benchmark builds |
-
-Prebuilt components need no configuration: release builds and OTA bundles
-compile nothing at boot, and an edited component during hot reload still
-compiles into the writable cache.
-
-Measure cold starts on the installable release-optimized variant:
-
-```json
-{ "android": { "benchmarkApplicationIdSuffix": ".perf" } }
+    $this->own(Subscription::from(fn () => App::offStateChange($id)));
+}
 ```
+
+`AppState::Inactive` means system UI (a permission prompt, a picker, a share
+sheet) is covering the still-visible app; components also receive
+`inactive()` and `activated()` for that case.
+
+:::caution
+Never start a repeating `Timers::every()`, an open socket, or a sensor listener
+without a matching stop. Prefer `$this->timers()` and `$this->own()`: they make
+the stop automatic.
+:::
+
+## Memory pressure
+
+When the system runs low on memory, the host reports it. Release what you can
+rebuild:
+
+```php title="index.php"
+use Pam\Native\App;
+use Pam\Native\Cache\BoundedStore;
+use Pam\Native\MemoryPressure;
+
+$profiles = new BoundedStore('profiles', maxItems: 200, maxBytes: 512 * 1024);
+
+App::onMemoryPressure(function (MemoryPressure $level) use ($profiles): void {
+    $profiles->trim($level === MemoryPressure::Critical ? 0.0 : 0.5);
+});
+```
+
+`BoundedStore` evicts the least recently used entries by count and by size,
+so in-memory caches never grow without limit. Native image and media caches
+are bounded by the runtime; set `maxCacheSize()` on images and players to
+lower those limits for a single source.
+
+## Keep frames native
+
+PHP never runs per frame unless you make it. Two common mistakes bring it
+back: driving an animation from a timer, and sending scroll or gesture
+positions to PHP to move views.
+
+Use declarative keyframes, which run on the platform frame clock:
+
+```php title="src/Components/Toast.php"
+use Pam\Native\AnimationEasing;
+use Pam\Native\AnimationFillMode;
+use Pam\Native\AnimationKeyframe;
+use Pam\Native\UI\Animated;
+
+$toast = Animated::make(
+    $content,
+    [
+        new AnimationKeyframe(0, opacity: 0, translationY: 16),
+        new AnimationKeyframe(1, opacity: 1, translationY: 0),
+    ],
+    durationMs: 220,
+    easing: AnimationEasing::EaseOut,
+)->fillMode(AnimationFillMode::Forwards);
+```
+
+For values that follow a gesture or a scroll offset, use worklets: bounded
+numeric programs that run on `ValueAnimator` (Android) and `CADisplayLink`
+(iOS) without re-entering PHP between frames. See
+[Platform runtime](../platform-runtime/) and
+[Interaction and motion](../components/interaction-and-motion/).
+
+## Render less
+
+The runtime records which state each component reads and re-renders only the
+components that depend on what changed. A component that is dirty only because
+of a descendant does not run its own template again; it re-renders only the
+path to that descendant. You get the most out of this by:
+
+- **Keeping fast-changing state in small components.** Typing in a composer
+  component renders the composer, not the whole screen around it.
+- **Keeping `render()` pure.** No I/O, no `json_decode()` of large payloads,
+  no sorting of big arrays. Do that work once, when the data arrives.
+- **Using stable keys** in lists and `p-for` loops, so rows keep their
+  identity and native views.
+- **Returning `false` from `shouldUpdate()`** for components whose output does
+  not depend on a prop change.
+
+See [State and lifecycle](../state-and-lifecycle/) and
+[Component runtime](../component-runtime/).
+
+## Ship less
+
+Everything in your project directory and Composer `vendor` directory ends up
+in the app bundle unless it is excluded. A smaller bundle installs faster,
+extracts faster on first launch, and uses less storage:
+
+- **Install only the plugins you use.** Optional features (camera, maps,
+  payments, Bluetooth, and so on) live in separate `pam-native-*` plugins.
+  Each one you add brings native code, dependencies, and often permissions.
+  Remove what you no longer use with `pam composer remove`.
+- **Exclude files that do not run on the device** with a `.pamignore` file in
+  the project root. It is an exact list of project-relative files and
+  directories (no wildcards or negation):
+
+  ```text title=".pamignore"
+  docs/
+  tests/
+  design/
+  phpunit.xml
+  ```
+
+  Directories and files whose names start with a dot, and `node_modules`,
+  `target`, `dist`, and `build` directories, are always excluded.
+- **Package release builds without development dependencies**, for example by
+  running `pam composer install --no-dev` before `pam package`, and restoring
+  them afterwards.
+
+The staged application is limited to 10,000 files, 8 MiB per file, and
+128 MiB in total.
+
+## Measure on a device
+
+Debug builds include instrumentation and run unoptimized code. Measure
+performance with a release-optimized build on a physical device, ideally a
+mid-range one.
+
+### DevTools overlay
+
+During `pam dev`, toggle the on-device overlay from another terminal:
 
 ```bash
-pam native build --benchmark
+pam devtools
 ```
 
-The benchmark APK (R8, non-debuggable, baseline profile, signed with the local
-debug key) installs beside production and omits Firebase.
+It shows the smoothed frame rate, decode, mount, and commit times, rendered
+nodes, mutation batches, patch versus full commits, and native heap. Use it to
+find an expensive interaction, then confirm the fix with the tools below. See
+[DevTools](../devtools/).
 
-## Lists
+### Release-optimized builds
 
-Use recycled lists for anything that grows with data; see
-[Scroll and lists](/native/components/scroll-and-lists/). Cells are
-content-sized, scrolled-out cell views are pooled by kind and property set,
-image views are cleared before reuse, and prepending a page mounts no
-off-screen views while keeping the scroll anchor.
+<Tabs>
+<TabItem label="Android">
+
+```bash
+# Build an R8-optimized, non-debuggable APK signed with the debug key
+pam build --benchmark
+
+# Or build, install, and launch it on the connected device
+pam run --release
+```
+
+The APK is written to `dist/<name>-<version>-android-benchmark.apk`. It needs
+no release keystore, so you can install it next to your debug build when
+`android.benchmarkApplicationIdSuffix` is set in `pam-native.json`.
+
+</TabItem>
+<TabItem label="iOS">
+
+Profile a Release build with Xcode Instruments (Time Profiler, Allocations,
+Leaks, and Energy Log). Run `pam ios:prepare` to generate the Xcode host in
+`.pam-native/ios/App`, then open `PamNativeApp.xcodeproj` in Xcode and choose **Product → Profile**.
+
+</TabItem>
+</Tabs>
+
+### Android system counters
+
+With the release-optimized build running, use the standard Android tools.
+Replace `com.example.acme` with your `applicationId`:
+
+```bash
+# Frame times and janky frames since the last reset
+adb shell dumpsys gfxinfo com.example.acme reset
+# ...use the screen you are measuring for 10-20 seconds...
+adb shell dumpsys gfxinfo com.example.acme
+
+# Memory: total PSS, Java heap, native heap, graphics
+adb shell dumpsys meminfo com.example.acme
+
+# CPU use while the screen is idle (should be close to zero)
+adb shell top -n 1 | grep com.example.acme
+```
+
+Debug builds install as `<applicationId>.debug` unless you set
+`android.debugApplicationIdSuffix` or use Firebase Messaging in debug.
+
+Check these on every screen you ship:
+
+- **Idle CPU** is near zero when nothing moves. If not, something is polling or
+  animating while hidden.
+- **Memory returns** to its previous level after you open and close a heavy
+  screen a few times. Growth on every visit is a leak.
+- **Janky frames** stay low while you scroll the longest list at full speed.
+- **Background**: send the app to the background and check that CPU, network,
+  and audio stop unless a feature needs them.
+
+### Repeatable benchmarks
+
+```bash
+pam benchmark
+pam profile
+```
+
+`pam benchmark` runs the Android Macrobenchmark suite on the connected device.
+It installs a separate, minified benchmark target with its instrumentation
+APK, so it never measures the `.debug` process you may have open.
+`pam profile` generates an Android Baseline Profile, which lets ART compile
+your startup and critical paths ahead of time.
+
+For runtime evidence, `pam diagnostics` captures a redacted JSON snapshot from
+the running debug app: aggregate runtime metrics and a bounded timeline, without
+your app's messages or labels.
+
+:::caution[Compare like with like]
+Compare numbers only across the same device, build type, data, warm-up, and
+number of samples. Debug overlay numbers are for finding problems, not for
+performance claims.
+:::
 
 ## Checklist
 
-- Key every loop child (`:key` or `p-key`) with a stable id.
-- Keep `render()` pure; do network and disk work in services and callbacks.
-- Split large screens into small components whose props change rarely, so
-  memoization can skip them.
-- Mark components that read external mutable state with `#[AlwaysRender]` or
-  call `markForRender()`; do not disable memoization globally.
-- Measure on a release build (`--benchmark`), not a debug build.
+Before you ship a screen:
+
+- Collections use `FlatList`, `VirtualizedList`, `VirtualGrid`, or
+  `SectionList` with stable keys.
+- Every remote image has a target size (`resize()` or a sized URL) and a fixed
+  height or aspect ratio.
+- Timers come from `$this->timers()`; polling starts in `onFocus()` and stops
+  in `onBlur()`.
+- Listeners and subscriptions are owned (`$this->own()`) or stopped in
+  `unmount()`.
+- Players use `autoPlayWhenVisible()` or `idleSurface()` in lists.
+- Animations use `Animated` keyframes or worklets, not PHP timers.
+- Idle CPU is near zero and memory is stable on a release-optimized build.
+- Content never sits under the status bar, notch, or navigation bar; see
+  [Safe areas](../safe-areas/).
+
+## Next steps
+
+- [Scroll and lists](../components/scroll-and-lists/)
+- [Images and cache](../components/images-and-cache/)
+- [Platform runtime](../platform-runtime/)
+- [DevTools](../devtools/)
+- [Building and signing](../building-and-signing/)

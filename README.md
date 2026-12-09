@@ -6,11 +6,11 @@
 </picture>
 
 **The complete, honest technical record of the PAM platform.**<br>
-Architecture, APIs, tutorials, security boundaries, production operations, compatibility, and known limits for every official PAM product. Read it at **[push-in.github.io/pam-docs](https://push-in.github.io/pam-docs/introduction/)**.
+Architecture, APIs, tutorials, security boundaries, production operations, compatibility, and known limits for every official PAM product. Read it at **[pamphp.com](https://pamphp.com/introduction/)**.
 
-[![CI](https://img.shields.io/github/actions/workflow/status/push-in/pam-docs/pages.yml?branch=main&label=ci)](https://github.com/push-in/pam-docs/actions/workflows/pages.yml)
+[![Documentation health](https://img.shields.io/github/actions/workflow/status/push-in/pam-docs/docs-health.yml?branch=main&label=docs)](https://github.com/push-in/pam-docs/actions/workflows/docs-health.yml)
 
-[Read the docs](https://push-in.github.io/pam-docs/introduction/) · [Explore](#explore-the-platform) · [Local development](#local-development) · [Standard](#documentation-standard) · [Issues](https://github.com/push-in/pam-docs/issues)
+[Read the docs](https://pamphp.com/introduction/) · [Explore](#explore-the-platform) · [Local development](#local-development) · [Standard](#documentation-standard) · [Issues](https://github.com/push-in/pam-docs/issues)
 
 </div>
 
@@ -41,12 +41,12 @@ products built on top of that runtime—like packages around Node.js.
 
 | Area | What it covers |
 | --- | --- |
-| [Introduction](https://push-in.github.io/pam-docs/introduction/) | Why PAM exists and how the ecosystem fits together |
-| [Server runtime](https://push-in.github.io/pam-docs/runtime/how-pam-works/) | Persistent PHP, Tokio, Fibers, HTTP, async I/O and production |
-| [Laravel](https://push-in.github.io/pam-docs/laravel/overview/) | Long-lived Laravel, isolation, workers, observability and deployment |
-| [PAM Native](https://push-in.github.io/pam-docs/native/overview/) | Android/iOS, components, lifecycle, global store, media and native APIs |
-| [PAM Desktop](https://push-in.github.io/pam-docs/desktop/overview/) | Desktop host, capabilities, plugins, security and distribution |
-| [Packages](https://push-in.github.io/pam-docs/packages/overview/) | First-party Composer APIs and interoperability |
+| [Introduction](https://pamphp.com/introduction/) | Why PAM exists and how the ecosystem fits together |
+| [Server runtime](https://pamphp.com/runtime/how-pam-works/) | Persistent PHP, workers, Fibers, HTTP, async I/O and production |
+| [Laravel](https://pamphp.com/laravel/overview/) | Long-lived Laravel, isolation, workers, observability and deployment |
+| [PAM Native](https://pamphp.com/native/overview/) | Android/iOS, components, lifecycle, global store, media and native APIs |
+| [PAM Desktop](https://pamphp.com/desktop/overview/) | Desktop host, capabilities, plugins, security and distribution |
+| [Packages](https://pamphp.com/packages/overview/) | First-party Composer APIs and interoperability |
 
 <a id="source-repositories"></a>
 ## <picture><img src=".github/assets/icons/layers.svg" width="22" height="22" alt=""></picture> Source repositories
@@ -61,7 +61,7 @@ products built on top of that runtime—like packages around Node.js.
 Install PAM once, then use Composer through its bundled PHP runtime:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam composer require pushinbr/pam-native-auth
 ```
@@ -78,8 +78,10 @@ unsupported claims are not.
 <a id="local-development"></a>
 ## <picture><img src=".github/assets/icons/terminal.svg" width="22" height="22" alt=""></picture> Local development
 
+You need Node.js 22.12 or newer.
+
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -90,9 +92,25 @@ npm run validate
 ```
 
 Validation checks Astro content and types, builds the static site, verifies
-internal links, and runs the accessibility contract.
+internal links, and runs the accessibility and SEO contracts.
+
+`public/og-pam.png`, the link preview of every page, comes from
+`scripts/render-social-image.mjs`. Run `npm run render:social-image` after
+changing its text or the site's colors. It needs Chrome or Chromium
+(`CHROME_BIN` picks one; `CHROME_FLAGS=--no-sandbox` where Chrome's sandbox
+cannot start, as in containers).
 
 The site is built with Astro Starlight; content lives in `src/content/docs/`. The [`Documentation health`](.github/workflows/docs-health.yml) workflow runs `npm run validate` on every pull request and, weekly, also compares the docs with the latest PAM release (`npm run check:freshness`).
+
+<a id="evaluated-packages"></a>
+## Evaluated packages
+
+Runtime dependencies of the site, checked before they were added:
+
+| Package | Version | License | Evaluation |
+| --- | --- | --- | --- |
+| [`astro`](https://github.com/withastro/astro) | 7.4.14 (exact) | MIT | Upgraded from 7.1.3, which had six advisories up to 7.4.6, among them remote code execution through AVIF image optimization during the build (GHSA-26w7-cxv4-gfx2, fixed in 7.2.8). `npm audit fix` without `--force` took the high-severity transitive fixes: vite 8.4.2, sharp 0.35.6, svgo 4.1.0, devalue 6.0.4, fast-uri 3.1.9, js-yaml 4.3.3, smol-toml 1.9.1, source-map-js 1.3.0 and zod 4.6.7. Maintained by the Astro core team; about 13.6 million weekly downloads; 7.4.14 is from 2026-12-01, has no install scripts and no advisories in OSV; `npm audit` reports 0 vulnerabilities. `@astrojs/starlight` 0.41.4 accepts it (peer `astro ^7.0.2`). Checked on 2026-12-09. |
+| [`starlight-sidebar-topics`](https://github.com/HiDeoo/starlight-sidebar-topics) | 0.8.0 (exact, with `integrity` in the lock) | MIT | Maintained by HiDeoo, a Starlight maintainer; about 102,000 weekly downloads; 16 releases, the latest 0.9.0 from 2026-09; no install scripts; no advisories in OSV; its only dependency is `picomatch` `^4.0.3`. Checked on 2026-12-09. |
 
 <a id="documentation-standard"></a>
 ## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Documentation standard
@@ -108,15 +126,8 @@ Every significant capability should include:
 - executable evidence where the repository provides it.
 
 See the
-[documentation contribution guide](https://push-in.github.io/pam-docs/community/documentation/)
+[documentation contribution guide](https://pamphp.com/community/documentation/)
 for the complete publishing contract.
-
-<a id="docs"></a>
-## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Docs
-
-- [Introduction](https://push-in.github.io/pam-docs/introduction/)
-- [Documentation contribution guide](https://push-in.github.io/pam-docs/community/documentation/)
-- [Report an issue](https://github.com/push-in/pam-docs/issues)
 
 <a id="pam-ecosystem"></a>
 ## <picture><img src=".github/assets/icons/plug.svg" width="22" height="22" alt=""></picture> Part of the PAM ecosystem
@@ -128,10 +139,10 @@ for the complete publishing contract.
 
 PAM runs PHP natively on servers, desktops and phones. This repository is one piece of it.
 
-| [**PAM**](https://github.com/push-in/pam) | [**PAM Desktop**](https://github.com/push-in/pam-desktop) | [**PAM Native**](https://github.com/push-in/pam-native) | [**Ecosystem**](https://github.com/push-in/pam#ecosystem) |
+| [**PAM**](https://github.com/push-in/pam) | [**PAM Desktop**](https://github.com/push-in/pam-desktop) | [**PAM Native**](https://github.com/push-in/pam-native) | [**Ecosystem**](https://pamphp.com/ecosystem/) |
 | --- | --- | --- | --- |
 | the runtime and CLI | native desktop apps in PHP | native Android and iOS apps in PHP | every official package and plugin |
 
-<sub>Docs: [push-in.github.io/pam-docs](https://push-in.github.io/pam-docs/introduction/) · [Issues](https://github.com/push-in/pam-docs/issues)</sub>
+<sub>Docs: [pamphp.com](https://pamphp.com/introduction/) · [Issues](https://github.com/push-in/pam-docs/issues)</sub>
 
 <p align="center"><sub>No license file yet · Made in Brazil by Pushin</sub></p>

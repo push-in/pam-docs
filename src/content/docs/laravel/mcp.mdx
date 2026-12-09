@@ -1,72 +1,106 @@
 ---
-title: MCP automation
-description: Give AI and automation read-only PAM diagnostics while keeping deploy, rollback, and scale behind an explicit token.
+title: MCP Automation
+description: Give AI assistants and automation read-only access to PAM Laravel diagnostics over MCP, with deploy, rollback, and scale behind an explicit token.
 ---
 
-`pam artisan pam:mcp` exposes bounded Laravel and runtime operations over JSON-RPC using MCP
-protocol `2025-06-18`.
+`pam artisan pam:mcp` starts a [Model Context Protocol](https://modelcontextprotocol.io)
+server over stdio. It lets an AI assistant or automation read your
+application's health, metrics, production audit, and process state, and
+(only if you allow it) trigger deploys, rollbacks, and scaling.
 
-## Configure a client
+## Connecting a Client
 
-```json
+Register the server in your MCP client, run from the project root:
+
+```json title=".mcp.json"
 {
-  "mcpServers": {
-    "pam-laravel": {
-      "command": "pam",
-      "args": ["mcp"]
+    "mcpServers": {
+        "pam-laravel": {
+            "command": "pam",
+            "args": ["artisan", "pam:mcp"]
+        }
     }
-  }
 }
 ```
 
-Start the server directly to inspect startup errors:
+You can talk to it directly to check it starts:
 
 ```bash
-pam artisan pam:mcp
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | pam artisan pam:mcp
 ```
 
-The transport is stdio. Keep stdout reserved for protocol messages and route
-diagnostics to stderr.
+```json
+{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"pam-laravel","version":"dev"}}}
+```
 
-## Read-only by default
+The transport is newline-delimited JSON-RPC 2.0 on stdin and stdout.
 
-Read-only tools expose:
+## Tools
 
-- supervisor and application health;
-- bounded metrics;
-- production audit results; and
-- managed process state.
+| Tool | Kind | Returns |
+| --- | --- | --- |
+| `pam_health` | read-only | The same report as `pam:health` |
+| `pam_metrics` | read-only | The bounded metrics snapshot |
+| `pam_check_production` | read-only | Every `pam:check-production` result |
+| `pam_processes` | read-only | `pam:process status` rows |
+| `pam_deploy` | destructive | Triggers `deploy` on a [remote target](/laravel/cloud-and-forge/) |
+| `pam_rollback` | destructive | Triggers `rollback` on a PAM Cloud target |
+| `pam_scale` | destructive | Scales a process (`process`, `instances` 1..128) on PAM Cloud |
 
-Deploy, rollback, and scale are advertised so clients can understand the
-surface, but calls are disabled by default.
+Every result is returned both as text and as `structuredContent`.
 
-## Enable mutations deliberately
+:::note
+The MCP server runs in its own console process. `pam_health` and `pam_metrics`
+describe that process and the database it can reach, not your live HTTP
+workers. For live worker metrics, query `/__pam/metrics` or the admin
+`/metrics` endpoint.
+:::
 
-Both variables are required:
+## Enabling Mutations
+
+Destructive tools are always listed, but they refuse to run until you set both:
 
 ```dotenv
 PAM_MCP_ALLOW_MUTATIONS=true
 PAM_MCP_CONFIRMATION_TOKEN=a-long-random-value
 ```
 
-Every mutating call must include the exact confirmation value. A mutation
-without it is rejected.
+Each call must then pass the exact token:
 
-:::caution[Separate diagnostics from authority]
-Keep mutations disabled for editors, local assistants, and CI agents that only
-need diagnostics. When automation must deploy, give it an environment-specific
-token and the narrowest remote provider credentials possible.
+```json
+{
+    "jsonrpc": "2.0",
+    "id": 7,
+    "method": "tools/call",
+    "params": {
+        "name": "pam_scale",
+        "arguments": {
+            "target": "production",
+            "process": "queue",
+            "instances": 6,
+            "confirmation": "a-long-random-value"
+        }
+    }
+}
+```
+
+Without the setting, the call fails with:
+
+```text
+MCP mutations are disabled. Set PAM_MCP_ALLOW_MUTATIONS=true deliberately.
+```
+
+:::caution[Keep authority separate from diagnostics]
+Leave mutations disabled for editors and assistants that only need to read.
+When an automation must deploy, give it an environment-specific confirmation
+token and the narrowest Cloud or Forge credentials. The remote provider's own
+access control still applies on top of the MCP check.
 :::
 
-## Production checklist
+## Checklist
 
-- generate the confirmation token with a cryptographically secure source;
-- keep it out of repository files, prompts, logs, and process listings;
-- scope Cloud or Forge credentials to the intended environment;
-- require human review for destructive production actions;
-- record actor, target, operation, and result in the deployment audit trail;
-- bound metrics and logs returned to a client; and
-- rotate the token after suspected disclosure.
-
-MCP authorization does not replace the remote provider's own access control.
-Both layers must accept an operation.
+- Generate the confirmation token from a secure random source.
+- Keep it out of the repository, prompts, logs, and process lists.
+- Require human review for production rollbacks and scaling.
+- Record who triggered each operation and its result.
+- Rotate the token if it might have leaked.

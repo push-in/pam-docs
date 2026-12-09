@@ -1,0 +1,249 @@
+---
+title: Release Notes
+description: What changed in PAM 2.2.29, how PAM is versioned, and a summary of every 2.x release.
+---
+
+This page summarizes what shipped in each PAM runtime release. The current
+release is **PAM 2.2.29**, published on 2026-12-09. The complete, line-by-line
+history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
+in the runtime repository; this page highlights what matters when you build or
+operate an application.
+
+Check the version you have installed and whether a newer verified release is
+available:
+
+```bash
+pam --version
+pam self-update --check
+```
+
+:::tip
+Moving between releases? Read the [Upgrade Guide](/project/upgrade/) first. It
+lists every behaviour change you may need to act on.
+:::
+
+## Versioning Scheme
+
+PAM follows [Semantic Versioning](https://semver.org) since 1.0.0:
+
+- **Patch releases** (`2.2.26` → `2.2.27`) fix defects and harden defaults. When a
+  patch has to change behaviour for security reasons, the changelog marks the item
+  with **Behaviour change** and the [Upgrade Guide](/project/upgrade/) explains it.
+- **Minor releases** (`2.1` → `2.2`) add compatible features.
+- **Major releases** (`1.x` → `2.x`) may change public contracts.
+
+The runtime and the official Composer packages are versioned independently. For
+example, PAM 2.2.29 generates new projects against Nimbus `^0.8` and Arcano
+`^0.2.9`. Each package has its own changelog in its repository.
+
+### Support Policy
+
+Security fixes ship for the latest 2.2.x runtime release and for the latest minor
+of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See the
+[Security Policy](/community/security/) for details.
+
+| Component | Supported | Fixes ship in |
+| --- | --- | --- |
+| PAM runtime (`pam` binary, native extension, PHP runtime files) | latest 2.2.x | the next 2.2.x patch |
+| Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
+| Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
+| PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.29
+
+Released 2026-12-09. The runtime is a C core with the PHP Embed SAPI, and the
+Rust implementation is removed. The command line, `pam.json`, the PHP APIs and
+the HTTP behaviour are those of 2.2.28. The same runtime was briefly tagged
+3.0.0 on 2026-12-05; that tag is withdrawn and 2.2.29 replaces it.
+
+- New release archive layout: on Linux x86_64, `bin/pam` is a small front and
+  PHP is linked into `libexec/pam-engine`, without `lib/libphp.so`.
+  `bin/pam-run` and `bin/php` stay the entry points.
+- HTTP/3 in every archive, with OpenSSL 3.5 linked statically.
+- **Behaviour change:** h2c requests on the ingress are proxied to the worker
+  pool over HTTP/2 instead of being answered with `503`.
+- **Behaviour change:** without runner arguments, `pam test` runs the `test`
+  script of `composer.json` when the project declares one.
+- Fresh `pam init` projects pass their own `pam lint`, `pam test` and
+  `pam release --check`, and the `Next` line that `pam init` prints works as
+  printed.
+- A request with an invalid JSON body reaches the application, which answers
+  `422`, instead of ending in HTTP 500.
+- The bundled PAM Native SDK is 1.55.0, with the C engine.
+
+Read the [PAM 2.2.29 release record](/project/release-2-2-29/) for the
+measurements and the details.
+
+## PAM 2.2.28
+
+Released 2026-12-02, with runtime fixes found while documenting 2.2.27.
+
+- `pam build` bundles the PHP configuration and shared extensions of the PAM
+  that runs it, so a bundle of the `api` template passes Composer's platform
+  check.
+- `pam extensions` and `pam doctor` work inside a project directory.
+- `pam format` and `pam lint` check the project's own sources: `sources` in
+  `pam.json`, else the PSR-4 directories of `composer.json`.
+- `pam dev` stops its runtime on `SIGTERM` and `SIGHUP`, and `/ready` counts
+  task workers.
+- **Behaviour change:** a CORS preflight reaches the application unless
+  `corsOrigins` is configured, so middleware such as Nimbus `CorsMiddleware`
+  answers it.
+- `pam init` requires Nimbus `^0.8`, the lean core whose optional integrations
+  are separate `pushinbr/nimbus-*` packages.
+
+## PAM 2.2.27
+
+Released 2026-11-24. This release finishes the second part of the 2026-11-20
+security audit, adds a native PostgreSQL client, and makes Nimbus the default
+framework of the `api` and `web` templates.
+
+### Graceful Draining With `pam_draining()`
+
+Workers now tell PHP when they start draining: on `SIGTERM`, on reload, when a
+worker reaches `--max-requests`, or when a request is wedged. Readiness endpoints
+can answer `503` while in-flight requests finish, so a load balancer stops sending
+new traffic before the worker exits.
+
+```php title="index.php"
+<?php
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+Server::create(static function (Request $request, Response $response): void {
+    if ($request->path === '/ready') {
+        pam_draining()
+            ? $response->json(['ready' => false], 503)
+            : $response->json(['ready' => true]);
+
+        return;
+    }
+
+    $response->json(['hello' => 'world']);
+})->listen(8080);
+```
+
+Nimbus's `HealthEndpoints` already uses `pam_draining()` for `/ready`. New cluster
+tests prove that `SIGTERM` finishes an in-flight request and exits `0`, and that
+three reloads under load drop no request.
+
+### Native PostgreSQL Client
+
+A blocking PostgreSQL client now runs on the worker thread (`pam_pg_connect()`,
+`pam_pg_execute()`, `pam_pg_transaction()`, and related functions). It uses the
+extended protocol only, with bound parameters; prepares each statement once per
+session; converts text results like `pdo_pgsql`; supports SCRAM-SHA-256 and MD5;
+and speaks TLS through rustls with `sslmode` up to `verify-full`. Nimbus uses it
+when you opt in with `DB_DRIVER=pam-pg`. See [Database](/runtime/database/).
+
+### HTTP/2 Tuning
+
+Three new server options apply to cleartext HTTP/2 (h2c) and TLS ALPN `h2`
+connections:
+
+| Option | Default |
+| --- | --- |
+| `http2MaxConcurrentStreams` | `256` |
+| `http2StreamWindowBytes` | 1 MiB |
+| `http2ConnectionWindowBytes` | 4 MiB |
+
+### Security Hardening
+
+- A dispatch protocol error (an empty, duplicate, or unknown request id, or a
+  malformed resume payload) answers `500` instead of escaping the C boundary.
+  Only a real engine bailout (a fatal error, `memory_limit`, or `exit`) marks the
+  worker as failed and recycles it.
+- **Behaviour change:** request headers with `_` in their name no longer reach
+  `$_SERVER`, so `X-Forwarded_For` cannot overwrite the `HTTP_X_FORWARDED_FOR` a
+  proxy set. They remain in the request's header list.
+- **Behaviour change:** in server mode `display_errors` is off and `log_errors`
+  is on unless you set `exposeErrors`. `expose_php` defaults to off.
+- `maxConnections` bounds the connections one worker serves. The default is the
+  open-file limit minus 256 descriptors kept for PHP. Past the limit the worker
+  stops accepting until a connection closes.
+- The Fiber stack pool only reuses stacks whose guard page the kernel applied.
+  `PAM_FIBER_STACK_POOL_SCRUB=1` zeroes and releases pooled stacks.
+- Multipart bodies stop with `400` past PHP's `max_multipart_body_parts`.
+- The `Dockerfile` pins base images by digest and PHP by package version.
+- CI now runs `cargo deny`, `composer audit`, six fuzz targets, AddressSanitizer
+  and UndefinedBehaviorSanitizer integration tests on every pull request, CodeQL,
+  and a nightly RSS soak and Valgrind run.
+
+### Nimbus and Tooling
+
+- `pam init` requires `pushinbr/arcano` `^0.2.9` and `pushinbr/nimbus` `^0.7`.
+- `pam init --template api` writes `bootstrap/app.php`, which builds and returns
+  the `Nimbus\App` without listening, plus `bin/nimbus`. `index.php` and
+  `tests/TestCase.php` require the bootstrap, so `bin/nimbus tinker` opens a shell
+  over the same application.
+- The new `pushinbr/nimbus-rector` package ships the
+  `NimbusSetList::LARAVEL_TO_NIMBUS` Rector set for the mechanical part of a
+  Laravel to Nimbus port.
+- An official skeleton image, `ghcr.io/push-in/nimbus-skeleton` (amd64 and
+  arm64), is built on each release, together with a Helm chart in
+  `deploy/helm/nimbus` that includes probes, `preStop`, an HPA, and a PDB.
+
+## PAM 2.2.x Highlights
+
+The 2.2 line focused on raw HTTP throughput, zero-loss worker lifecycles,
+Swoole-style shared state, and security hardening. Earlier patch releases, newest
+first:
+
+| Version | Date | Highlights |
+| --- | --- | --- |
+| 2.2.26 | 2026-11-21 | First security-audit round: client IP from the rightmost untrusted `X-Forwarded-For` entry, CIDR `trustedProxies`, bounded request bodies (`maxInflightBodyBytes`), loopback-only `/metrics`, cross-site WebSocket upgrades refused. |
+| 2.2.25 | 2026-11-19 | Plain HTTP/1 is served on the PHP worker thread by default (`PAM_IO_THREADS=1..16` restores I/O threads); deadlines enforced by a watchdog thread. |
+| 2.2.24 | 2026-11-19 | `$_SERVER` and the response are built in C, pooled Fiber stacks (`PAM_FIBER_STACK_POOL`), and most routes skip the axum router. |
+| 2.2.23 | 2026-11-18 | PAM Native 1.53.9 and PAM Native UI 2.2 with app theme tokens; Product template on UI 2. |
+| 2.2.22 | 2026-11-18 | PAM Native 1.53.5; prebuilt, verified iOS PHP runtimes; macOS HTTPS uses `/etc/ssl/cert.pem`. |
+| 2.2.21 | 2026-11-17 | Android `armeabi-v7a` and `x86` runtimes, with 64-bit PHP integers. |
+| 2.2.19–2.2.20 | 2026-11-17 | PAM Native UI 2 in the `native-ui` template. |
+| 2.2.18 | 2026-11-11 | Apple TV (tvOS 15+) runtime builder. |
+| 2.2.17 | 2026-11-11 | Samsung Tizen and LG webOS targets; process-isolated PHPUnit tests under `pam test`. |
+| 2.2.16 | 2026-11-11 | Android TV target; `pam add target` and `pam remove target`. |
+| 2.2.15 | 2026-11-11 | Listener hand-off for reset-free reloads, post-boot prefork zygote, edge page cache, `Pam\Shared\Table`, and task workers (`--task-workers`). |
+| 2.2.14 | 2026-11-10 | Raw `HTTP/` status lines work on PHP 8.5; uploads always cleaned up; `--max-requests` is a ceiling. |
+| 2.2.13 | 2026-11-09 | Zero-loss recycling, `504` for wedged requests, streamed multipart uploads, graceful `SIGTERM`. |
+| 2.2.12 | 2026-11-09 | Clean-room Ubuntu fixes, `$ORIGIN` RUNPATH for bundled libraries, PAM Desktop 2 template, `date.timezone` from the system. |
+| 2.2.10–2.2.11 | 2026-11-08 | Prefork workers sharing one OPcache/JIT segment, least-connections balancing between siblings. |
+| 2.2.8–2.2.9 | 2026-10-28 | Full macOS extension set; verified Composer bootstrap; `pam -n` ignores php.ini. |
+| 2.2.7 | 2026-10-03 | Released PAM Native packages resolved by default. |
+| 2.2.5–2.2.6 | 2026-09-06 | Formatter and Composer validation gates in isolated child processes. |
+| 2.2.2–2.2.4 | 2026-08-26 | Loader isolation for Composer binaries; bounded cleanup after `pam dev`. |
+| 2.2.0 | 2026-08-25 | Stable PAM Native 1.x contracts; clean `pam init` + `pam dev` journeys become a mandatory release gate. |
+
+## PAM 2.1 and 2.0
+
+- **2.1.0** (2026-08-24) moves request bodies into workers without an extra copy
+  on HTTP/1 and HTTP/3, builds releases with fat LTO, and adds a profiling build
+  with reproducible PGO and optional BOLT.
+- **2.0.0** (2026-08-21) adds `pam support`, OTLP/HTTP span export with W3C
+  parent lineage, and ecosystem certification that runs every official package on
+  PHP 8.4 and 8.5 against both the newest and the lowest dependency graphs.
+  Patch releases up to 2.0.20 hardened the installer, Composer script isolation,
+  and the bundled timezone database, and added `pam production certify`.
+
+## Release Archive
+
+Detailed records of releases, with their evidence and artifacts:
+
+- [PAM 2.2.29](/project/release-2-2-29/)
+- [PAM 2.2.27](/project/release-2-2-27/)
+- [PAM 2.2.16](/project/release-2-2-16/)
+- [PAM 2.2.15](/project/release-2-2-15/)
+- [PAM 2.2.4](/project/release-2-2-4/)
+- [PAM 1.0.2](/project/release-1-0-2/)
+- [PAM 1.0.0](/project/release-1-0-0/)
+- [PAM 0.1.36](/project/release-0-1-36/)
+- [PAM 0.1.35](/project/release-0-1-35/)
+- [PAM 0.1.34](/project/release-0-1-34/)
+- [PAM 0.1.33](/project/release-0-1-33/)
+- [PAM 0.1.26](/project/release-0-1-26/)
+
+## Next Steps
+
+- [Upgrade Guide](/project/upgrade/)
+- [Installation](/getting-started/installation/)
+- [Project Status](/project/status/)

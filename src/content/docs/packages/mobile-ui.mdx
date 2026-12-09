@@ -1,126 +1,216 @@
 ---
 title: PAM Native UI
-description: Build polished Android and iOS interfaces in PHP with retained native Material 3 components, typed facades, themes and native directives.
+description: The component library of PAM Native, with 31 single-file components for Android and iOS bound to PHP state with p-model, typed props, NativeForm validation and theme tokens.
 ---
 
-PAM Native UI is the application-grade component system for PAM Native. It
-renders real Android views and UIKit controls—there is no WebView, JavaScript
-runtime or CSS engine between your PHP application and the platform.
+`pushinbr/pam-native-ui` is the component library of PAM Native. Its 31
+components are PAM single-file components (`.pam`) shipped inside the package.
+PAM Native discovers them from the plugin descriptor at boot and packs them into
+release builds. The package has no Android or iOS code of its own: the PAM
+Native renderer draws every component with its native views, so both platforms
+get the same behaviour.
 
-## Start here
+This page covers PAM Native UI 2. Every component, with its typed props,
+defaults, events and slots, is in the
+[component reference](/packages/native-ui-components/), which is generated from
+the component classes. Projects still on 1.x can follow the
+[upgrade guide](https://github.com/push-in/pam-native-ui/blob/main/UPGRADE.md):
+the 1.x binding styles never reached PHP, and 2.0 replaced them with `p-model`.
 
-PAM Native UI depends on both the PAM runtime and PAM Native. Install PAM first,
-verify it, create a native project, and add both Composer packages through PAM:
+## Install
+
+Start a new PAM Native project with the library wired in (PAM 2.2.20 or newer;
+run `pam self-update` first if `pam --version` is older):
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
-pam doctor
-pam init my-app --template native-ui --platform android
+pam init my-app --template native-ui   # starters: --starter auth|tabs|ecommerce|chat|showcase
 cd my-app
-pam composer require pushinbr/pam-native pushinbr/pam-native-ui
-pam doctor
-pam native dev
+pam mobile dev
 ```
 
-`pam composer` is the canonical package workflow. It preserves normal Composer
-semantics while ensuring commands run inside the PAM project environment.
+In an existing PAM Native project, add the package and the Instrument Sans font
+files it uses (SIL OFL 1.1; without them the components fall back to the system
+font):
 
-## Build a screen
-
-Author with declarative `p-*` tags:
-
-```xml
-<p-screen-scroll class="p-4 gap-4">
-    <p-app-bar title="Orders" />
-
-    <p-card class="p-4 gap-3">
-        <Text class="text-title-large">Ready to ship</Text>
-        <p-chip color="success">Paid</p-chip>
-        <p-btn @press="shipOrder">Ship order</p-btn>
-    </p-card>
-</p-screen-scroll>
+```bash
+pam composer require pushinbr/pam-native-ui
+mkdir -p assets/fonts && cp vendor/pushinbr/pam-native-ui/resources/fonts/*.ttf assets/fonts/
 ```
 
-Or compose the same native tree with typed PHP facades:
+PAM Native UI 2.2 requires PHP 8.5 and `pushinbr/pam-native` `^1.53.9`.
+
+## A Screen
 
 ```php
-use Pam\MobileUi\Component\Button;
-use Pam\MobileUi\Component\Card;
+<?php
 
-$content = Card::make()
-    ->class('p-4 gap-3')
-    ->child(
-        Button::make('Ship order')
-            ->onPress('shipOrder')
-            ->color('primary'),
-    );
+declare(strict_types=1);
+
+namespace App;
+
+use Pam\Native\Attributes\State;
+use Pam\Native\Component;
+
+final class SignIn extends Component
+{
+    #[State] public string $email = '';
+    #[State] public string $password = '';
+    #[State] public bool $remember = true;
+    #[State] public bool $sending = false;
+
+    public function submit(): void
+    {
+        $this->sending = true;
+        // $this->email, $this->password and $this->remember hold what is on screen.
+    }
+}
+?>
+
+<template>
+    <p-screen title="Welcome back" subtitle="Sign in to continue.">
+        <p-text-field p-model="$email" label="Email" type="email" required="true" />
+        <p-text-field p-model="$password" label="Password" type="password" required="true" @submit="submit" />
+        <p-switch p-model="$remember" label="Keep me signed in" />
+        <template #footer>
+            <p-btn label="Sign in" block="true" size="lg" :loading="$sending" @press="submit" />
+        </template>
+    </p-screen>
+</template>
 ```
 
-Templates are compiled once. The native targets receive resolved integers,
-floats, booleans and bounded payloads—not markup or style strings on every
-frame.
+`p-model` binds in both directions: typing updates `$email`, and assigning
+`$email` in PHP updates the field. Every input follows the same contract: the
+value arrives as `modelValue`, and changes come back as a `model` event, plus a
+`change` event that you can handle with `@change` or `on:change`.
 
-## Themes
+## Components
 
-Change semantic tokens instead of hard-coding platform colors:
-
-```php
-use Pam\MobileUi\Enum\ColorToken;
-use Pam\MobileUi\PamUI;
-use Pam\MobileUi\Theme\Color;
-use Pam\MobileUi\Theme\Themes;
-
-PamUI::theme(
-    Themes::light()->withColors([
-        ColorToken::Primary->value => Color::rgb(37, 99, 235),
-    ]),
-    Themes::dark()->withColors([
-        ColorToken::Primary->value => Color::rgb(147, 197, 253),
-    ]),
-);
-```
-
-System, light, dark and custom themes resolve per provider subtree. Components
-consume Material 3 color, typography, shape, elevation and motion tokens.
-
-## Native directives
-
-Directives use the `p-*` namespace. They are PAM primitives, not Vue syntax:
-
-```xml
-<p-card
-    p-ripple
-    p-click-outside="closeMenu"
-    p-intersect="visibilityChanged"
-    p-resize="resized"
-    p-touch-start="dragStarted"
-    p-touch-move="dragMoved"
-    p-touch-end="dragEnded"
->
-    <Text>Native interaction surface</Text>
-</p-card>
-```
-
-| Directive | Native behavior |
+| Kind | Tags |
 | --- | --- |
-| `p-ripple` | Android ripple or UIKit state layer; no application event |
-| `p-click-outside` | Root pointer observer with page coordinates |
-| `p-intersect` | Visible-frame observer |
-| `p-mutate` | Deduplicated frame mutation observer |
-| `p-resize` | Deduplicated native size observer |
-| `p-scroll` | Native scroll delegate, coalesced per frame |
-| `p-touch-start`, `p-touch-move`, `p-touch-end` | Native pointer recognizers with local and page coordinates |
+| Inputs (all `p-model`) | `p-text-field`, `p-textarea`, `p-checkbox`, `p-switch`, `p-radio-group`, `p-select` (single and multiple), `p-date-input`, `p-slider`, `p-stepper`, `p-segmented`, `p-chip`, `p-tabs` |
+| Actions | `p-btn` (filled, tonal, outlined, text, danger, neutral), `p-icon-btn` |
+| Layout | `p-screen`, `p-card`, `p-section`, `p-list-item`, `p-divider`, `p-form` |
+| Feedback | `p-alert`, `p-badge`, `p-avatar`, `p-progress`, `p-skeleton`, `p-empty-state`, `p-icon` |
+| Overlays (all `p-model`) | `p-sheet`, `p-dialog`, `p-snackbar` |
 
-Recognizers and observers detach on update, unmount, hot reload and shutdown.
-Transient gesture animation remains on the UI thread.
+Every prop is a typed constructor parameter, so a typo or a wrong type fails
+with a message that names the component and the prop. The props of each
+component are in the [component reference](/packages/native-ui-components/).
 
-## Escape hatches
+Rules that apply to every component:
 
-Use `Pam\Native\UI` for low-level layout, register application tags through
-`TemplateRegistry`, package native Android/iOS views as a PAM plugin, or use
-`CustomView::make()` for an application-owned generated view. Custom native
-views still participate in identity, Rust reconciliation, layout,
-accessibility and the bounded binary event channel.
+- **Touch targets** are at least 48 dp, with the label inside the target.
+- **Accessibility:** the components set roles, labels, checked and selected
+  states, values of sliders and steppers, and live regions for errors and
+  alerts, for TalkBack and VoiceOver.
+- **Safe areas:** `p-screen`, `p-sheet` and `p-snackbar` keep content clear of
+  the status bar, notch, navigation bar and home indicator, and sheet content
+  scrolls above the keyboard.
+- **Platform conventions:** Material 3 shapes, switch and type sizes on
+  Android; iOS radii, switch, large titles and 17 pt body text on iOS.
+- **Motion** runs on the UI thread (pressed scale, switch thumb, tab indicator,
+  slider drag) and respects reduced motion.
+- **Hidden components do no work:** no timers or listeners while hidden,
+  `p-slider` drags without calling PHP until release, and long lists use PAM
+  Native's `VirtualizedList`.
 
-Continue with the [complete component catalog](/packages/mobile-ui-catalog/)
-and the [architecture and quality contract](/packages/mobile-ui-architecture/).
+## Forms and Validation
+
+Keep the form in a typed `NativeForm` with rule attributes, bind the fields
+with `p-model="$form->field"`, and let `InteractsWithForm` show the errors:
+
+```php
+use Pam\Native\Forms\Attributes\{Email, MinLength, Required};
+use Pam\Native\Forms\NativeForm;
+use Pam\NativeUi\Forms\Rules\Accepted;
+
+final class SignUpForm extends NativeForm
+{
+    #[Required, Email]
+    public string $email = '';
+
+    #[Required, MinLength(8)]
+    public string $password = '';
+
+    #[Accepted]
+    public bool $terms = false;
+}
+```
+
+```php
+use Pam\Native\Component;
+use Pam\NativeUi\Forms\InteractsWithForm;
+
+final class SignUp extends Component
+{
+    use InteractsWithForm;
+
+    public SignUpForm $form;
+
+    public function __construct()
+    {
+        $this->form = new SignUpForm();
+    }
+
+    public function save(): void
+    {
+        if (!$this->submitForm()) {
+            return; // every error is now visible and announced
+        }
+        // Persist, then:
+        $this->form->succeed();
+    }
+}
+```
+
+```xml
+<p-form :error="formFailed() ? 'Fix the highlighted fields.' : null">
+    <p-text-field p-model="$form->email" label="Email" type="email" :error="error('email')" @blur="validateField('email')" />
+    <p-text-field p-model="$form->password" label="Password" type="password" :error="error('password')" />
+    <p-checkbox p-model="$form->terms" label="I accept the terms" :error="error('terms')" />
+    <p-btn label="Create account" :loading="submitting()" @press="save" />
+</p-form>
+```
+
+Errors appear once a field was touched or a submit failed, and they clear as
+soon as the field changes. PAM Native UI adds the rules `Accepted`, `Between`,
+`Pattern` and `OneOf` to PAM Native's `Required`, `Email`, `MinLength`,
+`MaxLength` and `Matches`. See [Forms and Validation](/native/forms/) and the
+package's [forms guide](https://github.com/push-in/pam-native-ui/blob/main/docs/forms.md).
+
+## Theme
+
+The default theme uses Instrument Sans, ink `#0A0A0A`, `#161615` and
+`#3E3E3A`, paper `#EDEDEC` and `#A1A09A`, and the PAM red `#F53003` as the
+accent. Light and dark follow the system. Switch them from PHP through PAM
+Native's appearance API, which restyles every component without remounting it:
+
+```php
+use Pam\Native\AppearanceMode;
+use Pam\NativeUi\NativeUi;
+
+NativeUi::appearance(AppearanceMode::Dark); // System, Light or Dark; persisted natively
+```
+
+To use your own colours, point `pam-native.json` at a tokens file
+(`"theme": {"tokens": "src/theme.css"}`). A file with
+`:root { --p-accent: #166534; --p-accent-dark: #4ade80; }` recolours every
+component, resolved at build time. Set the window colours in `pam-native.json`
+so the first frame matches:
+`"appearance": {"light": {"background": "#FDFDFC"}, "dark": {"background": "#0A0A0A"}}`.
+See the package's
+[theming guide](https://github.com/push-in/pam-native-ui/blob/main/docs/theming.md)
+and [Theming and Dark Mode](/native/theming/).
+
+## Showcase
+
+The package's
+[`examples/showcase`](https://github.com/push-in/pam-native-ui/tree/main/examples/showcase)
+app renders every component and a validated form, in light and dark.
+
+## PAM Native UI 1.x
+
+The [1.x component catalog](/packages/mobile-ui-catalog/) and its
+[architecture notes](/packages/mobile-ui-architecture/) describe the 114
+Material components of 1.x (`Pam\MobileUi`). They are kept as the record of that
+line. New code uses the 2.x components on this page.

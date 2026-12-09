@@ -1,7 +1,13 @@
 ---
-title: Performance & benchmarks
-description: Reproduce the PAM 2.1.0 HTTP comparison and 30-minute memory soak, with raw evidence and explicit limitations.
+title: Performance & Benchmarks
+description: Real PAM performance numbers with their hardware, method and limitations, from the HTTP comparison, the memory soak, Nimbus measurements and process-manager recovery runs.
 ---
+
+This page collects the performance evidence published with PAM: what was measured, on which hardware, with which method, and what the numbers do **not** prove. Every number here comes from the PAM repository's benchmark harnesses (`benchmarks/`) or its changelog. None of them is a promise about your application: rerun the harness on your own CPU, kernel, extensions, code and database before you size a deployment.
+
+The results are dated snapshots. Newer releases may be faster or slower; the changelog notes the version each number belongs to.
+
+## Laravel: PAM 2.1.0 vs FrankenPHP and OpenSwoole
 
 This page is a dated performance snapshot, not a timeless promise. It records
 what PAM `2.1.0` produced on GitHub-hosted runners on **August 25, 2026**, using
@@ -14,7 +20,7 @@ SHA-256 evidence manifest are attached to the public workflow runs:
 - [30-minute soak: evidence suite 3](https://github.com/push-in/pam/actions/runs/32804174614)
 - [PAM 2.1.0 release](https://github.com/push-in/pam/releases/tag/v2.1.0)
 
-## Headline
+### Headline
 
 Across the four equivalent dynamic Laravel scenarios, PAM delivered **11.3% to
 15.3% more median throughput than FrankenPHP** and **32.1% to 36.8% more than
@@ -24,7 +30,7 @@ served **74,620.54 requests/second** at **2.84 ms median p99**.
 The edge-cache result is deliberately reported separately: it avoids full
 Laravel execution and is not equivalent to an uncached dynamic request.
 
-## Dynamic Laravel results
+### Dynamic Laravel Results
 
 Each value is the median of five measured 15-second rounds after a 5-second
 warm-up per scenario. The load used 128 connections, four load threads, one
@@ -49,7 +55,7 @@ PAM's throughput ratio against FrankenPHP was 1.113× uncached, 1.135× for
 Blade, 1.118× for SQLite, and 1.153× for large JSON. Against OpenSwoole it was
 1.368×, 1.344×, 1.321×, and 1.366× respectively.
 
-## Opt-in edge cache
+### Opt-in Edge Cache
 
 | Runtime path | Median req/s | Median p99 | Errors |
 | --- | ---: | ---: | ---: |
@@ -61,7 +67,7 @@ This result passed the repository's 5× edge-cache gate. It shows the value of
 explicitly cacheable responses; it must not be presented as a general 59× or
 72× runtime claim.
 
-## 30-minute stability soak
+### 30-Minute Stability Soak
 
 The soak ran PAM 2.1.0 with four workers, four load threads, and 256
 connections for 30 minutes.
@@ -79,7 +85,7 @@ connections for 30 minutes.
 RSS covers the supervised runtime process tree on the runner; it is not the
 memory cost of a single idle worker.
 
-## Test environment
+### Test Environment
 
 The HTTP comparison ran on a four-vCPU GitHub-hosted Ubuntu runner backed by an
 AMD EPYC 7763 with approximately 16 GiB RAM. PAM used embedded PHP `8.5.9`,
@@ -105,7 +111,7 @@ gate did **not** pass. Do not describe this run as if every performance budget
 passed.
 :::
 
-## Reproduce it
+### Reproduce It
 
 From a checkout of `push-in/pam` at the measured commit:
 
@@ -124,6 +130,86 @@ binary, verifies the evidence manifest, and retains the result bundle:
 gh workflow run evidence.yml --repo push-in/pam --ref main -f suite_id=1
 gh workflow run evidence.yml --repo push-in/pam --ref main -f suite_id=3
 ```
+
+## Nimbus on PAM vs Laravel Octane on FrankenPHP
+
+These numbers come from the internal `nimbus-bench` harness and compare the same API written in [Nimbus](/basics/routing/) on PAM and in Laravel on Octane with FrankenPHP.
+
+### Method
+
+- Same API in both frameworks: `GET /ping`, a paginated product list (20 per page, `COUNT` plus `LIMIT/OFFSET`), a product by ID, product creation, and `GET /me` with a bearer token checked against the database.
+- Local PostgreSQL with `scram-sha-256` authentication; same database and data for both.
+- 16 workers per server. CPUs pinned with `taskset`: server 0–7, `wrk` 8–11, PostgreSQL 12–19.
+- `wrk -t4 -c64 -d20s` after a 5-second warm-up per endpoint; median of 3 rounds.
+- Hardware: a laptop with an Intel Core Ultra 9 185H, with server, load generator and database on the same machine.
+- Nimbus: PAM 2.2.21 with the Arcano ORM and the blocking PDO driver (the default).
+- Laravel: Octane on FrankenPHP v1.13.5 (worker mode), PHP 8.5.12, OPcache on, `validate_timestamps=0`, `php artisan optimize`. JIT off on both sides.
+- Zero errors in every round.
+
+### Results (PAM 2.2.21, 2026-11-19)
+
+| Endpoint | Nimbus req/s | Nimbus p50 / p99 | Laravel req/s | Laravel p50 / p99 | Ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `GET /ping` | 75,710 | 0.80 / 2.86 ms | 7,440 | 8.55 / 19.35 ms | 10.2× |
+| `GET /products?page=N` | 13,202 | 4.79 / 7.32 ms | 3,021 | 21.03 / 26.26 ms | 4.4× |
+| `GET /products/{id}` | 30,956 | 2.04 / 3.54 ms | 5,548 | 11.43 / 16.63 ms | 5.6× |
+| `GET /me` (bearer) | 30,106 | 2.09 / 3.55 ms | 5,221 | 12.14 / 17.61 ms | 5.8× |
+
+Memory in the same run: Nimbus 37.6 MB RSS per worker (601 MB for 16 workers); Laravel on FrankenPHP 28.1 MB per worker (449 MB total, one threaded process). Laravel uses less memory; Nimbus serves more requests per second.
+
+How to read it:
+
+- `/ping` measures only the framework's fixed cost per request, so it shows the largest gap.
+- With the database involved the gap narrows to 4–6×, because part of the time is PostgreSQL and the driver.
+- The paginated list is the slowest endpoint in both, because of `COUNT`.
+
+### Later Releases
+
+The changelog records two further runs of the same harness with 16 workers against PostgreSQL. It does not restate the hardware for these runs.
+
+| Release | Change | Reported result |
+| --- | --- | --- |
+| 2.2.24 | `$_SERVER`, headers and the response encoded in C; pooled Fiber stacks | `/ping` 76k → 139k req/s, `/products/{id}` 41k → 59k, `/me` 42k → 62k, `POST /products` 31k → 46k, a numbered page 20k → 28k; 10.6× to 19× Laravel with FrankenPHP except the page (9.5×, bound by PostgreSQL) |
+| 2.2.25 | HTTP/1 served on the PHP worker thread (`PAM_IO_THREADS=0`) | Against Laravel with FrankenPHP: `/ping` 23.2×, `/me` 15.5×, `/products/{id}` 13.6×, `POST /products` 12.9×, a numbered page 10.0× |
+
+## Process-Manager Recovery
+
+`benchmarks/process-manager/run.sh` kills a managed master with `SIGKILL` and measures the time until a different, ready master is observable. Each suite runs on a clean hosted Ubuntu 24.04 runner and binds every artifact into a SHA-256 manifest.
+
+| Suite | What | Result |
+| --- | --- | --- |
+| 6 | PAM vs PM2 7.0.3, one PHP app, 10 `SIGKILL` rounds (commit `d79b0ec`) | PAM 10/10 recovered, p50 167 ms, p95 169 ms; PM2 10/10, p50 138 ms, p95 146 ms |
+| 7 | 1, 4 and 16 workers, 10 rounds each (commit `5a74387`) | 30/30 recovered; total p50/p95 165/169 ms, 223/241 ms and 539/580 ms |
+| 8 | 16 workers, compatible vs isolated extension profile (commit `38e0781`) | p95 total 595 vs 373 ms, readiness 493 vs 252 ms, PHP engine 416 vs 60 ms |
+
+PAM restarts a master **and** its workers while PM2 restarts a single process, so the comparison is directional, not like-for-like. Daemon RSS is excluded from the comparison for the same reason. Suite 8 shows why [isolating PHP extensions](/operations/clustering/#isolating-php-extensions) speeds up recovery.
+
+To reproduce:
+
+```bash
+PAM_RECOVERY_ROUNDS=10 benchmarks/process-manager/run.sh
+PAM_RECOVERY_MATRIX_ROUNDS=10 benchmarks/process-manager/worker-matrix.sh
+```
+
+## Benchmarking Your Own Application
+
+The repository's protocol (`benchmarks/README.md`) applies to any comparison:
+
+- Same machine, kernel, CPU governor and open-file limits for every runtime.
+- Same application, `composer.lock`, routes, `.env` and response bytes.
+- Production dependencies with an authoritative class map; no Xdebug, debug pages, access logs, tracing or profilers.
+- Same number of PHP workers, CPU affinity, HTTP version and TLS mode.
+- Warm up first, then record at least three rounds at several concurrency levels: requests per second, p50/p95/p99, errors, worker RSS, event-loop lag and CPU.
+
+For a quick local check, `pam benchmark` sends a fixed number of requests and prints throughput and latency:
+
+```bash
+pam benchmark http://127.0.0.1:3000/health --requests 1000 --concurrency 32
+```
+
+Do not publish "faster than" conclusions without the raw commands, versions, hardware, configuration and every round.
+
+## Next Steps
 
 For capacity planning, rerun on the intended production CPU, kernel, PHP
 extensions, application code, database, and concurrency. See the

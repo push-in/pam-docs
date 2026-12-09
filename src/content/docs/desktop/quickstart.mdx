@@ -1,175 +1,241 @@
 ---
-title: Your first desktop app in 5 minutes
-description: Build a small Notes application end to end with a typed PHP command, frontend invocation, persistence, events, and a Linux package.
+title: Your First App
+description: Create a PAM Desktop project, run it with hot reload, add a screen with state, styles and a service, and test it without a window.
 ---
 
-import { Aside, Steps } from '@astrojs/starlight/components';
+import { Steps } from '@astrojs/starlight/components';
 
-This tutorial earns a complete first win: a native window calls typed PHP,
-writes through an injected repository, reacts to a PHP event, and becomes a
-portable Linux archive.
+This guide takes you from an empty directory to a running desktop application in a few minutes. You will create a project, change a screen while it runs, add state and a stylesheet, call a service, and run the test the skeleton ships. It assumes you finished [Installation](/desktop/installation/).
 
-## Before you start
-
-You need PAM with Desktop support and a Linux x86-64 development environment.
-Confirm the toolchain first:
-
-```bash
-pam --version
-pam desktop doctor
-```
-
-## Build the application
+## Create the project
 
 <Steps>
-1. Scaffold and enter the project.
+1. Create the project with the desktop template:
 
    ```bash
-   pam init notes --template desktop
-   cd notes
+   pam init my-app --template desktop
+   cd my-app
    ```
 
-2. Replace the generated application class with one command.
+   `pam init` creates the directory, installs `pushinbr/pam-desktop` and runs `pam desktop init`, which writes a small, ready application.
 
-   ```php title="app/NotesApp.php"
-   <?php
-
-   declare(strict_types=1);
-
-   namespace App;
-
-   use Pam\Desktop\App;
-   use Pam\Desktop\Attributes\Command;
-   use Pam\Desktop\Attributes\Desktop;
-   use Pam\Desktop\Events;
-   use Pam\Desktop\WindowHandle;
-
-   #[Desktop(id: 'com.example.notes', name: 'Notes')]
-   final class NotesApp extends App
-   {
-       #[Command]
-       public function save(
-           NoteData $note,
-           NoteRepository $notes,
-           WindowHandle $window,
-           Events $events,
-       ): array {
-           $saved = $notes->save($note);
-
-           $window->title("Saved · {$saved->title}");
-           $events->emit(new NoteSaved($saved->id, $saved->title));
-
-           return ['note' => $saved];
-       }
-
-       protected static function bindings(): array
-       {
-           return [NoteRepository::class => new InMemoryNoteRepository()];
-       }
-   }
-
-   final readonly class NoteData
-   {
-       public function __construct(
-           public int $id,
-           public string $title,
-           public string $body = '',
-       ) {}
-   }
-
-   final readonly class NoteSaved
-   {
-       public function __construct(
-           public int $id,
-           public string $title,
-       ) {}
-   }
-
-   interface NoteRepository
-   {
-       public function save(NoteData $note): NoteData;
-   }
-
-   final class InMemoryNoteRepository implements NoteRepository
-   {
-       /** @var array<int, NoteData> */
-       private array $notes = [];
-
-       public function save(NoteData $note): NoteData
-       {
-           return $this->notes[$note->id] = $note;
-       }
-   }
-   ```
-
-   `NoteData` comes from the payload. `NoteRepository` comes from the
-   container. `WindowHandle` and `Events` come from the current invocation.
-
-3. Invoke PHP from the trusted local frontend.
-
-   ```js title="resources/app.js"
-   const form = document.querySelector("#note-form");
-   const status = document.querySelector("#status");
-
-   window.pam.on("note.saved", ({ id, title }) => {
-     status.textContent = `Saved #${id}: ${title}`;
-   });
-
-   form.addEventListener("submit", async (event) => {
-     event.preventDefault();
-
-     const data = new FormData(form);
-     const result = await window.pam.invoke("save", {
-       note: {
-         id: Number(data.get("id")),
-         title: String(data.get("title")),
-         body: String(data.get("body")),
-       },
-     });
-
-     console.log(result.note);
-   });
-   ```
-
-4. Start development and exercise the flow.
+2. Start it:
 
    ```bash
-   pam desktop doctor
    pam desktop dev
    ```
 
-   Submit the form. The PHP method receives a hydrated DTO, the repository is
-   injected, the window title changes, and `note.saved` reaches JavaScript.
+   A window opens on the home screen. The first run downloads the native host for your system and, if no PHP is found, offers to install the PAM runtime.
 
-5. Build the distributable application.
-
-   ```bash
-   pam desktop build --format archive
-   ```
-
-   The archive contains the application, runtime, native host, installer,
-   uninstaller, manifest, and per-file SHA-256 integrity metadata.
+3. Open `src/Screens/Home/HomeScreen.pam.php` in your editor, change the text of the `lead` paragraph and save. The window updates in about a third of a second and keeps its state: the click count survives the reload.
 </Steps>
 
-<Aside type="tip" title="Keep the first run intentionally small">
-  The generated template already contains a working repository and interface.
-  The sample above focuses on the boundary that matters: typed input, injected
-  application services, native effects, and frontend events.
-</Aside>
+:::tip
+`pam desktop dev` needs no argument. It walks up from the current directory to the nearest `pam-desktop.json`, so it works from any folder of the project.
+:::
 
-## What PAM did for you
+If you created the project with `--no-install`, finish it by hand:
 
-| You wrote | PAM performed |
-| --- | --- |
-| `#[Command]` | Registered a bounded frontend-callable command |
-| `NoteData $note` | Validated and hydrated the JSON object |
-| `NoteRepository $notes` | Resolved an application dependency |
-| `WindowHandle $window` | Targeted the source native window |
-| `Events $events` | Collected a typed client event |
-| `return ['note' => $saved]` | Normalized an ordinary PHP value into success |
+```bash
+pam composer install
+pam desktop init
+pam desktop dev
+```
 
-## Make it yours
+## What was generated
 
-Continue with [commands and dependency injection](../commands-and-di/) to split
-the handler into a command class, then authorize real persistence with
-[native capabilities](../capabilities/).
+```text
+my-app/
+  pam-desktop.json                     identity, window and packaging
+  composer.json                        PHP 8.5, pushinbr/pam-desktop; scripts dev, start, build, test
+  index.php                            boots the router
+  src/
+    app.css                            design tokens (light and dark) shared by every screen
+    Navigation/AppRoute.php            the routes, as an enum
+    Navigation/AppRouter.php           the stack and the screen of each route
+    Screens/Home/HomeScreen.pam.php    the home screen: class, <template> and scoped <style>
+    Services/Greeting.php              application logic the screens call
+    Lib/Plural.php                     a small shared helper
+  tests/HomeScreenTest.php             mounts the home screen without a window
+```
+
+The entry script registers the components under `src` and starts the router:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+use App\Navigation\AppRouter;
+use Pam\Desktop\App;
+
+require __DIR__.'/vendor/autoload.php';
+
+App::components(__DIR__.'/src', __DIR__.'/.pam-desktop/components');
+App::run(AppRouter::make());
+```
+
+[Project Structure](/desktop/project-structure/) explains every file and the `pam-desktop.json` manifest.
+
+## Build a screen
+
+Each screen is one `.pam.php` file: a PHP class with its state and actions, a `<template>` of tags and a `<style scoped>` block. Replace the home screen with a small task list:
+
+```php title="src/Screens/Home/HomeScreen.pam.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Screens\Home;
+
+use Pam\Desktop\Attributes\State;
+use Pam\Desktop\Component;
+
+final class HomeScreen extends Component
+{
+    #[State]
+    public string $draft = '';
+
+    /** @var list<string> */
+    #[State]
+    public array $tasks = [];
+
+    public function add(): void
+    {
+        $task = trim($this->draft);
+        if ($task === '') {
+            return;
+        }
+        $this->tasks[] = $task;
+        $this->draft = '';
+    }
+
+    public function remove(int $index): void
+    {
+        array_splice($this->tasks, $index, 1);
+    }
+}
+?>
+
+<template>
+    <Column class="page">
+        <Text class="title">Tasks</Text>
+        <Row class="composer">
+            <Input class="field" model="draft" placeholder="What needs doing?" on:submit="add" />
+            <Button class="primary" label="Add" on:press="add" />
+        </Row>
+        <Text p-if="count($tasks) === 0" class="empty">Nothing yet.</Text>
+        <Row p-for="$task in $tasks" p-key="$task" class="task">
+            <Text class="task-text">{{ $task }}</Text>
+            <Button label="Done" on:press="remove($taskIndex)" />
+        </Row>
+    </Column>
+</template>
+
+<style scoped>
+    .page { flex: 1; padding: 32px; gap: 14px; background-color: var(--background); }
+    .title { color: var(--text); font-size: 28px; font-weight: 700; }
+    .composer { gap: 10px; align-items: center; }
+    .field { flex: 1; height: 40px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); }
+    .primary { background-color: var(--accent); color: #FFFFFF; border-radius: 8px; height: 40px; padding: 0 18px; }
+    .primary:hover { background-color: var(--accent-strong); }
+    .empty { color: var(--muted); }
+    .task { gap: 12px; align-items: center; padding: 10px 12px; border-radius: 8px; background-color: var(--surface); }
+    .task-text { flex: 1; color: var(--text); }
+</style>
+```
+
+Save, and the window shows the new screen. A few things to notice:
+
+- `#[State]` properties are reactive. Assigning to one schedules exactly one render after the handler returns.
+- `model="draft"` binds the input to the `$draft` property in both directions; `on:submit` runs when the user presses Enter.
+- `p-for` repeats an element, `p-key` gives each row a stable identity and `$taskIndex` is the position.
+- `.primary:hover` is applied by the host itself, without a round trip to PHP.
+- `var(--accent)` and the other tokens come from `src/app.css`, which switches them for dark mode.
+
+[Templates](/desktop/templates/) and [Styling](/desktop/styling/) cover the syntax in depth.
+
+## Persist the tasks
+
+Keep the list across launches with the key/value [storage module](/desktop/storage/). Module calls are asynchronous: the result arrives in a callback, and the component renders again after the callback returns.
+
+```php title="src/Screens/Home/HomeScreen.pam.php"
+use Pam\Desktop\Storage\Storage;
+
+public function mount(): void
+{
+    Storage::get('tasks', function (?string $json): void {
+        $this->tasks = $json === null ? [] : json_decode($json, true);
+    });
+}
+
+private function save(): void
+{
+    Storage::set('tasks', json_encode($this->tasks));
+}
+```
+
+Call `$this->save()` at the end of `add()` and `remove()`. In `pam desktop dev` the stored values live in `.pam-desktop/data/storage.json` inside the project, so development never touches your real profile.
+
+## Test it
+
+The skeleton ships a test that mounts the screen through its real lifecycle, without a host or a window:
+
+```php title="tests/HomeScreenTest.php"
+<?php
+
+declare(strict_types=1);
+
+use App\Screens\Home\HomeScreen;
+use Pam\Desktop\App;
+
+use function Pam\Desktop\Testing\mount;
+
+require dirname(__DIR__).'/vendor/autoload.php';
+
+App::components(dirname(__DIR__).'/src', dirname(__DIR__).'/.pam-desktop/components');
+
+$home = mount(HomeScreen::class);
+$home->instance->draft = 'Write the docs';
+$home->instance->add();
+$home->render();
+
+if (!str_contains($home->text(), 'Write the docs')) {
+    fwrite(STDERR, "failed: a task is added\n");
+    exit(1);
+}
+
+$home->unmount();
+echo "ok\n";
+```
+
+```bash
+pam tests/HomeScreenTest.php
+```
+
+The skeleton also wires it as the Composer `test` script.
+
+Check every template, stylesheet and route without opening a window:
+
+```bash
+pam desktop check
+```
+
+See [Testing](/desktop/testing/) for more.
+
+## Ship it
+
+Build a self-contained bundle and the installers of your system:
+
+```bash
+pam desktop build
+```
+
+The artifacts land in `dist/`. [Distribution](/desktop/distribution/) covers every format and signing.
+
+## Next steps
+
+- [Components](/desktop/components/) for every element.
+- [State & Lifecycle](/desktop/state-and-lifecycle/) for reactivity and lifecycle hooks.
+- [Windows, Menus & Tray](/desktop/native-shell/) for menus, shortcuts and dialogs.
+- [Debugging](/desktop/debugging/) for the error overlay and the inspector.

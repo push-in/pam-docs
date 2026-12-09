@@ -7,6 +7,7 @@
     "dev": "astro dev",
     "build": "astro build && node scripts/prepare-hosting.mjs",
     "preview": "astro preview",
+    "render:social-image": "node scripts/render-social-image.mjs",
     "check": "astro check",
     "check:links": "node scripts/check-links.mjs",
     "check:accessibility": "node scripts/check-accessibility.mjs",
@@ -14,12 +15,15 @@
     "check:mobile-ui-evidence": "node scripts/check-mobile-ui-evidence.mjs",
     "check:pam-syntax": "node scripts/check-pam-syntax.mjs",
     "check:freshness": "node scripts/check-release-freshness.mjs",
+    "check:version-badge": "node scripts/check-version-badge.mjs",
     "check:repositories": "node scripts/check-repository-coverage.mjs",
-    "validate": "npm run check:pam-syntax && npm run check:repositories && npm run check:mobile-ui-evidence && npm run check && npm run build && npm run check:links && npm run check:accessibility && npm run check:seo"
+    "check:native-ui-reference": "node scripts/sync-native-ui-reference.mjs --check",
+    "validate": "npm run check:pam-syntax && npm run check:repositories && npm run check:native-ui-reference && npm run check:mobile-ui-evidence && npm run check && npm run build && npm run check:version-badge && npm run check:links && npm run check:accessibility && npm run check:seo"
   },
   "dependencies": {
     "@astrojs/starlight": "0.41.4",
-    "astro": "7.1.3"
+    "astro": "7.4.14",
+    "starlight-sidebar-topics": "0.8.0"
   },
   "engines": {
     "node": ">=22.12.0"

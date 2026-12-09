@@ -3,13 +3,11 @@ title: PAM Native Media
 description: Transcode videos, run EXIF-aware image pipelines, batch thumbnails, probe media and embed a lifecycle-aware native camera without loading media bytes into PHP.
 ---
 
-## Start here
-
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
 create a Native application, and add this package through PAM Composer:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam init my-app --template native
 cd my-app
@@ -22,7 +20,7 @@ pam native dev
 (`FileReference::$path`) and never loads media bytes into PHP. Android uses
 Media3 Transformer 1.10.1, CameraX 1.6.1 and ExifInterface; iOS uses
 AVFoundation and ImageIO with the same presets and geometry. Requires PAM
-Native `>=1.0.35 <2.0.0`.
+Native `^1.53.1`.
 
 ```php
 use Pam\Native\Media\{ImageFormat, ImageResult, Media, ResizeMode, Thumbnail, TranscodeResult, VideoPreset};

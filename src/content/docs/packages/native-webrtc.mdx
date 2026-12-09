@@ -14,7 +14,7 @@ pam doctor --fix
 Android, GoogleWebRTC through the `stasel/WebRTC` Swift package on iOS). PHP
 exchanges SDP and ICE through your signalling channel; events arrive through
 one pending native completion per session, and video frames never cross into
-PHP. Requires PAM Native `>=1.0.35 <2.0.0`, Android API 26+ and iOS 15+.
+PHP. Requires PAM Native `^1.53.1`, Android API 26+ and iOS 15+.
 
 ```php
 use Pam\Native\WebRtc\{IceCandidate, IceServer, PeerConnection, RtcConnectionState, SessionDescription};

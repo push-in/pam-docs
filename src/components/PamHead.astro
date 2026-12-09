@@ -1,0 +1,12 @@
+---
+import DefaultHead from '@astrojs/starlight/components/Head.astro';
+import inter from '../assets/fonts/inter-latin.woff2?url';
+import bricolage from '../assets/fonts/bricolage-grotesque-latin.woff2?url';
+
+const is404 = Astro.locals.starlightRoute.id === '404';
+---
+
+<DefaultHead />
+<link rel="preload" href={inter} as="font" type="font/woff2" crossorigin="anonymous" />
+<link rel="preload" href={bricolage} as="font" type="font/woff2" crossorigin="anonymous" />
+{is404 && <meta name="robots" content="noindex" />}

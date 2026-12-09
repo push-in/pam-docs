@@ -1,9 +1,126 @@
 ---
-title: Capability catalog
-description: Explore and install every official PAM capability through one PAM-first workflow.
-tableOfContents: false
+title: Ecosystem
+description: Every official PAM package, grouped by what you want to build, with the command that installs it.
 ---
 
-import PamEcosystem from '../../components/PamEcosystem.astro';
+import { CardGrid, LinkCard } from '@astrojs/starlight/components';
 
-<PamEcosystem />
+PAM keeps the runtime small and grows through ordinary Composer packages. Every
+package on this page is published on Packagist under the `pushinbr` vendor and
+installs with the Composer that ships inside PAM:
+
+```bash
+pam composer require pushinbr/<package>
+```
+
+Pick a category below, copy the install command, and follow the card to the
+package guide. New to packages in PAM? Start with the
+[package overview](/packages/overview/).
+
+## HTTP & APIs
+
+The building blocks for HTTP services and WebSocket servers running on the PAM
+runtime. New APIs start with Nimbus, which `pam init --template api` generates
+for you.
+
+```bash
+pam composer require pushinbr/nimbus
+pam composer require pushinbr/arcano
+```
+
+<CardGrid>
+  <LinkCard title="Nimbus" href="/packages/nimbus/" description="The API-first PHP framework for PAM: routing, middleware, controllers, validation and responses." />
+  <LinkCard title="Arcano" href="/runtime/database/" description="A data mapper ORM with attribute entities, a schema builder and migrations. Derived from Cycle ORM." />
+  <LinkCard title="pam-socket" href="/packages/socket/" description="An expressive API for PAM WebSockets: events, rooms, broadcasts and acknowledgements." />
+  <LinkCard title="pam-http-psr" href="/packages/psr/" description="PSR-7, PSR-15 and PSR-17 implementations, so standard middleware runs on PAM." />
+  <LinkCard title="pam-contracts" href="/packages/contracts/" description="Small, stable PHP contracts for packages that extend the PAM runtime." />
+  <LinkCard title="pam-http" href="/packages/http/" description="The original PAM routing layer, now in maintenance mode. Use it for existing applications." />
+  <LinkCard title="pam-http-testing" href="/packages/testing/" description="In-memory HTTP client and fluent response assertions for Nimbus and pam-http applications." />
+  <LinkCard title="pam-skeleton" href="/packages/skeleton/" description="The retired pam-http starter. New APIs start with pam init --template api." />
+</CardGrid>
+
+## Laravel
+
+Run Laravel applications on PAM with lifecycle safety, Octane compatibility and
+production tooling.
+
+```bash
+pam composer require pushinbr/pam-laravel
+pam composer require pushinbr/pam-octane
+```
+
+<CardGrid>
+  <LinkCard title="pam-laravel" href="/laravel/overview/" description="Production tooling, lifecycle safety, observability and deployment for Laravel on PAM." />
+  <LinkCard title="pam-octane" href="/packages/octane/" description="A Laravel Octane server bridge for the PAM runtime." />
+</CardGrid>
+
+## Web Data & Browser Automation
+
+Crawl, scrape and render the web from PHP, without Node.js or Python.
+
+```bash
+pam composer require pushinbr/pam-crawl
+pam composer require pushinbr/pam-crawl-browser
+pam composer require pushinbr/pam-browser
+```
+
+<CardGrid>
+  <LinkCard title="PAM Crawl" href="/packages/crawl/" description="A fast, browserless crawler: clean Markdown for LLMs, typed extraction, deep crawling, CLI, HTTP API and MCP server." />
+  <LinkCard title="PAM Crawl Browser" href="/packages/crawl-browser/" description="JavaScript rendering for PAM Crawl with headless Chrome or Lightpanda: screenshots, PDF, MHTML and sessions." />
+  <LinkCard title="pam-browser" href="/packages/browser/" description="A typed Chrome DevTools Protocol client for driving Chrome from PHP." />
+</CardGrid>
+
+## Messaging & Bots
+
+Build bots and automate messaging accounts. Read each package's responsible use
+guide before you automate a real account.
+
+```bash
+pam composer require pushinbr/pam-telegram
+pam composer require pushinbr/pam-telegram-web
+pam composer require pushinbr/pam-whatsapp-web
+```
+
+<CardGrid>
+  <LinkCard title="pam-telegram" href="/packages/telegram/" description="A Telegram Bot API framework: middleware, commands, sessions, wizard scenes, long polling and webhooks." />
+  <LinkCard title="pam-telegram-web" href="/packages/telegram-web/" description="A persistent Telegram Web client: QR login, chats, history, messages and events." />
+  <LinkCard title="pam-whatsapp-web" href="/packages/whatsapp-web/" description="A persistent WhatsApp Web client for PHP, without Node.js or Puppeteer." />
+</CardGrid>
+
+## Native & Desktop Apps
+
+Build Android, iOS and desktop applications in PHP, then add capabilities one
+plugin at a time.
+
+```bash
+pam composer require pushinbr/pam-native
+pam composer require pushinbr/pam-native-ui
+pam composer require pushinbr/pam-desktop
+```
+
+<CardGrid>
+  <LinkCard title="PAM Native" href="/native/overview/" description="Fast native Android and iOS applications written in PHP." />
+  <LinkCard title="Mobile UI" href="/packages/mobile-ui/" description="Accessible native components: forms with two-way binding, sheets, lists and a light and dark theme." />
+  <LinkCard title="Native plugin catalog" href="/packages/native-plugins/" description="Camera, maps, payments, sync, notifications, WebRTC and 40+ more optional native plugins." />
+  <LinkCard title="PAM Desktop" href="/desktop/overview/" description="Native Linux, macOS and Windows applications written in PHP." />
+</CardGrid>
+
+## Other Packages
+
+Open-source PHP packages from the same team that are documented in their own
+repositories.
+
+```bash
+pam composer require pushinbr/laravel-rabbit
+```
+
+<CardGrid>
+  <LinkCard title="laravel-rabbit" href="https://packagist.org/packages/pushinbr/laravel-rabbit" description="A RabbitMQ client for Laravel: publishing, consuming, topology, TLS, confirms and failover." />
+  <LinkCard title="nimbus-rector" href="https://packagist.org/packages/pushinbr/nimbus-rector" description="Rector rules that rewrite the mechanical parts of a Laravel application for Nimbus." />
+</CardGrid>
+
+:::note
+Some older package names still resolve on Packagist as compatibility aliases,
+for example `pushinbr/pam-api` for `pushinbr/pam-http`. New projects should
+require the current names; see [compatibility packages](/packages/overview/#compatibility-packages).
+:::

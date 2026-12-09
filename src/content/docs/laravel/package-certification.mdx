@@ -1,74 +1,129 @@
 ---
-title: Package certification
-description: Interpret and reproduce PAM's auditable compatibility registry for popular Laravel packages.
+title: Package Certification
+description: Read PAM's Laravel package compatibility registry, understand certified and provisional statuses, and certify a package for your own application.
 ---
 
-PAM maintains a public registry of 44 widely used Laravel packages across
-first-party, UI, domain, media, observability, authentication, API, and quality
-categories.
+The [Compatibility Matrix](/laravel/package-matrix/) covers Laravel itself and
+its first-party packages. Real applications also depend on community
+packages: permissions, media libraries, admin panels, error trackers. Package
+certification answers one question for each of them: *does this package keep
+working when Laravel stays in memory between requests?*
 
-Compatibility is a versioned executable contract, not a claim based on package
-discovery alone.
+## Status Values
 
-## Status values
-
-The registry stores and transmits status as a sequential integer enum:
+Statuses are integers so tools never depend on spelling:
 
 | Value | Status | Meaning |
 | --- | --- | --- |
-| `1` | Certified | The current locked certification contract passed |
-| `2` | Provisional | Tracked, but not promoted without a passing artifact |
+| `1` | Certified | The certification contract passed for the recorded version |
+| `2` | Provisional | Tracked, but no passing certification artifact yet |
 | `3` | Incompatible | The tested release cannot satisfy the contract |
 
-An entry is never silently promoted from provisional. Only a successful,
-auditable certification artifact justifies status `1`.
+A package is only promoted to `1` by a passing, recorded run, never by
+assumption.
 
-## Inspect a package
+## The Certification Contract
+
+A package is certified when, in a fresh Laravel application with the package
+installed:
+
+1. `pam composer require` resolves it under the package's own constraints;
+2. package discovery and Artisan boot;
+3. the route list boots;
+4. two persistent PAM workers start; and
+5. 100 requests succeed without leaked state.
+
+## Last Published Registry
+
+The registry was last published on **July 25, 2026** with 44 packages
+(PHP 8.4 at the time):
+
+| Status | Packages |
+| --- | --- |
+| Certified (10) | `laravel/framework` (12, 13), `laravel/sanctum`, `laravel/reverb`, `laravel/pulse`, `laravel/telescope`, `laravel/scout`, `laravel/octane`, `laravel/nightwatch`, `livewire/livewire`, `inertiajs/inertia-laravel` (13) |
+| Provisional (34) | `laravel/horizon`, `laravel/socialite` (12); `laravel/passport`, `laravel/cashier`, `laravel/pennant`, `laravel/fortify`, `laravel/jetstream`, `laravel/boost`, `filament/filament`, `spatie/laravel-permission`, `spatie/laravel-medialibrary`, `spatie/laravel-activitylog`, `spatie/laravel-data`, `spatie/laravel-backup`, `spatie/laravel-query-builder`, `spatie/laravel-health`, `spatie/laravel-settings`, `spatie/laravel-translatable`, `spatie/laravel-sluggable`, `maatwebsite/excel`, `intervention/image-laravel`, `predis/predis`, `sentry/sentry-laravel`, `bugsnag/bugsnag-laravel`, `tymon/jwt-auth`, `stancl/tenancy`, `dedoc/scramble`, `knuckleswtf/scribe`, `owen-it/laravel-auditing`, `yajra/laravel-datatables-oracle`, `barryvdh/laravel-debugbar`, `barryvdh/laravel-ide-helper`, `nunomaduro/larastan`, `pestphp/pest-plugin-laravel` (13) |
+| Incompatible (0) | — |
+
+Provisional does not mean broken: it means nobody has published a passing run
+yet. Certify the packages you depend on yourself (below).
+
+## Inspecting the Registry
 
 ```bash
+pam artisan pam:compatibility
 pam artisan pam:compatibility spatie/laravel-permission --refresh
+pam artisan pam:compatibility --json
 ```
 
-The versioned registry lives at:
+The command downloads the registry over HTTPS (at most 2 MiB), caches it in
+`storage/pam/compatibility.json`, and prints package, constraint, status,
+category, and Laravel majors. `--refresh` re-downloads.
 
-```text
-compatibility/laravel-packages.json
+:::note
+Before `pushinbr/pam-laravel` 0.1.51 the default registry URL could not be downloaded ("Could not download the PAM compatibility registry"). Update to 0.1.51 or later. `PAM_COMPATIBILITY_REGISTRY` still points the command at a registry you host.
+:::
+
+A registry is a JSON document with `"schema": 2` and a `packages` array:
+
+```json title="laravel-packages.json"
+{
+    "schema": 2,
+    "packages": [
+        {
+            "name": "spatie/laravel-permission",
+            "constraint": "*",
+            "category": 6,
+            "status": 1,
+            "laravel": [13]
+        }
+    ]
+}
 ```
 
-## What certification runs
+Categories are integers too: `1` Laravel first-party, `2` application UI, `3`
+domain tooling, `4` data, media and infrastructure, `5` observability, `6`
+authentication and multitenancy, `7` API and back office, `8` development and
+quality.
 
-The weekly and manually dispatchable workflow:
+## Certifying a Package Yourself
 
-1. creates a fresh Laravel application for the matrix entry;
-2. resolves the current compatible package version;
-3. boots package discovery and Artisan;
-4. validates the route graph;
-5. starts two persistent PAM workers; and
-6. sends 100 requests through the application.
-
-Every job emits JSON containing the exact resolved version and timestamp.
-
-## Run one contract locally
+Run the contract against the package and version you actually deploy:
 
 ```bash
-scripts/certify-laravel-package.sh \
-  spatie/laravel-permission '*' 13
+pam init /tmp/certify --template laravel
+cd /tmp/certify
+pam composer require pushinbr/pam-laravel spatie/laravel-permission
+pam artisan package:discover
+pam artisan route:list > /dev/null
+
+PAM_PORT=3900 PAM_LARAVEL_STATE_GUARD_STRICT=true \
+  pam start pam.php --workers 2 --admin-address 127.0.0.1:3901 &
+PAM_PID=$!
+until curl -sf http://127.0.0.1:3901/ready > /dev/null; do sleep 0.2; done
+
+for _ in $(seq 1 100); do curl -sf http://127.0.0.1:3900/api/ping > /dev/null || echo FAILED; done
+
+kill -TERM "$PAM_PID"
 ```
 
-Use the application's real `composer.lock` before production. Registry
-certification cannot prove every feature, configuration, database version, or
-static singleton introduced by a package.
+Then go further than discovery: add a route that uses the package's main
+feature (assign a role and check it, upload media, render a table), call it
+with different users in sequence, and run the
+[persistent smoke test](/laravel/testing/#persistent-worker-smoke-test).
+Record the exact version from `composer.lock`.
 
-## Add a package responsibly
+## Packages That Need Care
 
-When proposing an entry:
+These patterns, common in packages, deserve a closer look on any persistent
+runtime:
 
-- use the package's upstream Composer constraints;
-- never bypass a Laravel version constraint to make the table greener;
-- add a behavior fixture beyond provider discovery;
-- include repeated requests to expose leaked state;
-- capture exact versions and artifacts; and
-- leave the status provisional until the public contract passes.
+- **Static caches** keyed by user, tenant, or model (permission and tenancy
+  packages). Check the package's Octane notes; PAM needs the same resets.
+- **Singletons holding the request**, the authenticated user, or the current
+  tenant.
+- **Debug toolbars** (Debugbar, Telescope in local mode) that collect data per
+  request: keep them out of production workers.
+- **Global `ini_set()`/`setlocale()`** in service providers.
 
-The broader framework and first-party package coverage remains documented in
-the [package matrix](../package-matrix/).
+If a package documents Octane support, it handles these already: the same code
+is safe on PAM.

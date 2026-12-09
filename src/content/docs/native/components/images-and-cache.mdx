@@ -1,5 +1,5 @@
 ---
-title: Images and cache
+title: Images and Cache
 description: Render, resize, draw over, progressively load, authenticate, and cache native images.
 ---
 
@@ -56,6 +56,48 @@ $avatar = Image::make($user->avatarUrl)
     ->onLoad(fn ($event) => $this->recordSize($event->width, $event->height))
     ->onError(fn ($event) => $this->reportImageError($event->error));
 ```
+
+## Size images to their box
+
+A 4000 × 3000 photo decoded at full resolution takes about 48 MB of memory,
+even when it is shown as a 56 dp avatar. Decoded bitmaps are the largest
+memory cost of most apps, so always tell the pipeline how big the image will
+be on screen:
+
+- give every image a fixed box (`width`/`height`, or `aspectRatio` with one
+  side) so layout never waits for the decoded size;
+- request a decode size close to that box with `resize()` (template
+  `resize-width`/`resize-height`), and leave `resizeMultiplier` at the screen
+  density you need, typically `2`;
+- ask your server or CDN for an appropriately sized variant and offer density
+  variants with `sourceSet()` (template `srcSet`);
+- keep the decode generous only where the user can zoom.
+
+```php
+use Pam\Native\ImageFit;
+use Pam\Native\ImageResizeMethod;
+use Pam\Native\MediaPriority;
+use Pam\Native\Style;
+use Pam\Native\UI\Image;
+
+$thumbnail = Image::make("https://cdn.example.com/photos/{$photo->id}?w=240")
+    ->fit(ImageFit::Cover)
+    ->resizeMethod(ImageResizeMethod::Resize)
+    ->resize(240, 240)
+    ->priority(MediaPriority::Visible)
+    ->accessibilityLabel($photo->caption)
+    ->style(new Style(width: 120, height: 120, borderRadius: 12));
+```
+
+iOS uses ImageIO downsampling for the requested target; Android downsamples
+on its worker threads and keeps decoded-memory and disk LRU caches, so
+recycled list rows reuse bitmaps instead of decoding them again.
+
+`Image::prefetch($urls)` warms the disk cache for images the next screen will
+certainly show (for example while a previous screen is visible). It is bounded
+natively; do not prefetch images that may never render. In long feeds, render
+images inside a [recycled list](/native/components/scroll-and-lists/) so only
+visible rows hold decoded bitmaps.
 
 ## Tags
 

@@ -1,26 +1,36 @@
 ---
-title: PAM public repository map
-description: Canonical documentation ownership and product role for every public repository in the PAM ecosystem.
+title: Repository Map
+description: The role and canonical documentation of every public repository in the PAM ecosystem.
 ---
 
-This map prevents public code from becoming undiscoverable. Every public
-`push-in/pam*` repository has a product role and a canonical documentation
-destination.
+PAM is spread across many public repositories under the
+[`push-in`](https://github.com/push-in) GitHub organization. This map tells you
+what each one is for and where its documentation lives, so you know where to read,
+where to report an issue, and where to send a pull request.
+
+Most Composer packages are developed inside the runtime monorepo
+(`push-in/pam`, under `packages/`) and split into read-only mirrors on release.
+Open issues and pull requests against `push-in/pam` for those packages; the
+[Contribution Guide](/community/contributing/) explains why.
 
 ## Runtime, frameworks and applications
 
 | Repository | Role | Canonical documentation |
 | --- | --- | --- |
-| `pam` | Persistent PHP runtime, CLI, packaging and release system | [Runtime](/runtime/how-pam-works/) and [CLI](/getting-started/cli/) |
-| `pam-http` | Optional HTTP application/router layer | [Package guide](/packages/http/) |
+| `pam` | Persistent PHP runtime, CLI, packaging and release system; home of the monorepo packages below | [How PAM Works](/runtime/how-pam-works/) and [CLI Reference](/reference/cli/) |
+| `nimbus` | API-first PHP framework for PAM (mirror of `packages/nimbus`) | [Routing](/basics/routing/) and the rest of [The Basics](/runtime/http/) |
+| `nimbus-skeleton` | Starter API application for Nimbus (mirror of `packages/skeleton`) | [Skeleton guide](/packages/skeleton/) |
+| `nimbus-rector` | Rector rules for porting a Laravel application to Nimbus | [Upgrade Guide](/project/upgrade/#from-pam-http-to-nimbus) |
+| `pam-http` | Previous HTTP layer, frozen at 2.2.x and replaced by Nimbus | [Package guide](/packages/http/) |
+| `pam-skeleton` | Retired PAM HTTP starter, abandoned in favor of `nimbus-skeleton` | [Skeleton guide](/packages/skeleton/) |
+| `pam-octane` | Laravel Octane bridge for PAM | [Laravel on PAM](/laravel/overview/) |
 | `pam-contracts` | Minimal extension contracts | [Package guide](/packages/contracts/) |
 | `pam-laravel` | Laravel lifecycle, operations and production tooling | [Laravel platform](/laravel/production-platform/) and [API reference](/laravel/api-reference/) |
 | `pam-socket` | Event API over native RFC 6455 WebSockets | [Package guide](/packages/socket/) |
 | `pam-http-psr` | PSR-7/15/17 interoperability for PAM HTTP | [Package guide](/packages/psr/) |
 | `pam-http-testing` | In-memory PAM HTTP test client | [Package guide](/packages/testing/) |
-| `pam-skeleton` | Versioned API template used by `pam init` | [Skeleton guide](/packages/skeleton/) |
 | `pam-desktop` | Native desktop shell, worker and PHP API | [Desktop](/desktop/overview/) and [API contracts](/desktop/api-contracts/) |
-| `pam-docs` | This documentation site and its validation gates | [Documentation contract](/community/documentation/) |
+| `pam-docs` | This documentation site and its validation gates | [Writing Documentation](/community/documentation/) |
 
 ## Native platform and UI
 
@@ -28,7 +38,7 @@ destination.
 | --- | --- | --- |
 | `pam-native` | Native runtime, Android/iOS renderers and PHP authoring API | [Native overview](/native/overview/) and [PHP API index](/native/php-api-index/) |
 | `pam-native-php` | Generated/distribution mirror of the Native PHP surface | [Distribution mirrors](/packages/distribution-mirrors/) |
-| `pam-native-ui` | Retained-native Material 3 component system | [Native UI](/packages/mobile-ui/) and [catalog](/packages/mobile-ui-catalog/) |
+| `pam-native-ui` | Component library of PAM Native: single-file components bound with `p-model` | [Native UI](/packages/mobile-ui/) and [component reference](/packages/native-ui-components/) |
 | `pam-native-ui-php` | Generated/distribution mirror of Native UI | [Distribution mirrors](/packages/distribution-mirrors/) |
 | `pam-native-nitro` | Offline-first typed local data engine | [Nitro](/packages/native-nitro/) |
 
@@ -38,6 +48,7 @@ destination.
 | --- | --- | --- |
 | `pam-native-audio` | Voice-note playback, queue and earpiece routing | [Audio](/packages/native-audio/) |
 | `pam-native-auth` | Encrypted credential vault and PKCE | [Auth](/packages/native-auth/) |
+| `pam-native-age-range` | The app store's age range (Play Age Signals, Declared Age Range) | [Age Range](/packages/native-age-range/) |
 | `pam-native-background-transfer` | Durable uploads and downloads | [Background Transfer](/packages/native-background-transfer/) |
 | `pam-native-bluetooth` | BLE scan, connection and GATT | [Bluetooth](/packages/native-bluetooth/) |
 | `pam-native-calls` | CallStyle/CallKit call surfaces and push-driven ringing | [Calls](/packages/native-calls/) |

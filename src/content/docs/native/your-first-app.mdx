@@ -1,0 +1,300 @@
+---
+title: Your First App
+description: Create a PAM Native project, run it on an Android device, emulator or iOS Simulator, and edit it live with hot reload.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+This guide takes you from an empty directory to a native app running on your
+phone, then changes it while it runs. It assumes you finished
+[Installation](../installation/). Everything happens through the `pam` CLI; inside
+a PAM Native project the short commands (`pam dev`, `pam run`, `pam build`) are
+routed to the PAM Native toolchain that Composer installed in the project.
+
+## Create a project
+
+Run `pam init` with the `native` template:
+
+```bash
+pam init acme --template native
+```
+
+In an interactive terminal PAM asks four questions. Press Enter to keep a default:
+
+| Prompt | Default | Notes |
+| --- | --- | --- |
+| Application name | the directory name | Shown under the launcher icon. |
+| Application ID | `app.pam.<directory>` | Reverse-DNS identifier, at least two lowercase segments. It becomes the Android package and the iOS bundle identifier. |
+| Starter | `1` Blank | Used by the `native-ui` template (see below). |
+| Platforms | `all` | `android`, `ios`, `android-tv`, a comma list, or `all`. |
+
+For scripts and CI, pass the answers as options:
+
+```bash
+pam init acme --template native \
+  --name "Acme" \
+  --application-id com.example.acme \
+  --platform android,ios \
+  --no-interaction
+```
+
+`pam init` writes the project, runs Composer to install `pushinbr/pam-native` and
+prints the next command. Add `--no-install` to only write the files.
+
+### Start from the official UI kit
+
+The `native-ui` template also installs [PAM Native UI](../../packages/mobile-ui/), a
+library of ready-made, themed components, and writes the first screen as a
+single-file `.pam` component. With this template, `--starter` chooses the first
+screen:
+
+```bash
+pam init acme --template native-ui --starter tabs
+```
+
+| Starter | First screen |
+| --- | --- |
+| `blank` | A minimal screen. |
+| `tabs` | Bottom-tab navigation. |
+| `auth` | A sign-in form. |
+| `ecommerce` | A product catalog. |
+| `chat` | A conversation list. |
+| `showcase` | A tour of the component library. |
+
+:::tip[Core stays small]
+`pushinbr/pam-native` is the core: renderer, components, state, navigation and the
+bridge. Optional features (camera, maps, payments, a UI kit, and so on) are
+separate `pam-native-*` plugins you add only when you need them. See the
+[Plugin Catalog](../plugin-catalog/).
+:::
+
+## Prepare the toolchain
+
+Enter the project and let PAM install anything that is missing:
+
+```bash
+cd acme
+pam doctor --fix
+pam doctor
+```
+
+The first run downloads the device PHP runtimes and the prebuilt renderer, and
+installs the Android SDK components. It is a one-time step per machine and
+`pam-native` version.
+
+## Run on Android
+
+Connect a phone with **USB debugging** enabled (Settings → Developer options), or
+start an emulator from Android Studio's Device Manager. Then list the targets PAM
+can see:
+
+```bash
+pam devices
+```
+
+`pam devices` prints the Android devices from `adb devices -l` and, on macOS, the
+available iOS simulators. Now start a development session:
+
+```bash
+pam dev
+```
+
+`pam dev` builds a debug APK for the connected device's ABI only (so the first
+build stays fast), installs it, launches it, and keeps a sync server running for
+[hot reload](../hot-reload/). Leave it running.
+
+To install and launch once without the sync server, use `pam run`:
+
+```bash
+pam run
+```
+
+:::note[Several devices]
+With more than one device connected, set `ANDROID_SERIAL` to the serial printed by
+`pam devices`. Without it, `pam dev` stops and lists the devices instead of
+guessing.
+
+```bash
+ANDROID_SERIAL=R58M1234 pam dev
+```
+:::
+
+## Run on the iOS Simulator
+
+On a Mac, boot a simulator (Xcode → Open Developer Tool → Simulator), then:
+
+```bash
+pam ios:dev
+```
+
+`pam ios:dev` prepares the Xcode host, builds, installs and launches the app on the
+booted simulator, then keeps the hot reload server running. `pam ios:run` installs
+and launches once.
+
+## Make your first change
+
+Open `src/Hello.php`. It is a plain PHP class that returns a tree of native
+components:
+
+```php title="src/Hello.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App;
+
+use Pam\Native\Attributes\State;
+use Pam\Native\Component;
+use Pam\Native\Element;
+use Pam\Native\Style;
+use Pam\Native\UI\Button;
+use Pam\Native\UI\Column;
+use Pam\Native\UI\SafeAreaView;
+use Pam\Native\UI\Screen;
+use Pam\Native\UI\Text;
+
+final class Hello extends Component
+{
+    #[State]
+    public int $count = 0;
+
+    public function render(): Element
+    {
+        return Screen::make(
+            SafeAreaView::make(
+                Column::make(
+                    Text::make('Hello, Alice')
+                        ->style(new Style(textColor: 0xFFF8FAFC, fontSize: 28, fontWeight: 700)),
+                    Button::make("Taps: {$this->count}")
+                        ->style(new Style(
+                            backgroundColor: 0xFF4ADE80,
+                            textColor: 0xFF052E16,
+                            minHeight: 48,
+                            paddingHorizontal: 16,
+                            borderRadius: 12,
+                        ))
+                        ->onPress($this->increment(...)),
+                )->style(new Style(flexGrow: 1, padding: 24, gap: 16)),
+            )->style(new Style(flexGrow: 1)),
+        )->style(new Style(flexGrow: 1, backgroundColor: 0xFF0F172A));
+    }
+
+    public function increment(): void
+    {
+        $this->count++;
+    }
+}
+```
+
+Tap the button a few times, then change the greeting and save. Within about a
+second the text changes on the device, and the tap count survives: properties
+marked `#[State]` are carried across hot reloads. The terminal shows every step:
+
+```text
+Android change e7a2501762af: 1 file changed (src/Hello.php), 2.1 KiB to send, indexed in 12 ms
+Android reload e7a2501762af: screen updated in 240 ms, 1 file (2.1 KiB) applied; change to screen 410 ms
+```
+
+A few things to notice in this component:
+
+- Assigning `$this->count++` inside an event handler schedules a render. PAM
+  compares the new tree with the previous one and updates only the button's text
+  on the native side.
+- `SafeAreaView` keeps the content clear of the status bar, notch, navigation bar
+  and home indicator. Every screen should have one; see [Safe Areas](../safe-areas/).
+- Colors are ARGB integers (`0xFF0F172A`). You can also write styles as scoped CSS
+  in single-file components; see [Styling](../styling/).
+
+If you save a syntax error, the app keeps running and opens the error overlay with
+the file and line. Fix the file and save again: the overlay clears by itself.
+
+## Write it as a single-file component
+
+The same screen can live in one `.pam` file with a template and scoped styles.
+Generate one and compare:
+
+```bash
+pam make:screen Profile
+```
+
+```php title="src/Screens/Profile.pam"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Screens;
+
+use Pam\Native\Attributes\Action;
+use Pam\Native\Attributes\State;
+use Pam\Native\Component;
+
+final class Profile extends Component
+{
+    #[State]
+    public int $count = 0;
+
+    #[Action]
+    public function increment(): void
+    {
+        $this->count++;
+    }
+}
+?>
+
+<template language="2">
+    <Screen>
+        <SafeAreaView class="flex-1 surface">
+            <Column class="flex-1 p-6 gap-4">
+                <Text class="text-primary" height="48" fontSize="28" fontWeight="700">Profile</Text>
+                <Button class="accent" height="52" @press="increment" accessibilityLabel="Profile counter">
+                    Count: {{ $count }}
+                </Button>
+            </Column>
+        </SafeAreaView>
+    </Screen>
+</template>
+```
+
+To show it, change the entry point to run it:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+use App\Screens\Profile;
+use Pam\Native\App;
+
+require __DIR__.'/vendor/autoload.php';
+
+App::components(__DIR__.'/src', __DIR__.'/.pam-native/components');
+App::theme(\Pam\Native\Theme::pamLab());
+App::run(App::make(Profile::class));
+```
+
+Keep the `App::theme()` line from the generated `index.php`: utility classes such
+as `text-primary` and `surface` resolve against the active theme. See
+[Theming](../theming/).
+
+`pam make:component` and `pam make:feature` generate a reusable component and a
+whole feature folder (screen, component, service, routes and a test) the same way.
+The [Components](../components/) guide covers both authoring styles in depth.
+
+## Stop the session
+
+Press `Ctrl+C` in the terminal running `pam dev`. PAM stops the app first and then
+removes only the port mapping it created, so other apps and devices are left
+alone.
+
+:::caution[Restart after native changes]
+Hot reload swaps PHP files, templates, styles and assets. After you add a plugin,
+change permissions or edit `pam-native.json`, stop `pam dev` and start it again so
+the native host is rebuilt. The CLI prints a note when one of those files changes.
+:::
+
+## Next steps
+
+- [Project Structure](../project-structure/): every file `pam init` created.
+- [Navigation](../navigation/): add screens and routes.
+- [Architecture](../architecture/): how PHP, Rust and the native views cooperate.
+- [Testing](../testing/): test components without a device.

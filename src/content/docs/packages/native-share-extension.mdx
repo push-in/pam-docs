@@ -3,13 +3,11 @@ title: PAM Native Share Extension
 description: Receive text, links and files from the Android share sheet and an iOS Share Extension through a drained inbox.
 ---
 
-## Start here
-
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
 create a Native application, and add this package through PAM Composer:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam init my-app --template native
 cd my-app
@@ -18,11 +16,12 @@ pam doctor
 pam native dev
 ```
 
-`pushinbr/pam-native-share-extension` 0.3.1 adds `ACTION_SEND` /
-`SEND_MULTIPLE` intent filters on Android and a generated iOS Share Extension
+`pushinbr/pam-native-share-extension` adds `ACTION_SEND` / `SEND_MULTIPLE`
+intent filters on Android and a generated iOS Share Extension
 (`PamShareExtension`, bundle suffix `.share`) that copies shared files into the
-App Group `group.<application-id>.pam-native`. Requires PAM Native
-`>=1.16.0 <2.0.0`.
+App Group `group.<application-id>.pam-native`. The
+[README](https://github.com/push-in/pam-native-share-extension#readme) lists the
+PAM Native versions each release supports.
 
 ## Choose the accepted types
 
@@ -71,17 +70,17 @@ use Pam\Native\ShareExtension\{SharedItem, SharedItemKind, ShareInbox};
 Drain after launch and on every resume; drained entries are consumed. Validate
 MIME type and content before using a file.
 
-## Core `IncomingShares` or this package?
+## `IncomingShares` or `ShareInbox`?
 
-On iOS, this package's Share Extension is what fills the App Group inbox. You
-can consume that inbox with `ShareInbox` (one `SharedItem` per text, link or
-file, files as raw App Group tokens) or with the core
-`Pam\Native\System\IncomingShares` API (`initial()` and `listen()`), which
-groups each share and imports its files into the app sandbox as
-`FileReference`s. Both drain the same entries, so pick one. Types in the core
-`android.shareTargets` are merged into the same Android filters. Zé Chat
-accepts RN's types through `plugins.shareExtension` and consumes them with
-`IncomingShares`.
+On iOS, this package's Share Extension is what fills the App Group inbox. The
+package reads that inbox in two ways: `ShareInbox` (one `SharedItem` per text,
+link or file, files as raw App Group tokens) or `IncomingShares` (`initial()`
+and `listen()`), which groups each share and imports its files into the app
+sandbox as `FileReference`s. Both drain the same entries, so pick one per app.
+Since PAM Native 1.46, `IncomingShares`, `IncomingShare` and
+`IncomingShareLimits` live in `Pam\Native\ShareExtension`; the old
+`Pam\Native\System` names were removed in 1.47. Types in the core
+`android.shareTargets` are merged into the same Android filters.
 
 On iOS, register the App Group for the app and the extension bundle ids and
 include it in both provisioning profiles.

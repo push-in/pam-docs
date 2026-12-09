@@ -7,21 +7,26 @@ import { Aside, Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/
 
 PAM Native turns typed PHP components into real Android Views and UIKit controls. Rust owns validation, reconciliation, diffing, and layout; Kotlin and Swift apply compact mutation batches. There is no WebView, JavaScript runtime, or browser CSS engine.
 
-<CardGrid>
-  <Card title="PHP 8.5 first">Typed components, state, actions, routes, and generated contracts.</Card>
-  <Card title="Native by construction">Input, scrolling, gestures, media, animation, and accessibility stay native.</Card>
-  <Card title="One style compiler">CSS-like source, utilities, recipes, and typed styles lower to the same IR.</Card>
-  <Card title="Explainable speed">Every property declares its layout, paint, or composition cost.</Card>
-</CardGrid>
-
-<Aside type="tip" title="Everything is discoverable from this page">
 This overview is the canonical map of the PAM Native platform. Core features ship
 with `pushinbr/pam-native`; optional capabilities are small, independent Composer
 packages. Follow any link for its complete API, limits, platform behavior, and
 production example.
-</Aside>
+
+- **PHP 8.5 first.** Typed components, state, actions, routes, and generated contracts.
+- **Native by construction.** Input, scrolling, gestures, media, animation, and accessibility stay native.
+- **One style compiler.** CSS-like source, utilities, recipes, and typed styles lower to the same IR.
+- **Explainable speed.** Every property declares its layout, paint, or composition cost.
 
 ## Start here
+
+New to PAM Native? Follow the getting-started guides in order:
+
+1. [Installation](../installation/): the PAM CLI, Java and the Android SDK, Xcode for iOS, and `pam doctor --fix`.
+2. [Your First App](../your-first-app/): create a project, run it on a device, emulator or iOS Simulator, and edit it live.
+3. [Project Structure](../project-structure/): every generated file and the complete `pam-native.json` reference.
+4. [Architecture](../architecture/): how PHP, the Rust engine and the native views work together.
+
+The short version:
 
 <Steps>
 1. Install PAM and verify the machine.
@@ -33,7 +38,7 @@ production example.
    pam doctor
    ```
 
-2. Create a complete mobile project. Android and iOS hosts come by default.
+2. Create a project. `pam init` installs `pushinbr/pam-native` with Composer.
 
    ```bash
    pam init my-app --template native
@@ -41,11 +46,11 @@ production example.
    pam doctor --fix
    ```
 
-3. Launch it.
+3. Launch it on a connected Android device or emulator, or on a booted iOS Simulator.
 
    ```bash
-   pam dev
-   # or: pam run android / pam run ios
+   pam dev        # Android
+   pam ios:dev    # iOS Simulator (macOS)
    ```
 </Steps>
 
@@ -54,7 +59,9 @@ outputs and evidence, then removes regenerable Gradle, Xcode, SwiftPM, Rust, and
 generated-host intermediates even when the command fails. Read the mandatory
 [build hygiene contract](../build-hygiene/) for the exact retention boundary.
 
-`pam doctor --fix` handles SDK licenses and installs required, checksum-verified runtime artifacts. Production builds do not require a local Rust toolchain.
+`pam doctor --fix` accepts the Android SDK licenses, installs the required SDK
+components, and downloads the checksum-verified PHP runtimes and the prebuilt
+renderer. Building an app does not require a local Rust toolchain.
 
 ## The first run is a release contract
 
@@ -485,7 +492,7 @@ WebView.
 | Overlays and system UI | Modals, bottom sheets, drawers, progress indicators, status/navigation bars, safe keyboard handling, and input accessories | [Overlays and system UI](../components/overlays-and-system-ui/) |
 | Audio and video | Native playback, controls, lifecycle events, streaming cache, bounded downloads, and offline pinning | [Video and audio](../components/video-and-audio/) |
 | Web content | Host-allowlisted WebView, bounded JavaScript injection, inline media, navigation policy, and native message bridge | [WebView](../components/webview/) |
-| Design system | Retained-native Material 3 components, themes, typed facades, directives, accessibility, and Android/iOS parity | [PAM Native UI](../../packages/mobile-ui/) · [complete component catalog](../../packages/mobile-ui-catalog/) |
+| Design system | PAM Native UI: 31 components bound to PHP state with `p-model`, typed props, form validation, theme tokens, accessibility, and Android/iOS parity | [PAM Native UI](../../packages/mobile-ui/) · [component reference](../../packages/native-ui-components/) |
 | App-owned controls | Register application-owned Android Views and generated custom views without leaving the retained tree | [Custom native views](../native-views/) |
 
 ### Application architecture
@@ -542,6 +549,7 @@ pam composer require pushinbr/pam-native-camera
 | Package | Capability | Reference |
 | --- | --- | --- |
 | `pushinbr/pam-native-auth` | Keystore/Keychain encrypted credentials and OAuth 2.1 PKCE material | [Auth](../../packages/native-auth/) |
+| `pushinbr/pam-native-age-range` | Google Play Age Signals and Declared Age Range (iOS 26+) as one PHP result, for age-appropriate experiences | [Age Range](../../packages/native-age-range/) |
 | `pushinbr/pam-native-payments` | Stripe PaymentSheet, native wallets, and SCA/3DS with server-owned secrets | [Payments](../../packages/native-payments/) |
 | `pushinbr/pam-native-subscriptions` | StoreKit 2 and Play Billing products, purchase, restore, verification, acknowledgement, and entitlement safety | [Subscriptions](../../packages/native-subscriptions/) |
 | `pushinbr/pam-native-firebase` | Firebase apps, Analytics, Remote Config, Messaging tokens, Installations, Crashlytics, and flag adapters | [Firebase](../../packages/native-firebase/) |
@@ -565,7 +573,7 @@ pam composer require pushinbr/pam-native-camera
 
 | Capability | What it does | Complete reference |
 | --- | --- | --- |
-| One project console | `pam init`, contextual Composer, `pam dev`, `pam run android`, `pam run ios`, tests, diagnostics, builds, and releases | [CLI and project console](../../getting-started/cli/) |
+| One project console | `pam init`, contextual Composer, `pam dev`, `pam run`, `pam ios:run`, tests, diagnostics, builds, and releases | [CLI and project console](../../getting-started/cli/) |
 | Zero-setup doctor | Detects and safely repairs PHP, Composer, Android SDK/NDK/licenses, Gradle, runtime artifacts, and project requirements | [Start here](#start-here) |
 | Hot reload | Atomic PHP source reload without frozen UI, stale processes, or duplicate server bindings | [Hot reload](../hot-reload/) |
 | Editor intelligence | Formatting, completion, hover, diagnostics, go-to-definition, and navigation for `.pam` in LSP editors | [Editor setup](../editor-tooling/) |

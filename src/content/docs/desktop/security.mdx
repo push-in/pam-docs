@@ -1,114 +1,75 @@
 ---
-title: Security model
-description: PAM Desktop's process, gateway, protocol, capability, and failure boundaries.
+title: Security
+description: The PAM Desktop 2 trust model — what the PHP worker can do, the limits the host enforces on network, files, web views and secrets, and how downloads and updates are verified.
 ---
 
-PAM Desktop treats the frontend as trusted application code but still exposes no ambient native authority. Dangerous operations remain behind a typed Rust boundary declared by PHP policy.
+A PAM Desktop 2 application is a native program: its PHP worker runs with the rights of the user who started it, like any desktop application written in C++, Rust or Swift. There is no web content in the rendering path, so the browser-style sandbox of PAM Desktop 1.x (capabilities off by default, a command gateway between web content and PHP) no longer exists. Security comes from the limits the host enforces on its own services, from verified downloads and updates, and from how you handle untrusted input. This page states those boundaries plainly.
 
-## Process model
+## The process model
 
-```text
-trusted local UI
-HTML / CSS / JavaScript
-        │ commands, events, named APIs
-        │ exact origin + ephemeral token
-        ▼
-Rust host
-Winit ─ Servo ─ loopback gateway
-  │         │            │
-  │         │            ├── supervised Rust plugin processes
-  │         │            └── interruptible background scheduler
-  │         │
-  │ typed effects / bounded JSON lines
-  ▼
-PAM worker
-PHP 8.4
-```
+| Process | Runs | Trust |
+| --- | --- | --- |
+| `pam-desktop` host | Rust: windows, layout, rendering, modules | Trusted; verified against its published SHA-256 when downloaded |
+| PHP worker | Your entry script and Composer packages | Trusted: it is your application, with the user's rights |
+| Web pages in a `WebView` | The system web engine | **Untrusted** |
+| Data from the network, files, links and the clipboard | Anywhere | **Untrusted** |
 
-PAM core owns the PHP Embed runtime. The desktop package owns application policy. The protocol crate owns envelopes and integer contracts. The Rust shell owns Servo, Winit, gateway, native adapters, and operating-system handles.
+The worker is an ordinary PHP process: it can use any PHP function, read any file the user can read and open any connection PHP allows. Treat every Composer dependency as code that runs with those rights, and keep `composer.lock` under review.
 
-## Gateway boundary
+## Limits the host enforces
 
-The local gateway:
+The host modules have their own limits, independent of what PHP itself could do:
 
-- binds to a random port on `127.0.0.1`;
-- generates a cryptographically random 256-bit token;
-- requires the exact origin and token for command and native requests;
-- compares tokens without an early content exit;
-- verifies the source window;
-- restricts navigation to the gateway origin;
-- canonicalizes assets under the public root;
-- sets `no-store`, `nosniff`, and a restrictive Content Security Policy; and
-- freezes the injected API and its nested namespaces.
-
-The gateway is not a public server.
-
-## Filesystem boundary
-
-Filesystem roots are opened once as capability-scoped directories through `cap-std`.
-
-Requests accept only relative paths without `..`. Final symbolic links are rejected, and capability-based traversal prevents intermediate links from escaping a root.
-
-Selected and dropped files become opaque process-lifetime grants. Dialogs return names, integer kinds, integer access levels, and grant IDs—not native paths.
-
-## Protocol
-
-Host and PHP worker exchange one JSON object per line. A message is limited to 1 MiB and correlated by a monotonically increasing unsigned request ID.
-
-Sequential integer variants include:
-
-| Contract | Values |
+| Area | Enforced |
 | --- | --- |
-| Message kind | `1` request, `2` response |
-| Response status | `1` success, `2` failure |
-| Window theme | `1` system, `2` light, `3` dark |
-| Effect kind | `1` title, `2` visibility, `3` close, `4` focus |
-| File access | `1` read, `2` write, `3` read-write |
-| File entry | `1` file, `2` directory |
-| Notification urgency | `1` low, `2` normal, `3` critical |
+| HTTP module | HTTPS only (plain HTTP for loopback, or any host under `dev`); certificates checked against the system store; redirects never followed; 1 MiB request and 900 KiB response bodies; timeouts. |
+| WebSocket | `wss://` only (except loopback or `dev`); no credentials in URLs; at most 4 connections; bounded queues. |
+| Files module | Every path is confined to `pam-files/` of the data directory; `..` and symbolic links that leave it are refused. `Files::save()` writes only where the user chose in the dialog, atomically. |
+| Downloads | Absolute HTTPS URLs without credentials; 64 MiB by default, 256 MiB at most. |
+| Secure storage | Secrets only in the system keychain or encrypted with AES-256-GCM under a key that is itself a keychain entry. Never stored in the clear: without a keychain, every call fails. |
+| Frames and payloads | Explicit size limits on frames, messages, module payloads and query results; over a limit fails instead of growing a buffer. |
+| Templates | Expressions are a safe subset evaluated by the framework, never `eval()`. Only public, non-static, non-magic methods can be called on values. |
 
-Protocol 6 extends effect kinds through tray visibility and adds sequential
-integer contracts for update policy/state, menu items, tray close behavior,
-shortcut state, and job overlap. Rust plugins use their own stable protocol
-`1`.
+In production (strict) mode, components that use dynamic property access (`$this->{$name}`) or `eval`/`extract` are refused at boot. `pam desktop check` reports them as `PAM2104` and `PAM2105` before you ship.
 
-Protocol version is checked on every response. A mismatch, malformed envelope, wrong request ID, oversized line, invalid kind, or failure without an error terminates that invocation explicitly.
+## Web views
 
-## Commands and failure
+A `WebView` shows content you do not control:
 
-Commands, PHP events, and background jobs run one at a time through a worker
-mutex. Axum can serve transport concurrently, while the single Zend worker
-stays deterministic. Each Rust plugin has an independent supervised process
-and bounded protocol.
+- Restrict navigation with `allowedHosts()`; other hosts are refused.
+- Treat every `onMessage` payload as untrusted input: validate it before acting on it.
+- Never build `injectedJavaScript()` from untrusted strings without `json_encode()`.
+- Prefer opening external sites in the user's browser with `Linking::open()` over embedding them.
 
-When an invocation times out, is cancelled, crashes the worker, or corrupts the protocol, the host kills and reaps that worker and starts another generation.
+## Links and files from outside
 
-PAM does not retry the interrupted command. A handler may have committed a side effect before failing. Applications must design their own idempotency and recovery semantics.
+Deep links (`Linking::initial()`, `Linking::listen()`), dropped files (`onFilesDrop()`), clipboard text and paths from file dialogs all come from outside your application. Parse links strictly against the routes you expect, and never execute or include a path you received.
 
-## Hot reload
+## Verified downloads
 
-Asset changes reload WebViews. PHP and Composer changes restart the worker, validate a complete new bootstrap, and atomically reconfigure windows.
+| What | Verification |
+| --- | --- |
+| The native host | `vendor/bin/pam-desktop` downloads the host of the installed package version from the GitHub release and verifies its published SHA-256. |
+| The PAM runtime (Linux, macOS) | Installed only with consent. The release manifest's Ed25519 signature is checked against the pinned PAM release key, the archive against the signed size and SHA-256, and it is unpacked in Rust with bounded, ownerless entries. |
+| PHP on Windows | Installed only with consent. The archive must match both the SHA-256 windows.php.net publishes and the one PAM Desktop pins. |
+| Application updates | An Ed25519-signed feed, signed size and SHA-256, per-file verification against the bundle manifest, atomic swap with rollback. See [Signed Updates](/desktop/signed-updates/). |
 
-Invalid reloads keep the host alive and emit `pam.dev.error`.
+## Bundles
 
-Capability changes prepare a complete replacement native service before the swap. A successful replacement expires old grants. Invalid roots keep the current service active.
+- The build excludes `.env` and `.env.*`, `.git` and development state, but ships other files in the project. Keep secrets out of the project directory and use `exclude` for development files.
+- Bundled `php.ini` sets `expose_php=Off` and `display_errors=Off`, and the configuration of the machine the application runs on is not read.
+- Sign macOS and Windows artifacts with `--sign`; users and the operating systems trust signed applications. Linux bundles rely on the per-file manifest and your signed update feed.
+- An API key or client secret shipped in a desktop application is not secret. Keep secrets on your server, and use OAuth with PKCE (`Pam\Desktop\Auth`) for user sign-in.
 
-## Unsupported trust models
+## Screen capture protection
 
-PAM Desktop intentionally does not support:
+`Screen::secure()` asks the system to exclude windows from screenshots on macOS and Windows; Linux does not enforce it. It reduces accidental exposure, not deliberate capture: never rely on it as a security control.
 
-- loading arbitrary remote pages inside a privileged application window;
-- an unrestricted shell or process API;
-- arbitrary ambient filesystem paths in browser code;
-- executing package-provided native scripts at runtime; or
-- hiding native authority inside an untyped generic bridge.
+## Reporting a vulnerability
 
-New capabilities should be named, typed, bounded, validated on both sides, and disabled by default.
+Report security issues privately, never in public issues. See the [security policy](/community/security/).
 
-## Current maturity
+## Next steps
 
-Public API 1, worker protocol 6, and Rust plugin protocol 1 are compatibility
-gated on Linux x86-64. Servo 0.4 and platform graphics stacks still evolve, and
-Rust plugins are trusted native executables rather than operating-system
-sandboxes. Run an application-specific security review, update rollback test,
-and target-distribution qualification before broad consumer release.
+- [Architecture](/desktop/architecture/)
+- [Distribution](/desktop/distribution/)

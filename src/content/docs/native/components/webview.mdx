@@ -8,6 +8,10 @@ PAM Native applications do not render their main interface in a WebView.
 web content: authentication, trusted embedded tools, rich documents or a
 controlled hybrid boundary.
 
+:::note
+`WebView` ships in the optional `pushinbr/pam-native-webview` plugin, so apps that never embed web content stay smaller. Install it with `pam composer require pushinbr/pam-native-webview`; `Pam\Native\UI\WebView` is an alias of the plugin class `Pam\Native\WebView\WebView`. See the [Plugin Catalog](/native/plugin-catalog/).
+:::
+
 ## Typed PHP
 
 ```php

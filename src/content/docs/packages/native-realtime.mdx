@@ -3,13 +3,11 @@ title: PAM Native Realtime
 description: A native Pusher protocol 7 client for Laravel Reverb, Pusher Channels and Soketi with Echo-style channels, presence, whispers, reconnects and one PHP render per burst, plus a raw WebSocket.
 ---
 
-## Start here
-
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
 create a Native application, and add this package through PAM Composer:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh | sh
+curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam init my-app --template native
 cd my-app
@@ -22,7 +20,7 @@ pam native dev
 heartbeats, reconnects with backoff, network recovery, re-subscription and
 whisper throttling native (OkHttp 5.3.0 on Android, `URLSessionWebSocketTask`
 on iOS). Events reach PHP in coalesced batches: a burst costs one callback and
-one render. Requires PAM Native `>=1.0.35 <2.0.0`.
+one render. Requires PAM Native `^1.53.1`.
 
 ```php
 use Pam\Native\Realtime\{PresenceMember, Realtime, RealtimeMessage, RealtimeStatus, Secret};

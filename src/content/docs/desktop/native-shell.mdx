@@ -1,126 +1,312 @@
 ---
-title: Native shell
-description: Declare menus, tray behavior, global shortcuts, events, and dynamic shell state in typed PHP.
+title: Windows, Menus & Tray
+description: Control the main window, open secondary windows, build the menu bar and context menus, show a tray icon, register shortcuts, use file dialogs, notifications, drag and drop and the clipboard.
 ---
 
-PAM Desktop 1.x keeps native shell policy in immutable PHP objects. Rust owns
-the operating-system handles, and every activation returns through the same
-typed event and effect path as application commands.
+import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-## Configure the shell
+The shell is what makes a window a desktop application: window control, more windows, the menu bar, context menus, the tray, shortcuts, file dialogs, notifications, drag and drop and the clipboard. All of it is native to each platform and driven from PHP. The classes live in `Pam\Desktop` unless noted, and calls are usually made in a component's `mount()`.
+
+## The main window
+
+`Pam\Desktop\Window` is a facade for the main window. Its initial title and size come from [`pam-desktop.json`](/desktop/project-structure/#the-pam-desktopjson-manifest).
 
 ```php
-use Pam\Desktop\GlobalShortcut;
+use Pam\Desktop\Window;
+use Pam\Desktop\WindowState;
+
+public function mount(): void
+{
+    Window::title('Invoices — March');
+    Window::minimumSize(640, 480);
+
+    Window::onStateChange(function (WindowState $state): void {
+        $this->maximized = $state->maximized;
+    });
+
+    Window::onCloseRequested(function (): void {
+        if ($this->unsaved) {
+            $this->confirmClose = true; // show your own dialog
+            return;
+        }
+        Window::close();
+    });
+}
+```
+
+| Method | Effect |
+| --- | --- |
+| `title(string)`, `resize(w, h)`, `minimumSize(w, h)`, `resizable(bool)` | Title and size. `minimumSize(null)` removes the limit. |
+| `minimize()`, `maximize()`, `restore()`, `fullScreen(bool)` | Window state. |
+| `focus()`, `show()`, `hide()` | `hide()` keeps the application running; pair it with a tray icon. |
+| `center()`, `alwaysOnTop(bool)` | Placement and stacking. Work on X11; do nothing on Wayland. |
+| `progress(?float)`, `badge(?int)` | Progress and a count on the taskbar, dock or launcher icon. |
+| `close()` | Closes the window and ends the application, without asking. |
+| `onCloseRequested(?Closure)` | Decide what the close button does; call `Window::close()` to really close. |
+| `onStateChange(Closure)`, `state(Closure)` | Maximized, minimized, focused, full screen and size. |
+| `onFilesDrop(Closure)` | Files dropped on the window outside any element that handles them. |
+
+On Linux, `progress()` and `badge()` reach docks that listen to the Unity launcher API (Ubuntu Dock, Dash to Dock, Plasma) for an installed application. On macOS they are the Dock badge, and on Windows the taskbar button.
+
+## Secondary windows
+
+A secondary window is an element. `Pam\Desktop\UI\Window` opens a native window while it is in the tree and closes it when it leaves. Its children belong to the component that renders them, so they share its state:
+
+```php
+use Pam\Desktop\UI\Window as WindowElement;
+
+Column::make(
+    Button::make('Inspector')->onPress(fn () => $this->inspector = !$this->inspector),
+    $this->inspector
+        ? WindowElement::make(
+            Column::make(
+                Text::make("The counter is {$this->count}."),
+                Button::make('Add one')->onPress(fn () => $this->count++),
+            )->style(new Style(flexGrow: 1, padding: 24, gap: 12)),
+        )
+            ->title('Inspector')
+            ->size(360, 260)
+            ->onClose(fn () => $this->inspector = false)
+        : null,
+);
+```
+
+`title()`, `size()`, `minimumSize()`, `resizable()`, `modal()` (blocks the main window, like a dialog) and `open(false)` (hide without unmounting) configure it. `onClose` only reports the request: clear the state that renders the window.
+
+The element and the main window facade share the short name `Window`; import one under an alias.
+
+## The menu bar
+
+`App::menu()` sets the application menu. On macOS it is the system menu bar; on Windows and Linux it sits at the top of the main window.
+
+```php
+use Pam\Desktop\App;
 use Pam\Desktop\Menu;
 use Pam\Desktop\MenuItem;
-use Pam\Desktop\Shell;
-use Pam\Desktop\Tray;
-use Pam\Desktop\TrayCloseBehavior;
+use Pam\Desktop\MenuRole;
 
-$app->shell(
-    Shell::none()
-        ->menu(Menu::create(
-            'application',
-            'Application',
-            MenuItem::command(
-                'show',
-                'Show window',
-                'CmdOrCtrl+Shift+KeyP',
-            ),
-            MenuItem::checkbox(
-                'background',
-                'Run in background',
-                true,
-            ),
-            MenuItem::submenu(
-                'tools',
-                'Tools',
-                MenuItem::command(
-                    'inspector',
-                    'Runtime inspector',
-                ),
-            ),
+private function installMenu(): void
+{
+    App::menu(
+        Menu::make(
+            'File',
+            MenuItem::make('New document', $this->create(...), 'CmdOrCtrl+N'),
+            MenuItem::make('Open…', $this->open(...), 'CmdOrCtrl+O'),
             MenuItem::separator(),
-            MenuItem::command('quit', 'Quit'),
-        ))
-        ->tray(
-            Tray::create(
-                'application',
-                'My application',
-            )->closeBehavior(TrayCloseBehavior::Hide),
-        )
-        ->shortcut(
-            GlobalShortcut::create(
-                'show',
-                'CmdOrCtrl+Shift+KeyP',
-            ),
+            MenuItem::role(MenuRole::Quit),
         ),
-);
+        Menu::edit(),
+        Menu::make(
+            'View',
+            MenuItem::checkbox('Sidebar', $this->sidebar, function (bool $visible): void {
+                $this->sidebar = $visible;
+                $this->installMenu(); // menus are values: install again to update the check mark
+            }, 'CmdOrCtrl+B'),
+            MenuItem::role(MenuRole::ToggleFullScreen),
+        ),
+        Menu::window(),
+    );
+}
 ```
 
-Every shell ID is unique. Menus accept at most 256 items and eight levels.
-Item kinds are sequential integers: command `1`, checkbox `2`, separator `3`,
-and submenu `4`. Tray close behavior is exit `1` or hide `2`.
+| Item | Built with |
+| --- | --- |
+| Action | `MenuItem::make($label, $handler, $shortcut, enabled: true, destructive: false)` |
+| Check item | `MenuItem::checkbox($label, $checked, $handler, $shortcut)` |
+| Platform item | `MenuItem::role(MenuRole::Copy)` |
+| Separator | `MenuItem::separator()` |
+| Submenu | `MenuItem::submenu($label, ...$items)` |
 
-Accelerators use explicit `+`-separated tokens and require at least one
-modifier. PAM validates syntax before native registration.
+`Menu::edit()` and `Menu::window()` are the standard Edit and Window menus. Roles (`Quit`, `About`, `Preferences`, `Undo`, `Redo`, `Cut`, `Copy`, `Paste`, `SelectAll`, `Minimize`, `Zoom`, `ToggleFullScreen`, `CloseWindow`, `Hide`, `HideOthers`, `ShowAll`) are implemented by the system with conventional labels and shortcuts, which you may override: `MenuItem::role(MenuRole::Quit, 'Exit')`.
 
-## Handle native events
+## Context menus
 
-```js
-window.pam.on("pam.menu.selected", ({ id }) => {
-  console.log("menu", id);
-});
-
-window.pam.on("pam.tray.activated", ({ button }) => {
-  // 1 left, 2 right, 3 middle
-});
-
-window.pam.on("pam.shortcut.changed", ({ id, state }) => {
-  // 1 pressed, 2 released
-});
-```
-
-An optional PHP handler can return ordinary window or shell effects:
+`contextMenu()` exists on every element. The menu opens on a right click, or with the menu key and Shift+F10 on the focused element:
 
 ```php
-use Pam\Desktop\CommandResult;
-use Pam\Desktop\EventContext;
-use Pam\Desktop\ShellEffect;
-use Pam\Desktop\WindowEffect;
+Pressable::make(Text::make($name))
+    ->contextMenu(
+        MenuItem::make('Open', fn () => $this->select($index)),
+        MenuItem::separator(),
+        MenuItem::make('Delete', fn () => $this->remove($index), destructive: true),
+    );
+```
 
-$app->on(
-    'pam.menu.selected',
-    static function (
-        EventContext $event,
-    ): ?CommandResult {
-        return match ($event->string('id')) {
-            'show' => CommandResult::success()
-                ->effect(WindowEffect::visible(true))
-                ->effect(WindowEffect::focus()),
-            'background' => CommandResult::success()
-                ->effect(
-                    ShellEffect::menuChecked(
-                        'background',
-                        true,
-                    ),
-                ),
-            'quit' => CommandResult::success()
-                ->effect(WindowEffect::close()),
-            default => null,
-        };
-    },
+In a template, `:contextMenu` takes a list of `MenuItem`, usually from a method:
+
+```php
+/** @return list<MenuItem> */
+public function menu(Message $message): array
+{
+    return [
+        MenuItem::make('Edit message', fn () => $this->edit($message), shortcut: 'E'),
+        MenuItem::separator(),
+        MenuItem::make('Delete message', fn () => $this->delete($message), destructive: true),
+    ];
+}
+```
+
+```html
+<Pressable p-for="$message in $messages" p-key="$message->id" :contextMenu="menu($message)">…</Pressable>
+```
+
+A `shortcut` on a context menu item only labels it; register the key itself with `Shortcut::register()` or the menu bar.
+
+## Tray icon
+
+```php
+use Pam\Desktop\Tray;
+
+Tray::show(
+    Menu::make(
+        'Tray',
+        MenuItem::make('Show window', fn () => Window::focus()),
+        MenuItem::separator(),
+        MenuItem::role(MenuRole::Quit),
+    ),
+    'Acme Sync',
+    onActivate: fn () => Window::focus(),
 );
 ```
 
-Effects can enable or check a declared menu item and show or hide a declared
-tray. They cannot address arbitrary operating-system handles.
+`Tray::show($menu, $tooltip, $icon, $onActivate)` shows or updates the icon (`$icon` is a PNG path; the application icon by default), and `Tray::hide()` removes it.
 
-## Linux behavior
+<Tabs>
+  <TabItem label="Linux">
+    A StatusNotifierItem on the session bus. The desktop must host the protocol: KDE, Cinnamon and XFCE do; GNOME needs the AppIndicator extension. Without a host, `Tray::show()` still succeeds and the icon appears if a host starts later.
+  </TabItem>
+  <TabItem label="macOS">
+    An `NSStatusItem` in the menu bar extras.
+  </TabItem>
+  <TabItem label="Windows">
+    An icon in the notification area (written, not run yet).
+  </TabItem>
+</Tabs>
 
-Linux uses StatusNotifierItem over D-Bus. A desktop without a compatible
-watcher may not display the tray icon; the application continues running.
-Global shortcut registration is best-effort because compositors may reserve an
-accelerator. Invalid syntax fails boot, while an unavailable registration emits
-a host warning and keeps the application usable.
+## Shortcuts
 
+```php
+use Pam\Desktop\Shortcut;
+
+$id = Shortcut::register('CmdOrCtrl+K', fn () => $this->searching = true);
+Shortcut::register('Ctrl+Alt+P', $this->toggle(...), global: true);
+Shortcut::unregister($id);
+```
+
+A local shortcut fires while the application has the focus, on keys no text control consumed. A global shortcut (`global: true`) also fires while another application has the focus. Combinations join modifiers and one key with `+`: `CmdOrCtrl` (Command on macOS, Control elsewhere), `Ctrl`, `Alt`, `Shift`, `Cmd`, and a key such as `K`, `F5`, `Enter`, `Escape`, `ArrowUp` or `Comma`.
+
+On Linux, global shortcuts are X11 key grabs (verified) or go through the GlobalShortcuts desktop portal on Wayland, with the user's consent (not verified).
+
+## File dialogs
+
+`Dialog` opens the system's file dialogs and hands back absolute paths; a cancelled dialog reports `null` or an empty list:
+
+```php
+use Pam\Desktop\Dialog;
+use Pam\Desktop\FileFilter;
+
+Dialog::openFiles(function (array $paths): void {
+    foreach ($paths as $path) {
+        $this->documents[] = basename($path);
+    }
+}, 'Open documents', [new FileFilter('Documents', 'md', 'txt'), FileFilter::images(), FileFilter::all()]);
+
+Dialog::saveFile(function (?string $path): void {
+    if ($path !== null) {
+        file_put_contents($path, $this->export());
+    }
+}, 'report.md', 'Export document');
+```
+
+`openFile()`, `openFiles()`, `saveFile()` and `selectFolder()` are available. These give your PHP real paths to read and write with its own functions. To copy a user's file into the application's private sandbox instead, use `Files::pick()`; to write a file the user chooses without handling paths, use `Files::save()` (see [Storage & Files](/desktop/storage/#saving-a-file-the-user-chooses)).
+
+## Notifications
+
+```php
+use Pam\Desktop\Notification;
+
+Notification::show('Export finished', 'report.pdf is ready', fn () => Window::focus(), [
+    'Open folder' => fn () => $this->reveal(),
+]);
+```
+
+The third argument runs when the user clicks the notification, and the fourth adds up to three buttons as `label => handler`. `show()` returns the notification id. On Linux, buttons appear where the notification server supports actions (GNOME, KDE and most others).
+
+## Drag and drop
+
+### Files from the system
+
+`onFilesDrop()` exists on every element and receives the absolute paths of files dropped from the file manager:
+
+```php
+Column::make(/* … */)->onFilesDrop(fn (array $paths) => $this->import($paths));
+```
+
+### Typed drag and drop
+
+`DragSource` and `DropTarget` move a typed payload between elements, such as a card between columns of a board:
+
+```php
+use Pam\Desktop\DragPayload;
+use Pam\Desktop\UI\DragSource;
+use Pam\Desktop\UI\DropTarget;
+
+enum Drag: int { case Card = 1; }
+
+DropTarget::make(...$cards)
+    ->accepts(Drag::Card)
+    ->onDragEnter(fn (DragPayload $drag) => $this->over = 'done')
+    ->onDragLeave(fn (DragPayload $drag) => $this->over = null)
+    ->onDrop(fn (DragPayload $drag) => $this->move($drag->data, 'done'));
+
+DragSource::make(Text::make($card->title))
+    ->payload(Drag::Card, $card->id)
+    ->onDragStart(fn (DragPayload $drag) => $this->dragging = $drag->data)
+    ->onDragEnd(fn () => $this->dragging = null);
+```
+
+```html
+<DropTarget dropType="1" on:drop="drop" on:dragEnter="enter" on:dragLeave="leave">
+    <DragSource dragType="1" :dragData="$card->id">…</DragSource>
+</DropTarget>
+```
+
+The type is an integer from 1 to 65535 or an int-backed enum; the data is a string of at most 512 bytes. Holding a drag near the edge of a scroll view scrolls it. Verified on Linux. For plain text that may also cross into other applications, use `InteractionRegion` with `draggable($text)` and `acceptsDrop()`.
+
+### Moving the window
+
+`windowDrag()` makes an element act as a title bar; controls inside keep working:
+
+```php
+Row::make(Text::make('Acme'))->windowDrag()->style(new Style(height: 40, paddingHorizontal: 16, alignItems: Align::Center));
+```
+
+## Clipboard
+
+```php
+use Pam\Desktop\System\Clipboard;
+
+Clipboard::setText('Copied text', fn (bool $copied) => $this->copied = $copied);
+Clipboard::getText(fn (?string $text) => $this->pasted = $text ?? '');
+```
+
+`setText()` accepts up to one megabyte. `getText()` reports `null` when the clipboard holds no text; `hasText()` reports a boolean.
+
+## Platform checks
+
+```php
+use Pam\Desktop\Platform;
+
+$modifier = Platform::select(['macos' => 'Cmd', 'default' => 'Ctrl']);
+
+if (Platform::isLinux()) {
+    // …
+}
+```
+
+`Platform::os()` returns `linux`, `macos` or `windows`.
+
+## Next steps
+
+- [Storage & Files](/desktop/storage/) for the file sandbox and saving files.
+- [System Services](/desktop/system-services/) for alerts, toasts and deep links.

@@ -1,0 +1,71 @@
+---
+title: PAM Native Age Range
+description: Read the person's age range as the app store reports it, from Google Play Age Signals on Android and Declared Age Range on iOS 26+, with one PHP result type.
+---
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add this package through PAM Composer:
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam doctor
+pam init my-app --template native
+cd my-app
+pam composer require pushinbr/pam-native-age-range
+pam doctor
+pam native dev
+```
+
+Rebuild the app after installing it: the plugin adds the Google Play Age Signals
+library to the Android build and the `com.apple.developer.declared-age-range`
+entitlement to the iOS app. The App ID you sign with must have Apple's Declared
+Age Range capability.
+
+```php
+use Pam\AgeRange\AgeRange;
+use Pam\AgeRange\AgeRangeResult;
+use Pam\AgeRange\AgeRangeStatus;
+
+AgeRange::request(gates: [13, 16, 18])->then(function (AgeRangeResult $range): void {
+    // Only a shared range proves an age: Declined, VerificationRequired and
+    // Unavailable get the experience of the youngest audience.
+    $audience = match (true) {
+        $range->status !== AgeRangeStatus::Shared => 'child',
+        $range->lower >= 18 => 'adult',
+        $range->lower >= 13 => 'teen',
+        default => 'child',
+    };
+});
+```
+
+`AgeRange::request()` always fulfills with an `AgeRangeResult`: `status`
+(`Shared`, `Declined`, `VerificationRequired`, `Unavailable`), `lower` and
+`upper` bounds, the `source` of the answer (`SelfDeclared`, `Guardian`,
+`Verified`), whether the store says sharing is `mandatory` in the person's
+region, and an `error` name when the answer is `Unavailable`. Store errors never
+throw. iOS before 26 and builds without the plugin answer `Unavailable` with
+`unsupported`.
+
+Google Play uses its own bands (0-12, 13-15, 16-17, 18+, or the custom ranges of
+the Play Console) and ignores the gates; read `lower` and `upper` instead of
+assuming a band.
+
+## Brazil
+
+Brazil's Digital ECA asks apps aimed at, or likely to be used by, children and
+teenagers to use the age range data the app stores provide. Google Play returns
+it on a mandatory basis in Brazil from January 2027, and the App Store provides
+it through Declared Age Range. Whether the law applies to your app is your
+decision; the [package README](https://github.com/push-in/pam-native-age-range#brazil-digital-eca)
+links the stores' own pages.
+
+## Privacy
+
+The plugin does not log, store or send the answer. Google Play's terms allow the
+Age Signals answer only for age-appropriate experiences: no advertising,
+marketing, profiling or analytics. The answer is what the device reports, so a
+backend that unlocks content from it treats it as client input.
+
+The [README](https://github.com/push-in/pam-native-age-range) has the field
+mapping for each platform, the plugin's error reasons, and how to test with
+`FakeNativeModuleTransport`, Google Play license testers and the iOS sandbox.

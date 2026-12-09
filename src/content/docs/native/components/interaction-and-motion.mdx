@@ -1,16 +1,17 @@
 ---
-title: Interaction and motion
+title: Interaction and Motion
 description: Add native press feedback, semantic gestures, drag and drop, context menus, and declarative animation.
 ---
 
 PAM keeps frame-sensitive interaction in the native renderer. PHP receives
 semantic state changes and completion events rather than every platform frame.
 
-:::tip[UI-thread motion]
-Press coordinates, double tap with tap effects, drags with snap points,
-swipeable rows, paging, CSS transitions with `spring()`, animation programs and
-presets are documented in [Gestures and animation](/native/gestures-and-animation/).
-:::
+This page is a quick reference. The complete guides are
+[Gestures](/native/gestures/) (presses, double taps, pinch-to-zoom, native
+drags, swipeable rows and gesture ownership) and
+[Animations](/native/animations/) (CSS transitions, animation programs,
+keyframes, presets and tap effects). Every gesture and animation API, with its
+signature, is listed in [Gestures and animation](/native/gestures-and-animation/).
 
 ## Semantic gestures
 
@@ -44,7 +45,9 @@ $drag = GestureDetector::make(GestureType::Pan, $card)
 
 Tap, pan, pinch, rotation, swipe and long-press are available. Composition can
 be exclusive, simultaneous or race. Critical actions still need a visible
-non-gesture alternative for accessibility.
+non-gesture alternative for accessibility. Prefer `onBegin`/`onEnd` with a
+[native transform or `Drag`](/native/gestures/#native-drags) over `onUpdate`
+for anything that follows the finger, so PHP stays out of the frame loop.
 
 ## Drag, drop, and menus
 
@@ -87,4 +90,5 @@ $entrance = Animated::make(
 
 Animations support opacity, translation, scale and rotation, iteration,
 delay, fill mode, pause/play and auto-reverse. Reduced-motion preferences are
-respected.
+respected. For replayable timing and spring programs, CSS transitions and
+presets, see [Animations](/native/animations/).

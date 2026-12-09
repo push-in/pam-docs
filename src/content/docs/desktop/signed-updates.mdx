@@ -1,96 +1,146 @@
 ---
-title: Signed updates
-description: Publish strict Ed25519 feeds, verify bounded artifacts, install atomically, and retain rollback.
+title: Signed Updates
+description: Ship PAM Desktop updates through an Ed25519-signed HTTPS feed, verified, installed atomically with rollback, and driven from PHP or by policy.
 ---
 
-Desktop updates are opt-in policy. PHP pins the HTTPS endpoint, channel,
-Ed25519 public key, and sequential integer policy. The signing seed never ships
-with the application.
+Updates are opt-in. The application pins an HTTPS feed, a channel, an Ed25519 public key and a policy in `pam-desktop.json`; the private signing key never ships with the application. A release is accepted only when its feed was signed by the holder of that key and the downloaded archive has the signed size and SHA-256. Installation swaps whole bundles, verifies every file, and rolls back on any failure.
 
-## Application policy
+## Configure the application
 
-```php
-use Pam\Desktop\UpdatePolicy;
-use Pam\Desktop\Updates;
-
-$manifest = Manifest::create(
-    'com.example.my-app',
-    'My application',
-    '1.1.2',
-)->updates(
-    Updates::from(
-        'https://updates.example.com/'
-            .'my-app/stable.json',
-        '0123456789abcdef0123456789abcdef'
-            .'0123456789abcdef0123456789abcdef',
-    )
-        ->channel('stable')
-        ->policy(UpdatePolicy::Notify),
-);
-```
-
-| Value | Policy | Behavior |
-| ---: | --- | --- |
-| `1` | Manual | Only explicit frontend calls |
-| `2` | Notify | Background check and state events |
-| `3` | Automatic | Check, verify, install, and restart |
-
-Omitting update policy disables every updater route. Production feed and
-artifact URLs require HTTPS.
-
-## Generate and protect a key
-
-```bash
-pam desktop update-key \
-  --output /secure/my-app-update.key
-```
-
-The command creates a 32-byte Ed25519 seed, prints only its public key, and
-requires owner-only permissions on Unix. Store the private file in a secret
-manager.
-
-## Publish a feed
-
-```bash
-pam desktop publish-update \
-  --key /secure/my-app-update.key \
-  --output dist/stable.json \
-  --published-at 2026-07-26T09:00:00Z \
-  --artifact \
-linux,x86_64,portable,dist/app-linux.tar.gz,https://cdn.example.com/app-linux.tar.gz
-```
-
-The publisher calculates byte length and SHA-256, serializes the closed
-schema in canonical field order, signs it, stages the feed atomically, and
-refuses replacement without `--force`.
-
-The stable 1.x target is Linux x86-64. Windows and macOS feed parsing is
-experimental and outside the published support contract.
-
-## Frontend lifecycle
-
-```js
-const current = await window.pam.updater.status();
-const checked = await window.pam.updater.check();
-
-if (checked.state === 4) {
-  const ready = await window.pam.updater.download();
-  if (ready.state === 6) {
-    await window.pam.updater.install();
-  }
+```json title="pam-desktop.json"
+{
+    "applicationId": "com.example.notes",
+    "version": "1.0.0",
+    "updates": {
+        "endpoint": "https://updates.example.com/notes/stable.json",
+        "publicKey": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "channel": "stable",
+        "policy": "notify"
+    }
 }
 ```
 
-`status()` reads the current state without starting a feed request. `check()`
-performs the signed feed check, `download()` fetches and verifies the selected
-artifact, and `install()` starts the detached atomic replacement flow.
+| Field | Default | Rules |
+| --- | --- | --- |
+| `endpoint` | required | HTTPS URL of the feed, without credentials or fragment. |
+| `publicKey` | required | The 32-byte Ed25519 public key as 64 lowercase hex characters. |
+| `channel` | `stable` | Starts with a letter; letters, digits, `.`, `-`, `_`. |
+| `policy` | `manual` | `manual`, `notify` or `automatic`. |
 
-States are sequential integers: disabled `1`, idle `2`, checking `3`,
-available `4`, downloading `5`, ready `6`, applying `7`, up-to-date `8`, and
-failed `9`.
+| Policy | Behavior |
+| --- | --- |
+| `manual` | Nothing happens until the application calls `Updates::check()`. |
+| `notify` | The host checks the feed at startup and reports what it found. |
+| `automatic` | The host checks, downloads, verifies, installs and restarts the application. |
 
-The host strictly verifies the feed signature before target selection.
-Downloads are bounded by the signed length and must match SHA-256. Installation
-uses a copied helper, a same-filesystem staging directory, per-file manifest
-verification, atomic bundle swap, one previous-version rollback slot, final
-verification, and relaunch.
+Policies act at startup of an installed bundle, never under `pam desktop dev`. An invalid `updates` block stops `build`; a running application with an invalid block logs the problem and runs with updates disabled. The feed is fetched once per start: no requests and no CPU while the application runs.
+
+## Create a signing key
+
+Generate the key once, on an offline or tightly controlled machine:
+
+```bash
+pam desktop update-key --output /secure/notes-update.key
+```
+
+The command writes a 32-byte Ed25519 seed with mode `0600`, refuses to overwrite a file, and prints only the public key: put that value in `updates.publicKey`. Keep the key file in a secret manager.
+
+:::danger
+Anyone with the private key can push code to every installed copy of your application. Never commit it, never put it in the project directory, and sign feeds only from a trusted release job.
+:::
+
+## Publish a release
+
+Build the portable artifacts on each system, collect them in the release job, and sign one feed listing every target:
+
+```bash
+pam desktop build --format portable
+
+pam desktop publish-update \
+  --key /secure/notes-update.key \
+  --output dist/stable.json \
+  --published-at 2026-12-01T14:00:00Z \
+  --notes-url https://example.com/releases/1.1.0 \
+  --expires-in 30 \
+  --artifact linux,x86_64,portable,dist/notes-1.1.0-linux-x86_64.tar.gz,https://cdn.example.com/notes-1.1.0-linux-x86_64.tar.gz \
+  --artifact macos,aarch64,portable,dist/notes-1.1.0-macos-aarch64.zip,https://cdn.example.com/notes-1.1.0-macos-aarch64.zip
+```
+
+Each `--artifact` is `platform,architecture,kind,local-path,HTTPS-URL`: platforms are `linux`, `macos` and `windows`, kinds are `portable` and `installer`. The updater installs portable archives; installers can be listed for download pages. The publisher computes sizes and hashes itself and refuses an existing destination without `--force`. Upload `stable.json` to the `endpoint` and the archives to their URLs.
+
+### Feed freshness
+
+A signature proves who published a feed, not when:
+
+- **Expiry (opt-in).** `--expires-in DAYS` (1 to 366) signs an expiry time into the feed. The updater refuses an expired feed, so re-sign it on a schedule. Hosts older than this feature reject feeds that carry it.
+- **No going back (always).** The updater records the newest version each channel offered and refuses a later feed that offers an older one.
+
+## Drive updates from PHP
+
+```php
+use Pam\Desktop\Updates;
+use Pam\Desktop\UpdateState;
+
+public function mount(): void
+{
+    Updates::onChange(function (UpdateState $state): void {
+        match ($state->status) {
+            UpdateState::AVAILABLE => $this->available = $state->availableVersion,
+            UpdateState::DOWNLOADING => $this->progress = $state->progress(),
+            UpdateState::READY => $this->canRestart = true,
+            UpdateState::FAILED => $this->error = $state->error,
+            default => null,
+        };
+    });
+
+    Updates::check();
+}
+
+public function download(): void
+{
+    Updates::download();
+}
+
+public function restart(): void
+{
+    Updates::install(); // the application closes and starts again on the new version
+}
+```
+
+| Method | Effect |
+| --- | --- |
+| `Updates::state($completed)` | Reads the current `UpdateState`. |
+| `Updates::check($completed)` | Asks the feed for a newer release. |
+| `Updates::download($completed)` | Downloads and verifies the available release. |
+| `Updates::install($completed)` | Applies it: the application closes and restarts. |
+| `Updates::onChange($listener)`, `offChange($id)` | Every change, whoever caused it. |
+
+`UpdateState` has `status`, `currentVersion`, `availableVersion`, `downloadedBytes`, `totalBytes`, `notesUrl`, `error` and `policy`, plus `isAvailable()`, `isReady()`, `isFailed()`, `isBusy()` and `progress()`. A refused operation completes with a `FAILED` state carrying the reason.
+
+:::tip
+Let users choose when to restart. Download in the background, then show a "Restart to update" button when the state is `READY`.
+:::
+
+## How installation works
+
+`install` starts a copy of the host as a helper and the application exits. The helper:
+
+1. verifies the archive against the signed SHA-256 again;
+2. waits for the application to exit;
+3. extracts the archive, which must hold exactly one bundle;
+4. verifies every file against the new bundle's `manifest.json`, and that it is the same application (on macOS, also the code signature);
+5. moves the installed bundle aside as `.previous`, moves the new one into place and verifies it again, rolling back if anything fails;
+6. starts the new version.
+
+Any failure restarts the installed (or restored) version and records the refused archive, so the `automatic` policy does not loop on a broken release. A journal makes an interrupted swap recoverable on the next attempt.
+
+Only applications that run from a bundle they may replace update themselves: the portable bundle (extracted or installed with `install.sh`) and the macOS `.app`. `.deb`, `.rpm`, AppImage and MSIX installations report a failure at `download` and are updated by their package managers.
+
+## Verification status
+
+The full flow (signature, tampered feed, wrong key, replaced archive, modified bundle, rollback and replay) was verified on Linux with portable bundles installed by `install.sh`. The macOS and Windows helpers are written and type-checked but not verified end to end.
+
+## Next steps
+
+- [Distribution](/desktop/distribution/)
+- [Security](/desktop/security/)
