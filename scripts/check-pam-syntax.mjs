@@ -9,7 +9,7 @@ const directComposerCommand = /^\s*composer\s+(?:install|update|require|remove|a
 // Pam\App belongs to pushinbr/pam-http, abandoned for Nimbus: apps that `pam init`
 // creates do not have it ("Class \"Pam\App\" not found"). Only the pam-http pages
 // (packages/http/) may show it. Sources inside JavaScript strings escape the backslash.
-const legacyPamApp = /\buse\s+Pam\\{1,2}App\s*;|\bnew\s+\\{0,2}Pam\\{1,2}App\s*\(/;
+const legacyPamApp = /\buse\s+\\{0,2}Pam\\{1,2}(?:App\b(?!\\)|\{[^}]*(?<![\w\\])App\b(?!\\))|\bnew\s+\\{0,2}Pam\\{1,2}App\s*\(/;
 const pamHttpPages = `packages${sep}http${sep}`;
 const components = join(root, 'src', 'components');
 
@@ -30,13 +30,30 @@ for (const example of ['docker build -t pam-crawl .', 'git clone https://github.
   }
 }
 
-for (const example of ['use Pam\\App;', 'use Pam\\\\App;', '$app = new Pam\\App();', '$app = new \\Pam\\App(discoverPackages: false);']) {
+for (const example of [
+  'use Pam\\App;',
+  'use Pam\\\\App;',
+  'use Pam\\App as Application;',
+  'use \\Pam\\App;',
+  'use Pam\\{App, Http\\Server};',
+  'use Pam\\{ Http\\Server, App };',
+  '$app = new Pam\\App();',
+  '$app = new \\Pam\\App(discoverPackages: false);',
+]) {
   if (!legacyPamApp.test(example)) {
     throw new Error(`Legacy Pam\\App detector does not reject: ${example}`);
   }
 }
 
-for (const example of ['use Nimbus\\App;', 'use Pam\\Http\\Server;', 'use Pam\\Apps\\Thing;', 'use Pam\\App\\Middleware;']) {
+for (const example of [
+  'use Nimbus\\App;',
+  'use Pam\\Http\\Server;',
+  'use Pam\\Apps\\Thing;',
+  'use Pam\\App\\Middleware;',
+  'use Pam\\Application;',
+  'use Pam\\{Http\\Server, Http\\Request};',
+  'use Pam\\{Http\\App};',
+]) {
   if (legacyPamApp.test(example)) {
     throw new Error(`Legacy Pam\\App detector rejects: ${example}`);
   }

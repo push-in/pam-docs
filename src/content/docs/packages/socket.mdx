@@ -70,13 +70,23 @@ $app->listen((int) (getenv('PAM_PORT') ?: 3000));
 
 HTTP routes stay in `routes.php`, as in any [Nimbus](/packages/nimbus/) project.
 
-Clients connect to the `/ws` path of the same host and port:
+Clients connect to the `/ws` path of the same host and port. This Node.js client sends the token in the
+`Authorization` header that `auth()` checks (Node's built-in `WebSocket` accepts a `headers` option):
 
 ```js title="client.js"
-const ws = new WebSocket('ws://127.0.0.1:3000/ws');
+const ws = new WebSocket('ws://127.0.0.1:3000/ws', {
+  headers: { authorization: `Bearer ${process.env.SOCKET_TOKEN}` },
+});
 
 ws.onmessage = (event) => console.log(JSON.parse(event.data));
 ws.onopen = () => ws.send(JSON.stringify({ event: 'chat.send', id: 7, data: { body: 'Hi Alice' } }));
+```
+
+Start the server and the client with the same token:
+
+```bash
+SOCKET_TOKEN=dev-secret pam dev index.php
+SOCKET_TOKEN=dev-secret node client.js
 ```
 
 The client receives:
