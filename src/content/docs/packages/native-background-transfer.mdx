@@ -21,7 +21,7 @@ optional steps before the main request, the upload or download itself, then
 follow-up requests that read earlier responses. Android uses WorkManager 2.11.2
 (expedited `dataSync` foreground work when a notification is set) and OkHttp
 4.12.0; iOS uses background `URLSession`s and relaunches the app to chain the
-next step. Requires PAM Native `>=1.0.35 <2.0.0`.
+next step. Requires PAM Native `^1.53.1`.
 
 ```php
 use Pam\Native\BackgroundTransfer\{Backoff, BackgroundTransfer, HttpStep, Multipart, Secret, TransferHandle, TransferNotification, TransferSnapshot};
