@@ -90,16 +90,19 @@ Fixes are on their way in the next patch releases.
   504, but the requests already queued on that worker get a connection reset
   instead of being served. Keep blocking work under the timeout, raise
   `requestTimeoutMs` for slow endpoints, or run more than one worker.
-- **PHP extension isolation has no effect on Linux x86_64 and macOS.** These
-  builds compile every extension in, so `--php-extension` and the extension
-  profiles leave the worker with all of them, and they also turn off the
+- **PHP extension isolation does not work in 2.2.29.** On Linux x86_64 and
+  macOS every extension is built in, so `--php-extension` and the extension
+  profiles leave the worker with all of them. On Linux aarch64, which loads
+  extensions as shared modules, they look for the listed extensions in PHP's
+  built-in directory (`/usr/lib/php/20250925`) instead of PAM's
+  `lib/php/extensions`, so the worker starts without them, or with a system
+  PHP's copies when one is installed. On every target they also turn off the
   `conf.d` scan. Where you relied on isolation, drop those flags and the
-  profile on these builds, then put `disable_functions` in an `.ini` file in a
-  directory listed in `PAM_PHP_INI_SCAN_DIR`. PHP 8.5 has no `disable_classes`,
-  so classes such as `SoapClient` cannot be removed through configuration:
-  never `unserialize()` untrusted data without `allowed_classes`. FFI stays
+  profile, then put `disable_functions` in an `.ini` file in a directory listed
+  in `PAM_PHP_INI_SCAN_DIR`. PHP 8.5 has no `disable_classes`, so classes such
+  as `SoapClient` cannot be removed through configuration: never
+  `unserialize()` untrusted data without `allowed_classes`. FFI stays
   unavailable to application code under the default `ffi.enable=preload`.
-  Linux aarch64 is not affected.
 - **`PAM_IO_THREADS` has no effect.** The 2.2.29 core does not read it: each
   worker serves HTTP on the thread that runs PHP, so a blocking call holds that
   worker's other connections until it returns or `requestTimeoutMs` expires.
