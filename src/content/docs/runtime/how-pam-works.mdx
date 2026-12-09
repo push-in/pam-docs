@@ -94,7 +94,7 @@ Since PAM 2.2.25, plain HTTP/1 connections are served **on the PHP thread itself
 
 From 2.2.25 to 2.2.28, `PAM_IO_THREADS=1..16` restored the previous model, where separate I/O threads own the sockets. The C runtime of 2.2.29 does not read the variable.
 
-TLS listeners always use I/O threads. HTTP/2 (h2c and TLS ALPN `h2`) and HTTP/3 over QUIC are served by the same worker and reach the same PHP handler.
+TLS runs on the worker thread too, unless the worker has 3 or more CPUs to itself: then 2 helper threads run the handshakes and the record crypto and hand the worker a plaintext connection (`PAM_TLS_THREADS=N`, 0 to 16, sets the number). HTTP/2 (h2c and TLS ALPN `h2`) and HTTP/3 over QUIC are served by the same worker and reach the same PHP handler.
 
 ### Request Fibers
 

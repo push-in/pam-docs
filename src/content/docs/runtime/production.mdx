@@ -164,7 +164,7 @@ PAM can terminate TLS itself. Set `tlsCert` and `tlsKey` to PEM files:
 - **HTTP/2** is served over TLS with ALPN `h2` and over cleartext with prior knowledge (h2c). Tune it with `http2MaxConcurrentStreams` (256), `http2StreamWindowBytes` (1 MiB) and `http2ConnectionWindowBytes` (4 MiB).
 - **HTTP/3** (QUIC) is on by default (`http3: true`) when TLS is configured. It needs the same port open for **UDP** as well as TCP; set `'http3' => false` where UDP is not exposed.
 - Certificates and keys are read when a worker starts. After renewing them, reload the cluster (`kill -HUP <master-pid>` or `pam reload <name>`).
-- TLS connections always use separate I/O threads, and connections TLS-terminated by PAM are not balanced between sibling workers.
+- TLS runs on the worker thread unless the worker has 3 or more CPUs to itself; then 2 helper threads run the handshakes and the record crypto (`PAM_TLS_THREADS=N`, 0 to 16, sets the number). Connections TLS-terminated by PAM are not balanced between sibling workers.
 
 ## Threads and Blocking Code
 
