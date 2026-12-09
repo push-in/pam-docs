@@ -199,6 +199,18 @@ systemctl --user enable --now pamd.service
 
 `pam startup --install` writes `~/.config/systemd/user/pamd.service`. To restore the saved list by hand, run `pam resurrect`. For the service to run without an open login session, enable lingering for the user (`loginctl enable-linger <user>`).
 
+### Updating PAM
+
+`pam self-update` activates the new release for the next `pam` command. `pamd` and the applications it started keep running the binary they started with, and `pam restart NAME` on its own goes through that same `pamd`. To move them to the new release:
+
+```bash
+pam daemon stop         # the applications keep serving
+pam restart api         # starts the new pamd; repeat for each application in pam ps
+pam startup --install   # rewrites the boot unit, if you installed one
+```
+
+`pam restart` replaces the application's master, so plan it like any restart; `pam reload` keeps the master, and with it the old binary. Through PAM 2.2.30, `pam startup --install` writes the versioned path of the running release (under `~/.local/share/pam/`) into the unit, so run it after every update: otherwise `pamd` keeps starting the old release at boot, and stops starting once the installer prunes that release (it keeps the active release and the two before it).
+
 ### State Location
 
 | What | Where |
