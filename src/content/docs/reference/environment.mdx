@@ -63,7 +63,7 @@ Projects created by `pam init` read these in their entry point. They are convent
 | `PAM_METRICS_PUBLIC` | unset | `1` serves the worker metrics path to any peer (`metricsPublic`) |
 | `PAM_WEBSOCKET_ORIGINS` | unset | Comma-separated browser origins allowed to open WebSockets; overrides `websocketOrigins` |
 | `PAM_MAX_INFLIGHT_BODY_BYTES` | `memory_limit / 4` | Overrides `maxInflightBodyBytes`; `0` disables the budget |
-| `PAM_IO_THREADS` | `0` | `0` serves HTTP/1 on the PHP thread; `1` to `16` adds separate I/O threads (TLS always uses at least one) |
+| `PAM_IO_THREADS` | unset | Not read since 2.2.29: each worker serves HTTP/1 on the PHP thread. From 2.2.25 to 2.2.28, `1` to `16` added separate I/O threads |
 | `PAM_DRAIN_IDLE_MS` | `1000` | How long a draining worker keeps idle connections open (maximum 30000) |
 | `PAM_DRAIN_QUIESCE_MS` | `100` | How long a draining listener keeps accepting before handing off (maximum 5000) |
 | `PAM_NODE_ID` | host, worker and PID | Node identifier used by WebSocket adapters across machines |

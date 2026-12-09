@@ -54,7 +54,7 @@ The documentation uses three labels consistently:
 
 ## Server Runtime
 
-The runtime keeps PHP in memory, schedules native I/O through Tokio, runs each
+The runtime keeps PHP in memory, schedules native I/O on its event loop, runs each
 request in its own Fiber, and supervises workers. Since the 2.2 line it also
 provides:
 

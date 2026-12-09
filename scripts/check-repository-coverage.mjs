@@ -15,6 +15,7 @@ const requiredRepositories = [
   'pam-native',
   'pam-native-audio',
   'pam-native-auth',
+  'pam-native-age-range',
   'pam-native-background-transfer',
   'pam-native-bluetooth',
   'pam-native-calls',

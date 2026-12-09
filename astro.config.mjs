@@ -30,7 +30,7 @@ export default defineConfig({
       title: 'PAM',
       titleDelimiter: '—',
       description:
-        'PAM keeps PHP always in memory: a persistent runtime written in Rust for servers, Laravel, native mobile and desktop apps.',
+        'PAM keeps PHP always in memory: a persistent runtime written in C for servers, Laravel, native mobile and desktop apps.',
       logo: {
         src: './src/assets/pam-mark.svg',
         alt: 'PAM',

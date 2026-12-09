@@ -120,7 +120,7 @@ An `applicationId` needs at least two dot-separated segments, each starting with
 
 ## The command line
 
-Every command runs through the PAM CLI as `pam desktop <command>`, or directly as `vendor/bin/pam-desktop <command>` when a PHP 8.5 is on `PATH`.
+Every command runs through the PAM CLI as `pam desktop <command>`, or as `pam vendor/bin/pam-desktop <command>`; neither needs a PHP on `PATH`.
 
 ```text
 pam desktop init [directory] [--name NAME] [--id APPLICATION-ID]

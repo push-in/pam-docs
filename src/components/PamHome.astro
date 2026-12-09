@@ -23,23 +23,21 @@ const showcase = [
     id: 'http',
     label: 'HTTP API',
     title: 'index.php',
-    run: 'pam dev',
-    caption: 'An HTTP server in plain PHP. The app boots once and stays warm between requests.',
+    run: 'pam index.php',
+    caption: 'An HTTP server in plain PHP, with no package to install. The app boots once and stays warm between requests.',
     code: `<?php
 
 declare(strict_types=1);
 
-use Pam\\App;
+use Pam\\Http\\Request;
+use Pam\\Http\\Response;
+use Pam\\Http\\Server;
 
-$app = new App();
-
-$app->get('/users/{id}', static fn ($request, $response) =>
-    $response->json([
-        'id' => $request->route('id'),
-    ])
-);
-
-$app->listen(3000);`,
+Server::create(static fn (Request $request, Response $response): Response =>
+    preg_match('#^/users/(\\d+)$#', $request->path, $route) === 1
+        ? $response->json(['id' => (int) $route[1]])
+        : $response->json(['error' => 'Not Found'], 404)
+)->listen(3000);`,
   },
   {
     id: 'laravel',
@@ -129,8 +127,8 @@ const features = [
     icon: 'M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3Zm0 0v18M4 7.5l16 9M20 7.5l-16 9',
   },
   {
-    title: 'Rust at the boundary',
-    body: 'Sockets, timers, TLS and HTTP/1.1, HTTP/2 and HTTP/3 run on Tokio. PHP runs through the embed SAPI, not a shim.',
+    title: 'C core, embedded PHP',
+    body: 'Sockets, timers, TLS and HTTP/1.1, HTTP/2 and HTTP/3 run in a C core. PHP runs inside it through the embed SAPI, not a shim.',
     icon: 'M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6',
   },
   {
@@ -182,7 +180,7 @@ const targets = [
 
 const gh = (name: string) => `https://github.com/push-in/${name}`;
 const packages = [
-  { name: 'pam-http', area: 'Server', body: 'Express-like routing with a Laravel-like structure: container, middleware, validation, resources.', docs: ['packages/http', 'ecosystem/http'] },
+  { name: 'nimbus', area: 'Server', body: 'The PHP framework that pam init --template api creates: routes, middleware, validation, Arcano models, queues and auth.', docs: ['packages/nimbus'] },
   { name: 'pam-laravel', area: 'Laravel', body: 'Production tooling, lifecycle safety, observability and deployment for Laravel on PAM.', docs: ['laravel/overview', 'ecosystem/laravel'] },
   { name: 'pam-native', area: 'Mobile', body: 'Fast native Android and iOS applications written in PHP, with a plugin ecosystem.', docs: ['native/overview', 'ecosystem/native'] },
   { name: 'pam-desktop', area: 'Desktop', body: 'Native Linux, macOS and Windows applications with PHP, without Electron.', docs: ['desktop/overview', 'ecosystem/desktop'] },
@@ -215,7 +213,7 @@ const footer = [
     links: [
       ['All packages', doc(['ecosystem', 'packages/overview'], path('/ecosystem/'))],
       ['Packagist', 'https://packagist.org/packages/pushinbr/'],
-      ['pam-http', packages[0].docsHref],
+      ['Nimbus', packages[0].docsHref],
       ['pam-crawl', packages[4].docsHref],
     ],
   },
@@ -245,7 +243,6 @@ const footer = [
 <div class="pam-home not-content">
   <!-- Hero -->
   <section class="hero" aria-labelledby="pam-hero-title">
-    <div class="hero-bg" aria-hidden="true"></div>
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <a class="hero-pill" href={`${releasesUrl}/tag/v${pamVersion}`}>
@@ -257,7 +254,7 @@ const footer = [
           PHP, always<br /> in <span class="hl">memory.</span>
         </h1>
         <p class="hero-lead">
-          PAM is a persistent PHP runtime written in Rust. Your Composer app boots once and stays warm,
+          PAM is a persistent PHP runtime written in C. Your Composer app boots once and stays warm,
           requests run in Fibers on async I/O, and the same PHP ships to servers, Laravel, Android, iOS
           and the desktop.
         </p>
@@ -286,7 +283,6 @@ const footer = [
 
       <!-- Code showcase -->
       <div class="showcase" data-pam-tabs>
-        <div class="showcase-glow" aria-hidden="true"></div>
         <div class="showcase-window">
           <div class="showcase-bar">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
@@ -365,7 +361,7 @@ const footer = [
     <div class="wrap">
       <header class="section-head">
         <p class="eyebrow">Performance</p>
-        <h2 id="perf-title">Measured, not promised.</h2>
+        <h2 id="perf-title">Benchmarks</h2>
         <p class="section-lead">
           Same app, same machine, published protocol. Against FrankenPHP and OpenSwoole, PAM won{' '}
           <strong>11 of 12</strong> throughput scenarios.
@@ -449,7 +445,7 @@ const footer = [
     <div class="wrap">
       <header class="section-head">
         <p class="eyebrow">One runtime, four targets</p>
-        <h2 id="targets-title">Write PHP. Ship it anywhere.</h2>
+        <h2 id="targets-title">Where PAM runs</h2>
       </header>
       <ul class="targets">
         {
@@ -517,7 +513,7 @@ const footer = [
     <div class="wrap">
       <header class="section-head">
         <p class="eyebrow">Quick start</p>
-        <h2 id="start-title">Start in 60 seconds.</h2>
+        <h2 id="start-title">Install and run</h2>
       </header>
       <ol class="steps">
         <li>
@@ -551,7 +547,7 @@ const footer = [
       <div class="cta">
         <PamMascot size={56} class="cta-mascot" />
         <div class="cta-copy">
-          <h2>Ready when you are.</h2>
+          <h2>Documentation and source</h2>
           <p>Read the guide, or go straight to the code.</p>
         </div>
         <div class="cta-actions">
@@ -743,25 +739,6 @@ const footer = [
     isolation: isolate;
   }
 
-  .hero-bg {
-    position: absolute;
-    inset: 0;
-    z-index: -1;
-    background:
-      radial-gradient(60rem 30rem at 80% -10%, color-mix(in srgb, var(--pam-accent) 16%, transparent), transparent 65%),
-      radial-gradient(40rem 24rem at -10% 20%, color-mix(in srgb, var(--pam-amber) 7%, transparent), transparent 70%);
-  }
-
-  .hero-bg::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background-image: radial-gradient(color-mix(in srgb, var(--pam-text) 13%, transparent) 1px, transparent 1px);
-    background-size: 22px 22px;
-    -webkit-mask-image: linear-gradient(to bottom, black, transparent 85%);
-    mask-image: radial-gradient(ellipse 80% 70% at 50% 30%, black, transparent 80%);
-  }
-
   .hero-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
@@ -926,16 +903,6 @@ const footer = [
     position: relative;
     min-width: 0;
     animation: pam-rise 800ms 200ms var(--pam-ease) both;
-  }
-
-  .showcase-glow {
-    position: absolute;
-    inset: 8% -4% -6% 6%;
-    z-index: -1;
-    border-radius: 2rem;
-    background: linear-gradient(135deg, color-mix(in srgb, var(--pam-accent) 40%, transparent), color-mix(in srgb, var(--pam-amber) 25%, transparent));
-    filter: blur(48px);
-    opacity: 0.45;
   }
 
   .showcase-window {
@@ -1565,15 +1532,6 @@ const footer = [
     background: #141412;
     color: #f2f1ec;
     isolation: isolate;
-  }
-
-  .cta::before {
-    content: '';
-    position: absolute;
-    inset: -40% -10% auto 40%;
-    height: 22rem;
-    z-index: -1;
-    background: radial-gradient(closest-side, rgba(255, 90, 42, 0.35), transparent);
   }
 
   .cta h2 {

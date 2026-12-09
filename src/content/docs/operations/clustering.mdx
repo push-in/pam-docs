@@ -49,7 +49,7 @@ The control plane token comes from the environment, not a flag: `PAM_ADMIN_TOKEN
 
 ## Choosing the Worker Count
 
-Start with one worker per CPU core (the default), then tune from measurements: p95/p99 latency, RSS per worker, event-loop lag and the capacity of your database. Each worker serves many concurrent requests on Fibers, so I/O-bound applications rarely need more workers than cores. Applications that block (synchronous calls, CPU-heavy work) need more workers, `PAM_IO_THREADS=1`, or a [process pool](/runtime/tasks/).
+Start with one worker per CPU core (the default), then tune from measurements: p95/p99 latency, RSS per worker, event-loop lag and the capacity of your database. Each worker serves many concurrent requests on Fibers, so I/O-bound applications rarely need more workers than cores. Applications that block (synchronous calls, CPU-heavy work) need more workers or a [process pool](/runtime/tasks/).
 
 ## Prefork and Shared OPcache
 

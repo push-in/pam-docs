@@ -14,15 +14,17 @@ production, so tests are fast and deterministic.
     ->assertJsonPath('id', '42');
 ```
 
-The client works with any application that implements `Pam\Contracts\Http\ApplicationInterface`, including
-[`Pam\App`](/packages/http/) from `pushinbr/pam-http`.
+The client works with any application that implements `Pam\Contracts\Http\ApplicationInterface`: `Nimbus\App`
+from [Nimbus](/packages/nimbus/), the framework of `pam init --template api` projects, and `Pam\App` from the
+older [`pushinbr/pam-http`](/packages/http/).
 
 ## Installation
 
-Add the package as a development dependency through PAM's Composer:
+Add the package as a development dependency through PAM's Composer, with PHPUnit if the project does not have it
+yet (`pam init --template api` projects do):
 
 ```bash
-pam composer require --dev pushinbr/pam-http-testing
+pam composer require --dev pushinbr/pam-http-testing phpunit/phpunit
 ```
 
 Tests run inside PAM's embedded PHP, so the runtime classes (`Pam\Http\Request`, `Pam\Http\Response`) are
@@ -40,14 +42,14 @@ import `Pam\Http\Testing` in new code.
 
 ## Writing Tests
 
-Build the application in the test, without package discovery so the test controls every provider:
+Build the application in the test, so it controls every route:
 
 ```php title="tests/UserApiTest.php"
 <?php
 
 declare(strict_types=1);
 
-use Pam\App;
+use Nimbus\App;
 use Pam\Http\Request;
 use Pam\Http\Response;
 use Pam\Http\Testing\TestClient;
@@ -57,7 +59,7 @@ final class UserApiTest extends TestCase
 {
     public function testShowsAUser(): void
     {
-        $app = new App(discoverPackages: false);
+        $app = new App();
         $app->get('/users/{id}', static fn (Request $request, Response $response): Response =>
             $response->json(['id' => $request->route('id'), 'notify' => $request->getQuery('notify')]));
 
@@ -77,8 +79,8 @@ PHPUnit assertions, add `addToAssertionCount()` (or a final `assert*` call) so P
 risky.
 
 :::tip
-Share the route definitions between `index.php` and your tests by returning the configured `App` from a file
-such as `bootstrap/app.php`, and call `listen()` only in `index.php`.
+A Nimbus project already returns its configured application from `bootstrap/app.php`, and `index.php` only calls
+`listen()`. Test the real routes with `new TestClient(require __DIR__ . '/../bootstrap/app.php')`.
 :::
 
 ## Making Requests

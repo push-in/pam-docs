@@ -66,7 +66,8 @@ const native = {
       item('Plugin Kit', 'packages/native-plugin-kit'),
       group('UI Kit', [
         item('PAM Native UI', 'packages/mobile-ui'),
-        item('UI Component Catalog', 'packages/mobile-ui-catalog'),
+        item('UI Component Reference', 'packages/native-ui-components'),
+        item('UI 1.x Catalog', 'packages/mobile-ui-catalog'),
       ]),
       group('Media and Graphics', [
         item('Camera', 'packages/native-camera'),
@@ -96,6 +97,7 @@ const native = {
       ]),
       group('Cloud, Commerce and Identity', [
         item('Auth and Secure Storage', 'packages/native-auth'),
+        item('Age Range', 'packages/native-age-range'),
         item('Payments', 'packages/native-payments'),
         item('Subscriptions', 'packages/native-subscriptions'),
         item('Firebase', 'packages/native-firebase'),

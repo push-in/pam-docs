@@ -186,7 +186,7 @@ $copied = Streams::pipe(
 ```
 
 :::tip
-Regular files are always "ready" to the kernel, so wrapping a local file does not make reads asynchronous. For large local files, prefer [`Pam\Filesystem\File`](/runtime/filesystem/#reading-and-writing-files), which runs on Tokio's blocking pool.
+Regular files are always "ready" to the kernel, so wrapping a local file does not make reads asynchronous. For large local files, prefer [`Pam\Filesystem\File`](/runtime/filesystem/#reading-and-writing-files), which runs on the runtime's helper pool.
 :::
 
 ## Next Steps
