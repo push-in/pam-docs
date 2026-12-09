@@ -1,6 +1,6 @@
 ---
 title: PAM Native Share Extension
-description: Receive text, URLs, and sandboxed file copies from Android shares and an iOS Share Extension through a process-safe inbox.
+description: Receive text, links and files from the Android share sheet and an iOS Share Extension through a drained inbox.
 ---
 
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
@@ -16,19 +16,75 @@ pam doctor
 pam native dev
 ```
 
+`pushinbr/pam-native-share-extension` 0.3.1 adds `ACTION_SEND` /
+`SEND_MULTIPLE` intent filters on Android and a generated iOS Share Extension
+(`PamShareExtension`, bundle suffix `.share`) that copies shared files into the
+App Group `group.<application-id>.pam-native`. Requires PAM Native
+`>=1.16.0 <2.0.0`.
+
+## Choose the accepted types
+
+By default the app is offered for every share (`*/*`), several items at once.
+Narrow it in `pam-native.json`; native prepare and every build read it:
+
+```json
+{
+    "plugins": {
+        "shareExtension": {
+            "accept": ["text/plain", "image/*", "video/*"],
+            "multiple": ["image/*", "video/*"]
+        }
+    }
+}
+```
+
+- `accept` (default `["*/*"]`): 1 to 16 lowercase MIME types, `type/subtype`
+  or `type/*`.
+- `multiple` (default `true`): `true` lets every accepted type arrive several
+  at once, `false` allows single items only, or list the accepted types that
+  may.
+
+Android gets one `SEND` intent filter per type, plus `SEND_MULTIPLE` for the
+`multiple` types. iOS gets a generated `NSExtensionActivationRule`:
+`text/plain` enables text and web URLs, `image/*` images (up to 32, or 1),
+`video/*` movies (up to 8, or 1), `*/*` keeps the previous rule (text, 8 URLs,
+32 files, 32 images, 8 movies), and specific types such as `application/pdf`
+become a `UTI-CONFORMS-TO` predicate. With the example above, sharing a PDF
+no longer lists the app. Keep validating what arrives: the share sheet is
+untrusted input.
+
 ```php
+use Pam\Native\ShareExtension\{SharedItem, SharedItemKind, ShareInbox};
+
 (new ShareInbox())->drain(function (array $items): void {
-    foreach ($items as $item) handleSharedItem($item);
+    foreach ($items as $item) {          // SharedItem: identifier, kind, value, mimeType, createdAtMillis
+        match ($item->kind) {
+            SharedItemKind::Text, SharedItemKind::Url => $this->prefill($item->value),
+            SharedItemKind::File => $this->attach($item),
+        };
+    }
 });
 ```
 
-`ShareInbox` drains process-safe platform items; `SharedItem` exposes normalized
-text, URL, or copied-file value; `SharedItemKind` is an integer-backed type.
+Drain after launch and on every resume; drained entries are consumed. Validate
+MIME type and content before using a file.
 
-Drain after launch and each resume. Returned entries are consumed, so move files
-that must survive into application-owned storage before completion. iOS app and
-extension share `group.<application-id>.pam-native`; Android intent filters are
-generated from the package manifest. Never trust MIME, extension, contents, or
-size—validate before parsing/upload.
+## Core `IncomingShares` or this package?
 
-`ShareExtensionPluginProvider` registers the extension and inbox contract.
+On iOS, this package's Share Extension is what fills the App Group inbox. You
+can consume that inbox with `ShareInbox` (one `SharedItem` per text, link or
+file, files as raw App Group tokens) or with the core
+`Pam\Native\System\IncomingShares` API (`initial()` and `listen()`), which
+groups each share and imports its files into the app sandbox as
+`FileReference`s. Both drain the same entries, so pick one. Types in the core
+`android.shareTargets` are merged into the same Android filters. Zé Chat
+accepts RN's types through `plugins.shareExtension` and consumes them with
+`IncomingShares`.
+
+On iOS, register the App Group for the app and the extension bundle ids and
+include it in both provisioning profiles.
+
+## Reference
+
+- [README: setup, platform semantics, API and checklist](https://github.com/push-in/pam-native-share-extension#readme)
+- [Runnable share inbox example](https://github.com/push-in/pam-native-share-extension/tree/main/example)

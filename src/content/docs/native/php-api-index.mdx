@@ -27,7 +27,8 @@ pam doctor
 | Styling | `Style`, `Theme`, `PropKey`, `CssColor` |
 
 Component attributes live in `Pam\Native\Attributes`: `Prop`, `State`,
-`Computed`, `Action`, `Event`, `Slot`, `Tag`, and `Expose`. See
+`Computed`, `Action`, `Event`, `Slot`, `Tag`, `Expose`, and `AlwaysRender`, which
+opts a component out of [render memoization](/native/memoization/). See
 [Component runtime](../component-runtime/).
 
 ## Layout, text and input enums
@@ -51,14 +52,17 @@ Input and interaction event values are `InputContentSizeEvent`, `InputKeyEvent`,
 ## Accessibility and appearance
 
 `AccessibilityRole`, `AccessibilityImportance`, `AccessibilityLiveRegion`,
-`AccessibilityCheckedState`, `UserInterfaceAppearance`,
-`StatusBarAppearance`, `WindowMetrics`, `AppState`, and `MemoryPressure`.
+`AccessibilityCheckedState`, `Appearance`, `AppearanceMode`,
+`UserInterfaceAppearance`, `StatusBarAppearance`, `WindowMetrics`,
+`PixelRatio`, `AppState`, and `MemoryPressure`. See
+[Appearance and theming](/native/appearance/).
 
 ## Animation, modal and media values
 
 | Area | Types |
 | --- | --- |
-| Animation | `AnimationKind`, `AnimationEasing`, `AnimationFillMode`, `AnimationKeyframe`, `AnimationPlayState`, `MotionPreset` |
+| Animation | `AnimationKind`, `AnimationEasing`, `AnimationFillMode`, `AnimationKeyframe`, `AnimationPlayState`, `MotionPreset`; `Pam\Native\Animation\{Animation, AnimationPreset, Drag, Easing, Spring, TapEffect, Transition}` ([guide](/native/gestures-and-animation/)) |
+| Events | `PressEvent`, `GestureEvent`, `GestureSettleEvent`, `ScrollPhaseEvent`, `LayoutEvent`, `TextLayoutEvent`, `MediaReadyEvent` |
 | Modal/sheet | `ModalAnimationType`, `ModalPresentation`, `ModalOrientation`, `BottomSheetEvent`, `BottomSheetKeyboardBehavior` |
 | Image | `ImageFit`, `ImageResizeMethod`, `ImageCachePolicy`, `ImageLoadEvent`, `ImageErrorEvent`, `ImageProgressEvent`, `ImagePrefetchResult` |
 | Media | `MediaType`, `MediaPickerType`, `MediaPriority`, `MediaCachePolicy`, `MediaCacheEntryState`, `MediaCacheEvent`, `MediaReadyEvent`, `MediaTracksEvent` |
@@ -71,6 +75,8 @@ Input and interaction event values are `InputContentSizeEvent`, `InputKeyEvent`,
 `NetworkType`, `PermissionKind`, `PermissionStatus`, `PermissionDecision`,
 `PermissionRationale`, `NativeMenuItem`, `HapticFeedback`, `CacheUsage`,
 `NodeKind`, and `ModuleResultStatus`.
+Uncaught errors are described by `Pam\Native\Diagnostics\RuntimeError`
+(`RuntimeErrorPhase`, `StackFrame`) for `App::onError()` listeners.
 
 ## UI namespace
 
@@ -80,11 +86,11 @@ Input and interaction event values are `InputContentSizeEvent`, `InputKeyEvent`,
 | --- | --- |
 | Layout | `Screen`, `SafeAreaView`, `View`, `Column`, `Row`, `Grid`, `Spacer`, `Scroll`, `ScrollView`, `KeyboardAvoidingView` |
 | Text/input | `Text`, `Input`, `TextInput`, `InputAccessoryView`, `Button`, `Toggle`, `NativeSwitch` |
-| Interaction | `Pressable`, `InteractionRegion`, `GestureDetector`, `TouchableHighlight`, `TouchableNativeFeedback`, `TouchableOpacity`, `TouchableWithoutFeedback` |
+| Interaction | `Pressable`, `Swipeable`, `InteractionRegion`, `GestureDetector`, `TouchableHighlight`, `TouchableNativeFeedback`, `TouchableOpacity`, `TouchableWithoutFeedback` |
 | Lists | `FlatList`, `SectionList`, `VirtualizedList`, `VirtualGrid`, `NativeList`, `RefreshControl` |
 | Images/media | `Image`, `ImageBackground`, `MediaPlayer`, `DrawingCanvas`, `Canvas` |
 | Overlay/system | `Modal`, `BottomSheet`, `StatusBar`, `ActivityIndicator`, `Suspense`, `WebView`, `DrawerLayoutAndroid` |
-| Extension | `CustomView`, `Animated` |
+| Extension | `CustomView`, `Animated`, `Icon` |
 
 Shared behavior traits are `HasImageBehavior`, `HasInputBehavior`,
 `HasMediaCacheBehavior`, `HasRefreshControl`, and `HasScrollPhaseEvents`.
@@ -162,6 +168,7 @@ deep links, predictive back and shared elements.
 | `LocalFirst` | `LocalStore`, `LocalRecord`, `ConflictPolicy`, `EncryptedJournal` | [Offline Sync](../../packages/native-sync/) |
 | `Sync` | `OfflineMutationQueue`, `Mutation`, `MutationStatus` | [Offline Sync](../../packages/native-sync/) |
 | `Update` | `SignedUpdateManifest`, `UpdateChannel`, `UpdateDecision`, `UpdateDecisionStatus`, `UpdateActivationStatus`, `UpdateSlotManager`, `UpdateVerifier` | [OTA updates](../ota-updates/) |
+| `Pam\Native` | `Crypto` (Ed25519 verify, AES-256-GCM on every runtime), `CryptoBackend`, `CryptoUnavailableException` | [Platform runtime](../platform-runtime/#crypto-without-ext-sodium-and-ext-openssl) |
 
 ## Visual DOM and styling
 

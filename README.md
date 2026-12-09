@@ -1,24 +1,21 @@
-<!-- pam:product-page:start -->
 <div align="center">
 
-# PAM Documentation
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/banner-dark.svg">
+  <img src=".github/assets/banner-light.svg" width="880" alt="pam-docs: The complete technical documentation for PAM: runtime, Laravel, Native, Desktop and packages.">
+</picture>
 
-**The complete, honest technical record of the PAM platform.**
+**The complete, honest technical record of the PAM platform.**<br>
+Architecture, APIs, tutorials, security boundaries, production operations, compatibility, and known limits for every official PAM product. Read it at **[pamphp.com](https://pamphp.com/introduction/)**.
 
-Architecture, APIs, tutorials, security boundaries, production operations, compatibility, and known limits for every official PAM product.
+[![Documentation health](https://img.shields.io/github/actions/workflow/status/push-in/pam-docs/docs-health.yml?branch=main&label=docs)](https://github.com/push-in/pam-docs/actions/workflows/docs-health.yml)
 
-[![Release](https://img.shields.io/github/v/release/push-in/pam-docs?style=flat-square&label=stable)](https://github.com/push-in/pam-docs/releases)
-[![CI](https://img.shields.io/github/actions/workflow/status/push-in/pam-docs/pages.yml?branch=main&style=flat-square&label=CI)](https://github.com/push-in/pam-docs/actions)
-![PHP](https://img.shields.io/badge/PHP-8.5-777BB4?style=flat-square&logo=php&logoColor=white)
-![License](https://img.shields.io/github/license/push-in/pam-docs?style=flat-square)
-
-**[Documentation](https://pamphp.com/introduction/) · [Why this exists](#why-this-exists) · [What you can build](#what-you-can-build) · [Quick start](#quick-start) · [Issues](https://github.com/push-in/pam-docs/issues)**
+[Read the docs](https://pamphp.com/introduction/) · [Explore](#explore-the-platform) · [Local development](#local-development) · [Standard](#documentation-standard) · [Issues](https://github.com/push-in/pam-docs/issues)
 
 </div>
 
----
-
-## Why this exists
+<a id="why-this-exists"></a>
+## <picture><img src=".github/assets/icons/sparkle.svg" width="22" height="22" alt=""></picture> Why this exists
 
 Architecture, APIs, tutorials, security boundaries, production operations, compatibility, and known limits for every official PAM product.
 
@@ -29,26 +26,30 @@ Architecture, APIs, tutorials, security boundaries, production operations, compa
 | **This repository owns** | Canonical learning path and cross-repository product map |
 | **Boundary** | Source and issue ownership remain in each product repository |
 
-## What you can build
+**What you can learn here**
 
 - Choosing the right PAM product
 - Building a first production application
 - Understanding lifecycle, security, performance, and release evidence
 
-## Quick start
-
-```bash
-open https://pamphp.com/introduction/
-```
-
-The **[PAM documentation](https://pamphp.com/introduction/)** covers prerequisites, production setup, and the complete workflow. PAM projects keep normal manifests and lockfiles; product features stay in the package that owns them.
-<!-- pam:product-page:end -->
-
 PAM itself is the small persistent PHP runtime and process boundary. HTTP,
 Laravel, Native, Desktop, UI and integrations are independent Composer
 products built on top of that runtime—like packages around Node.js.
 
-## Source repositories
+<a id="explore-the-platform"></a>
+## <picture><img src=".github/assets/icons/globe.svg" width="22" height="22" alt=""></picture> Explore the platform
+
+| Area | What it covers |
+| --- | --- |
+| [Introduction](https://pamphp.com/introduction/) | Why PAM exists and how the ecosystem fits together |
+| [Server runtime](https://pamphp.com/runtime/how-pam-works/) | Persistent PHP, workers, Fibers, HTTP, async I/O and production |
+| [Laravel](https://pamphp.com/laravel/overview/) | Long-lived Laravel, isolation, workers, observability and deployment |
+| [PAM Native](https://pamphp.com/native/overview/) | Android/iOS, components, lifecycle, global store, media and native APIs |
+| [PAM Desktop](https://pamphp.com/desktop/overview/) | Desktop host, capabilities, plugins, security and distribution |
+| [Packages](https://pamphp.com/packages/overview/) | First-party Composer APIs and interoperability |
+
+<a id="source-repositories"></a>
+## <picture><img src=".github/assets/icons/layers.svg" width="22" height="22" alt=""></picture> Source repositories
 
 - [PAM runtime](https://github.com/push-in/pam)
 - [PAM Native core](https://github.com/push-in/pam-native)
@@ -74,21 +75,13 @@ protocol limits, security boundaries, performance evidence, compatibility
 status, release provenance, and known limitations. Ambition is welcome here;
 unsupported claims are not.
 
-## Explore the platform
+<a id="local-development"></a>
+## <picture><img src=".github/assets/icons/terminal.svg" width="22" height="22" alt=""></picture> Local development
 
-| Area | What it covers |
-| --- | --- |
-| [Introduction](https://pamphp.com/introduction/) | Why PAM exists and how the ecosystem fits together |
-| [Server runtime](https://pamphp.com/runtime/how-pam-works/) | Persistent PHP, Tokio, Fibers, HTTP, async I/O and production |
-| [Laravel](https://pamphp.com/laravel/overview/) | Long-lived Laravel, isolation, workers, observability and deployment |
-| [PAM Native](https://pamphp.com/native/overview/) | Android/iOS, components, lifecycle, global store, media and native APIs |
-| [PAM Desktop](https://pamphp.com/desktop/overview/) | Servo host, capabilities, plugins, security and distribution |
-| [Packages](https://pamphp.com/packages/overview/) | First-party Composer APIs and interoperability |
-
-## Local development
+You need Node.js 22.12 or newer.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -99,9 +92,12 @@ npm run validate
 ```
 
 Validation checks Astro content and types, builds the static site, verifies
-internal links, and runs the accessibility contract.
+internal links, and runs the accessibility and SEO contracts.
 
-## Documentation standard
+The site is built with Astro Starlight; content lives in `src/content/docs/`. The [`Documentation health`](.github/workflows/docs-health.yml) workflow runs `npm run validate` on every pull request and, weekly, also compares the docs with the latest PAM release (`npm run check:freshness`).
+
+<a id="documentation-standard"></a>
+## <picture><img src=".github/assets/icons/book.svg" width="22" height="22" alt=""></picture> Documentation standard
 
 Every significant capability should include:
 
@@ -116,3 +112,21 @@ Every significant capability should include:
 See the
 [documentation contribution guide](https://pamphp.com/community/documentation/)
 for the complete publishing contract.
+
+<a id="pam-ecosystem"></a>
+## <picture><img src=".github/assets/icons/plug.svg" width="22" height="22" alt=""></picture> Part of the PAM ecosystem
+
+<p align="center"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/assets/pam-wordmark-dark.svg">
+  <img src=".github/assets/pam-wordmark-light.svg" height="56" alt="PAM">
+</picture></p>
+
+PAM runs PHP natively on servers, desktops and phones. This repository is one piece of it.
+
+| [**PAM**](https://github.com/push-in/pam) | [**PAM Desktop**](https://github.com/push-in/pam-desktop) | [**PAM Native**](https://github.com/push-in/pam-native) | [**Ecosystem**](https://pamphp.com/ecosystem/) |
+| --- | --- | --- | --- |
+| the runtime and CLI | native desktop apps in PHP | native Android and iOS apps in PHP | every official package and plugin |
+
+<sub>Docs: [pamphp.com](https://pamphp.com/introduction/) · [Issues](https://github.com/push-in/pam-docs/issues)</sub>
+
+<p align="center"><sub>No license file yet · Made in Brazil by Pushin</sub></p>
