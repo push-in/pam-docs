@@ -17,9 +17,9 @@ pam native dev
 ```
 
 ```bash
-vendor/bin/pam-native-plugin new acme/pam-native-biometric ./pam-native-biometric
-vendor/bin/pam-native-plugin validate ./pam-native-biometric/pam-native.plugin.json
-vendor/bin/pam-native-plugin compile ./pam-native-biometric/pam-native.idl.json ./generated
+pam vendor/bin/pam-native-plugin new acme/pam-native-biometric ./pam-native-biometric
+pam vendor/bin/pam-native-plugin validate ./pam-native-biometric/pam-native.plugin.json
+pam vendor/bin/pam-native-plugin compile ./pam-native-biometric/pam-native.idl.json ./generated
 ```
 
 `Scaffolder` creates a package plus CI; `ManifestValidator` verifies metadata,
