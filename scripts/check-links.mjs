@@ -41,7 +41,7 @@ for (const file of htmlFiles) {
       : `/${sourceRelative}`;
     const url = new URL(
       href,
-      `https://pam.dev${basePath}${sourcePathname}`,
+      `https://pamphp.com${basePath}${sourcePathname}`,
     );
     const decodedPathname = decodeURIComponent(url.pathname);
     const pathname =

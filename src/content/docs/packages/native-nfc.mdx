@@ -18,7 +18,7 @@ pam native dev
 
 ```php
 $nfc->beginRead(fn (bool $ok, ?string $error) => null);
-$nfc->write(NdefRecord::uri('https://pam.dev'), fn (bool $ok, ?string $error) => null);
+$nfc->write(NdefRecord::uri('https://example.com'), fn (bool $ok, ?string $error) => null);
 $nfc->poll(fn (array $events) => handleNfcEvents($events));
 ```
 

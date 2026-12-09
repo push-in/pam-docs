@@ -12,14 +12,14 @@ Because workers are persistent, an exception never takes the process down. The r
 
 ## Problem Details
 
-Nimbus answers every error with an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` body. The `code` is a stable integer that clients can switch on:
+Nimbus answers every error with an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` body. The `code` is a stable integer that clients can switch on, and the `type` is the code's page under [Problem Types](/problems/):
 
 ```bash
 $ curl -i http://127.0.0.1:3000/nothing-here
 HTTP/1.1 404 Not Found
 content-type: application/problem+json; charset=utf-8
 
-{"type":"https:\/\/pam.dev\/problems\/4","title":"Route not found.","status":404,"code":4}
+{"type":"https:\/\/pamphp.com\/problems\/not-found\/","title":"Route not found.","status":404,"code":4}
 ```
 
 | `code` | `Nimbus\Http\ProblemCode` | Typical status |
@@ -66,7 +66,7 @@ throw new HttpException(409, ProblemCode::Conflict, 'Version conflict.', [
 ```
 
 ```json
-{"currentVersion":7,"type":"https:\/\/pam.dev\/problems\/5","title":"Version conflict.","status":409,"code":5}
+{"currentVersion":7,"type":"https:\/\/pamphp.com\/problems\/conflict\/","title":"Version conflict.","status":409,"code":5}
 ```
 
 To keep the cause for logs and debuggers, pass the original exception as the fifth argument (`previous`).
@@ -87,7 +87,7 @@ $router->get('/boom', function (): never {
 
 ```bash
 $ curl http://127.0.0.1:3000/boom
-{"type":"https:\/\/pam.dev\/problems\/8","title":"Internal Server Error","status":500,"code":8}
+{"type":"https:\/\/pamphp.com\/problems\/internal-error\/","title":"Internal Server Error","status":500,"code":8}
 ```
 
 ```json

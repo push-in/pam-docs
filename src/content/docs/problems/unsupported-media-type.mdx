@@ -1,0 +1,25 @@
+---
+title: Unsupported Media Type
+description: The Nimbus problem type unsupported-media-type (code 12, HTTP 415), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when an upload to a signed storage URL has a content type other than the one the URL allows, or is active content (HTML, SVG, XML, scripts), which storage refuses unless the application allows it.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/unsupported-media-type/` |
+| `code` | `12` (`Nimbus\Http\ProblemCode::UnsupportedMediaType`) |
+| `status` | `415` |
+
+```http
+HTTP/1.1 415 Unsupported Media Type
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/unsupported-media-type\/","title":"The upload has another content type.","status":415,"code":12}
+```
+
+## What the client does
+
+Send the file with the content type the upload URL was made for.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

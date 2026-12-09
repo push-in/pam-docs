@@ -1,0 +1,25 @@
+---
+title: Conflict
+description: The Nimbus problem type conflict (code 5, HTTP 409), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when the request conflicts with the current state of the resource, for example a stale version in an optimistic-locking update. `IdempotencyMiddleware` also answers with it, with `Retry-After: 1`, while a request with the same `Idempotency-Key` is still running, and when a key is reused with another request.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/conflict/` |
+| `code` | `5` (`Nimbus\Http\ProblemCode::Conflict`) |
+| `status` | `409` |
+
+```http
+HTTP/1.1 409 Conflict
+content-type: application/problem+json; charset=utf-8
+
+{"current_version":7,"type":"https:\/\/pamphp.com\/problems\/conflict\/","title":"Version conflict.","status":409,"code":5}
+```
+
+## What the client does
+
+Reload the resource and apply the change again. With `Retry-After`, wait that many seconds and repeat the same request with the same key.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

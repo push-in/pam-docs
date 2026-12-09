@@ -1,0 +1,25 @@
+---
+title: Payload Too Large
+description: The Nimbus problem type payload-too-large (code 11, HTTP 413), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when an upload to a signed storage URL is larger than the size the URL allows.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/payload-too-large/` |
+| `code` | `11` (`Nimbus\Http\ProblemCode::PayloadTooLarge`) |
+| `status` | `413` |
+
+```http
+HTTP/1.1 413 Content Too Large
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/payload-too-large\/","title":"The upload exceeds the allowed size.","status":413,"code":11}
+```
+
+## What the client does
+
+Send a smaller file, or ask the application for an upload URL that allows the size you need.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

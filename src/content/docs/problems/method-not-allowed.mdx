@@ -1,0 +1,25 @@
+---
+title: Method Not Allowed
+description: The Nimbus problem type method-not-allowed (code 9, HTTP 405), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when a route matches the path, but not the HTTP method. The response lists the allowed methods in the `Allow` header.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/method-not-allowed/` |
+| `code` | `9` (`Nimbus\Http\ProblemCode::MethodNotAllowed`) |
+| `status` | `405` |
+
+```http
+HTTP/1.1 405 Method Not Allowed
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/method-not-allowed\/","title":"Method Not Allowed","status":405,"code":9}
+```
+
+## What the client does
+
+Send the request with one of the methods in `Allow`.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

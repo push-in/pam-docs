@@ -1,0 +1,25 @@
+---
+title: Internal Error
+description: The Nimbus problem type internal-error (code 8, HTTP 500), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when the application threw an exception it did not handle. Nimbus logs its message, file and line, and never sends them to the client.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/internal-error/` |
+| `code` | `8` (`Nimbus\Http\ProblemCode::InternalError`) |
+| `status` | `500` |
+
+```http
+HTTP/1.1 500 Internal Server Error
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/internal-error\/","title":"Internal Server Error","status":500,"code":8}
+```
+
+## What the client does
+
+Retry later. When you report it, include the time of the request and its method and path, so the server logs can be found.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

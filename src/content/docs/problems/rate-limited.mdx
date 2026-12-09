@@ -1,0 +1,25 @@
+---
+title: Rate Limited
+description: The Nimbus problem type rate-limited (code 6, HTTP 429), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem when the client went over a rate limit: `RateLimitMiddleware`, `throttle()` or `ThrottleRequestsMiddleware`. The response carries `Retry-After`, `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/rate-limited/` |
+| `code` | `6` (`Nimbus\Http\ProblemCode::RateLimited`) |
+| `status` | `429` |
+
+```http
+HTTP/1.1 429 Too Many Requests
+content-type: application/problem+json; charset=utf-8
+
+{"type":"https:\/\/pamphp.com\/problems\/rate-limited\/","title":"Too Many Requests","status":429,"code":6}
+```
+
+## What the client does
+
+Wait the number of seconds in `Retry-After` before the next request.
+
+Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

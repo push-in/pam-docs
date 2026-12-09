@@ -42,7 +42,7 @@ To let the request through, call `$next->handle($request, $response)` and return
 
 ```bash
 $ curl http://127.0.0.1:3000/api/admin/stats
-{"type":"https:\/\/pam.dev\/problems\/2","title":"A valid API key is required.","status":401,"code":2}
+{"type":"https:\/\/pamphp.com\/problems\/unauthenticated\/","title":"A valid API key is required.","status":401,"code":2}
 $ curl -H 'x-api-key: secret' http://127.0.0.1:3000/api/admin/stats
 {"users":42}
 ```
