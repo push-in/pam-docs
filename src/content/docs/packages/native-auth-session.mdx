@@ -1,0 +1,98 @@
+---
+title: PAM Native Auth Session
+description: Sign in with OAuth 2.0 and OpenID Connect providers from PHP, in ASWebAuthenticationSession on iOS and Auth Tab or Custom Tabs on Android, with the callback URL returned to PHP.
+---
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add this package through PAM Composer:
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam doctor
+pam init my-app --template native
+cd my-app
+pam composer require pushinbr/pam-native-auth-session
+pam doctor
+pam native dev
+```
+
+Declare the scheme the provider redirects to as one of the app's own URL
+schemes, for each platform, and rebuild the app. A reverse-DNS scheme is the
+safest choice ([RFC 8252](https://www.rfc-editor.org/rfc/rfc8252#section-7.1)):
+
+```json
+{
+    "android": { "deepLinks": [{ "scheme": "com.example.app" }] },
+    "ios": { "urlSchemes": ["com.example.app"] }
+}
+```
+
+## Sign in
+
+Send PKCE (S256) and a random `state`, and exchange the code on your server.
+`Pkce` comes from [`pushinbr/pam-native-auth`](/packages/native-auth/).
+
+```php
+use Pam\AuthSession\AuthSession;
+use Pam\AuthSession\AuthSessionResult;
+use Pam\AuthSession\AuthSessionStatus;
+use Pam\AuthSession\AuthorizationResponseException;
+use Pam\Native\Auth\Pkce;
+
+$pkce = Pkce::generate();
+$state = bin2hex(random_bytes(16));
+$url = 'https://accounts.example.com/authorize?'.http_build_query([
+    'response_type' => 'code',
+    'client_id' => 'your-client-id',
+    'redirect_uri' => 'com.example.app:/oauth',
+    'scope' => 'openid email',
+    'code_challenge' => $pkce->challenge,
+    'code_challenge_method' => 'S256',
+    'state' => $state,
+]);
+
+AuthSession::start($url, callbackScheme: 'com.example.app')->then(
+    function (AuthSessionResult $session) use ($pkce, $state): void {
+        if ($session->status !== AuthSessionStatus::Completed) {
+            return; // Cancelled, or Unavailable with $session->error.
+        }
+        try {
+            $code = $session->authorizationCode($state);
+        } catch (AuthorizationResponseException $refused) {
+            return; // access_denied, a forged state or no code.
+        }
+        // Send $code and $pkce->verifier to your server for the token exchange.
+    },
+);
+```
+
+`AuthSession::start()` always fulfills with an `AuthSessionResult`, never an
+exception:
+
+| `status` | Meaning |
+| --- | --- |
+| `Completed` | The provider redirected to the callback scheme; `url` is the full callback URL |
+| `Cancelled` | The person closed the page (Cancel on iOS, back or close on Android) |
+| `Unavailable` | `error` says why: `sessionInProgress` (one at a time), `noBrowser`, `noScreen`, `unsupported` (built without the plugin) |
+| `InvalidArguments` | `invalidUrl` (not `https`) or `invalidScheme` (not one of the app's own schemes) |
+
+`authorizationCode($expectedState)` reads `code`, `state` and `error` from the
+callback's query (or fragment), compares the state in constant time and throws
+`AuthorizationResponseException` for a provider error, a wrong state or a
+missing code.
+
+## Platforms
+
+| Platform | Session | Notes |
+| --- | --- | --- |
+| iOS 15+ | `ASWebAuthenticationSession` over the app's key window | `$ephemeral = true` sets `prefersEphemeralWebBrowserSession` |
+| Android 8+ | Auth Tab (Chrome 137+), the redirect returns as an activity result | Ephemeral browsing where the browser supports it |
+| | Custom Tabs on browsers without Auth Tab, the redirect returns as the app's deep link | Closing the tab is `Cancelled` |
+
+The plugin adds no Android permission and keeps no URL, code or token. Plain
+`http` authorization URLs are accepted only on `localhost`, `127.0.0.1`,
+`[::1]` and the Android emulator's `10.0.2.2`, for local development servers.
+
+The [package README](https://github.com/push-in/pam-native-auth-session#readme)
+covers the callback scheme rules per platform, the security notes and the
+example app with its local OAuth server.
