@@ -94,7 +94,7 @@ An object definition accepts these keys:
 | --- | --- |
 | `script` | A PHP script, run by PAM's embedded PHP |
 | `bin` | A native executable, run directly |
-| `description` | Text shown by `pam commands` (at most 240 characters); defaults to "Application command" |
+| `description` | Text shown by `pam commands`: at most 240 characters, no control characters (escape sequences, line breaks); a longer one or one with a control character is an error (`PAM-E005`) when PAM reads the commands. Defaults to "Application command" |
 | `arguments` | Up to 32 strings inserted **before** the user's arguments |
 | `environment` | Up to 32 environment variables (uppercase names) set for the command |
 
