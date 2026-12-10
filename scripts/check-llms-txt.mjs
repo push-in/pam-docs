@@ -63,6 +63,28 @@ for (const topic of topics) {
   }
 }
 
+// Every text file must stay Markdown: no heading anchor text, and no heading or table
+// row glued to the middle of a line outside code fences.
+const textFiles = ['llms.txt', 'llms-full.txt', 'llms-small.txt', ...links
+  .filter((link) => link.includes('/_llms-txt/'))
+  .map((link) => link.slice(siteRoot.length))];
+for (const name of [...new Set(textFiles)]) {
+  let fenced = false;
+  let anchors = 0;
+  let glued = 0;
+  for (const line of read(name).split('\n')) {
+    if (/^\s*(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (fenced) continue;
+    if (line.includes('Section titled')) anchors++;
+    if (/[^\s#`>*|-] #{2,6} \S/.test(line) || /\S \| ?-{3,}/.test(line) && !line.trimStart().startsWith('|')) glued++;
+  }
+  if (anchors > 0) failures.push(`${name} has ${anchors} line(s) with Starlight's "Section titled" anchor text`);
+  if (glued > 0) failures.push(`${name} has ${glued} line(s) where a heading or a table is glued to other text`);
+}
+
 const allSlugs = topics.flatMap((topic) => slugsOf(topic.items));
 for (const name of ['llms-full.txt', 'llms-small.txt']) {
   const pages = (read(name).match(/^# /gm) ?? []).length;

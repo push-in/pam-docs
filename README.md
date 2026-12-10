@@ -100,7 +100,7 @@ For code agents, the build also publishes [`/llms.txt`](https://pamphp.com/llms.
 agents and an index of every page, generated from the same sidebar files as the
 site (`src/llms/index.mjs`), then `/llms-full.txt`, `/llms-small.txt` and one
 plain-text set per header tab under `/_llms-txt/`. `npm run check:llms-txt`
-fails when a link in it has no page in the build or a navigation page is missing.
+fails when a link in it has no page in the build, a navigation page is missing, or a text file stops being Markdown (heading anchor text, or a heading or table glued to a paragraph).
 
 `public/og-pam.png`, the link preview of every page, comes from
 `scripts/render-social-image.mjs`. Run `npm run render:social-image` after

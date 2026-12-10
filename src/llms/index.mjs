@@ -51,5 +51,9 @@ export function llmsTxtOptions(site, basePath) {
     demote: ['project/**', 'community/**', 'problems/**'],
     // llms-small.txt keeps the product docs: release notes and community pages stay in llms-full.txt.
     exclude: ['project/**', 'community/**'],
+    // Collapsing whitespace would put headings and table rows in the middle of a paragraph.
+    minify: { whitespace: false },
+    // Starlight's heading anchors ("Section titled …") are noise in plain text.
+    customSelectors: { all: ['.sl-anchor-link'] },
   };
 }
