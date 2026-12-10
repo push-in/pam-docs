@@ -179,7 +179,9 @@ A `bin` command runs with the project root as its working directory and receives
 - `PAM_BINARY`: the absolute path of the `pam` executable, so your tool can call back into PAM;
 - `PAM_PACKAGE_COMMAND=1`.
 
-PAM removes its private library paths (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`) and its `php.ini` settings (`PHPRC`, `PHP_INI_SCAN_DIR`) from the environment, so tools your executable starts (git, curl, a system `php`) use the host's own setup. `script` commands also receive `PAM_BINARY`.
+PAM removes its private library paths (`LD_LIBRARY_PATH`, `DYLD_LIBRARY_PATH`) from the environment and gives the PHP settings back to the host, so tools your executable starts (git, curl, a system `php`, Composer, phpstan) use the host's own setup. `PHPRC` and `PHP_INI_SCAN_DIR` hold what they held in the user's shell before the `pam` launcher pinned PAM's own `php.ini` and `conf.d`, and are absent when the user had not set them. Up to PAM 2.2.33, `PHP_INI_SCAN_DIR` reached the executable empty, which turns off the system PHP's `conf.d` (and its extensions).
+
+`script` commands run on PAM's own PHP, with PAM's `php.ini` and `conf.d`, and also receive `PAM_BINARY`.
 
 ## Naming Rules
 
