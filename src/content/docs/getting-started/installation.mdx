@@ -58,8 +58,8 @@ Keep your projects inside the Linux file system (for example `~/code`), not unde
 When it finishes, the installer prints the installed version and the release directory:
 
 ```text
-pam 2.2.29
-PAM installed at /home/alice/.local/share/pam/v2.2.29-linux-x86_64
+pam 2.2.32
+PAM installed at /home/alice/.local/share/pam/v2.2.32-linux-x86_64
 ```
 
 If the script also prints `Add /home/alice/.local/bin to PATH`, add that directory to your shell profile and open a new terminal:
@@ -98,7 +98,7 @@ The installer accepts a release tag as its only argument and reads a few environ
 
 | Variable | Purpose |
 | --- | --- |
-| `PAM_VERSION` | Release tag to install, such as `v2.2.29`. Defaults to the latest GitHub release. |
+| `PAM_VERSION` | Release tag to install, such as `v2.2.32`. Defaults to the latest GitHub release. |
 | `PAM_INSTALL_DIR` | Directory that holds the versioned release directories. Defaults to `$XDG_DATA_HOME/pam` or `~/.local/share/pam`. |
 | `PAM_BIN_DIR` | Directory for the `pam` symlink. Defaults to `$XDG_BIN_HOME` or `~/.local/bin`. |
 | `PAM_RELEASE_BASE_URL` | Alternate download base for a controlled mirror. |
@@ -106,8 +106,8 @@ The installer accepts a release tag as its only argument and reads a few environ
 Pin an exact version in CI and container builds so every run installs the same bits:
 
 ```bash
-curl -fsSL https://github.com/push-in/pam/releases/download/v2.2.29/install.sh \
-  | PAM_VERSION=v2.2.29 sh
+curl -fsSL https://github.com/push-in/pam/releases/download/v2.2.32/install.sh \
+  | PAM_VERSION=v2.2.32 sh
 ```
 
 Print the built-in help with `sh install.sh --help`.
@@ -135,7 +135,7 @@ PAM / SYSTEM DIAGNOSTICS
 ● [ok] PHP Embed version: 8.5.13
 ◆ [info] Embed SAPI: embed
 ◆ [info] Zend Engine: 4.5.13
-◆ [info] Embed php.ini: /home/alice/.local/share/pam/v2.2.29-linux-x86_64/etc/php.ini
+◆ [info] Embed php.ini: /home/alice/.local/share/pam/v2.2.32-linux-x86_64/etc/php.ini
 ◆ [info] Embed scanned INI files: 0
 ◆ [info] Xdebug=false · OPcache=true
 ```
@@ -163,7 +163,7 @@ Run `pam doctor` after every dependency change and before every release. In CI, 
 ```bash
 pam self-update --check   # verify and report a newer release, change nothing
 pam self-update           # install the latest authorized release
-pam self-update v2.2.29   # install one exact version
+pam self-update v2.2.32   # install one exact version
 ```
 
 Downgrades are refused unless you name the version and opt in explicitly:
@@ -174,14 +174,14 @@ pam self-update v2.2.28 --allow-downgrade
 
 The same applies to an installation of 3.0.0, the tag that PAM published on 2026-12-05 and withdrew on
 2026-12-08. The runtime is the same as 2.2.29, but 3.0.0 sorts above every 2.2.x release, so
-`pam self-update` never offers that installation a 2.2.x fix. Run `pam self-update v2.2.29 --allow-downgrade`
+`pam self-update` never offers that installation a 2.2.x fix. Run `pam self-update v2.2.32 --allow-downgrade`
 once, or the installer again; see [PAM 2.2.29](/project/release-2-2-29/).
 
 Re-running the installer script also works and is the simplest way to update inside container builds.
 
 ## Choosing the PHP Version
 
-Each PAM release embeds exactly one PHP build for the server runtime. PAM 2.2.29 ships **PHP 8.5.13**, and new projects require `php: ^8.5`. To move to a newer PHP patch release, update PAM; there is no separate PHP to manage.
+Each PAM release embeds exactly one PHP build for the server runtime. PAM 2.2.32 ships **PHP 8.5.13**, and new projects require `php: ^8.5`. To move to a newer PHP patch release, update PAM; there is no separate PHP to manage.
 
 ```bash
 pam -r 'echo PHP_VERSION, PHP_EOL;'

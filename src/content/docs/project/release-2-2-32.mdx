@@ -1,0 +1,104 @@
+---
+title: PAM 2.2.32
+description: Symfony applications served by pam render errors for the web (CVE-2026-133762), pam deploy:remote --init generates APP_KEY on the server, pam composer warns below Composer 2.11.4, and pam help answers for every command.
+---
+
+PAM 2.2.32 (released 2026-12-10) closes four security gaps: a Symfony
+application served by `pam` no longer renders production errors for a terminal
+(CVE-2026-133762), `pam deploy:remote --init` generates `APP_KEY` on the server,
+`pam composer` stops running a Composer older than 2.11.4 (2.2.34 on the LTS
+line) without a warning, and the JSON Schemas name `pamphp.com` as their `$id`.
+`pam help` and `--help` answer for every command, `pam mobile`, `pam desktop`
+and `pam sign` take a project path from anywhere, and the product template's
+Desktop app uses the workspace's design tokens.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.32/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.32
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.32`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.31.
+- **`pam composer` checks the Composer it runs.** Below 2.11.4 (2.2.34 on the
+  2.2 LTS line) it prints `! WARNING [PAM-W003]`. The copy `pam` cached updates
+  itself with `composer self-update`, an older `composer` on `PATH` is passed
+  over for a verified download, and a `PAM_COMPOSER` you set still runs as set.
+  Offline, the older copy still runs. `pam doctor` shows which Composer it is,
+  its version and where it comes from.
+- **Symfony applications:** every HTTP request's `$_SERVER` carries
+  `APP_RUNTIME_MODE=web=1&worker=1`, unless your application sets the variable
+  itself, so Symfony renders errors for the web. The process environment does
+  not get it: `pam exec`, `pam <script>` and child processes stay in CLI mode.
+- **`pam deploy:remote --init`** generates `APP_KEY` on the server; `--dry-run`
+  shows `APP_KEY=<generated>`.
+
+## Fixed
+
+### Security
+
+- **Symfony served by `pam`** (CVE-2026-133762): without `APP_RUNTIME_MODE`,
+  Symfony took the embed SAPI for the CLI, and before FrameworkBundle 7.4.24 and
+  8.1.12 a production error response carried the whole exception, with its
+  message, file and trace. Also upgrade FrameworkBundle to 7.4.24 or 8.1.12
+  ([#313](https://github.com/push-in/pam/pull/313)).
+- **`pam deploy:remote --init`:** the new `APP_KEY` comes from the server's
+  `/dev/urandom` and no longer exists on, or passes through the command line of,
+  the machine that runs the deploy ([#313](https://github.com/push-in/pam/pull/313)).
+- **`pam composer`** no longer runs a Composer older than 2.11.4 / 2.2.34 without
+  a warning. Those releases fix
+  [GHSA-9hpw-685q-356f](https://github.com/advisories/GHSA-9hpw-685q-356f) among
+  others ([#313](https://github.com/push-in/pam/pull/313)).
+- **JSON Schemas:** their `$id` is `https://pamphp.com/schemas/<file>`. They named
+  a `.dev` domain the project never registered. Projects made with
+  `pam init --template product` can change the `$id` of the four schemas in
+  `packages/contracts/schema` the same way; nothing reads it at run time
+  ([#313](https://github.com/push-in/pam/pull/313)).
+
+### CLI and Templates
+
+- `pam help <command>` answers for every command that `pam --help` lists, and
+  `pam <command> --help` shows the same page, outside a project too. `pam ps
+  --help` used to start the process manager
+  ([#313](https://github.com/push-in/pam/pull/313)).
+- `pam mobile`, `pam desktop` and `pam sign` outside a project take a project
+  directory (`pam mobile doctor path/to/app`), and without one they name the
+  package and the `pam init --template` they need
+  ([#313](https://github.com/push-in/pam/pull/313)).
+- `pam init --template product`: the Desktop app takes its colors from the
+  workspace's design tokens, as the Native app already did. An existing
+  workspace keeps its files ([#313](https://github.com/push-in/pam/pull/313)).
+- The iOS and macOS PHP runtime builds retry a failed download for up to five
+  minutes and keep a file only with its pinned SHA-256
+  ([#313](https://github.com/push-in/pam/pull/313)).
+
+## Known Issues
+
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list
+  ([2.2.31 notes](https://github.com/push-in/pam/releases/tag/v2.2.31)).
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`, and Composer's `vendor/bin/*` proxies always
+  use it, so with only PAM installed they fail with `env: 'php': No such file or
+  directory`. Run them through PAM (`pam bin/nimbus list`,
+  `pam vendor/bin/phpunit`), or change the first line of `bin/nimbus` and
+  `bin/migrate` to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.32` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.32/CHANGELOG.md#2232---2026-12-10)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.32).

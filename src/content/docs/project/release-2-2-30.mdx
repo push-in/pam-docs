@@ -1,0 +1,153 @@
+---
+title: PAM 2.2.30
+description: Fixes what 2.2.29 broke or left open. Laravel through pam.php keeps no state between visitors, workers no longer share what the boot opened, HTTP/1.1 refuses request targets that change the host, and pam build ships ICU's data again.
+---
+
+PAM 2.2.30 (released 2026-12-09) fixes what [2.2.29](/project/release-2-2-29/)
+broke or left open. A Laravel application served by `pam.php` no longer carries
+one visitor's state into the next request, `pam start --workers N` serves
+applications that open a connection or start a helper process at boot, PHP
+extension isolation says where it cannot isolate, the requests queued behind a
+stuck worker are served instead of reset, and `pam build` on Linux x86_64 ships
+ICU's data again. The 2.2 line moves on: read [PAM 2.2.31](/project/release-2-2-31/)
+and later before you install this one.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.30/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.30
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.30`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29.
+- **`pam start --workers N` boots each worker on its own when the boot leaves a
+  connection, a pipe or a pseudo-terminal open**, as 2.2.28 did. The log names
+  the descriptor: `pam: post-boot zygote disabled (…); falling back to pre-boot
+  forking`. To keep forking workers from the booted application, open those
+  connections and helper processes on first use, or reopen them in
+  `Pam\Fork::afterFork()`, and set `PAM_PREFORK_BOOT=app`
+  ([#304](https://github.com/push-in/pam/pull/304)).
+- **HTTP/1.1 request targets** that are not origin-form (`/path`), absolute-form
+  (`http://…`, `https://…`) or `OPTIONS *` get a `400`, as HTTP/2 and HTTP/3
+  already did ([#301](https://github.com/push-in/pam/pull/301)).
+- **PHP extension isolation** still cannot isolate on Linux x86_64 and macOS,
+  whose releases build every extension in. `pam start` now prints
+  `! WARNING [PAM-W001]` at boot there and keeps the `conf.d` scan, so a
+  `disable_functions` file in a directory listed in `PAM_PHP_INI_SCAN_DIR`
+  applies again ([#306](https://github.com/push-in/pam/pull/306)).
+- **`PAM_IO_THREADS` is not read** since 2.2.29: remove it from your environment
+  ([#308](https://github.com/push-in/pam/pull/308)).
+- **Applications run by the process manager (`pam up`) keep the old runtime
+  after `pam self-update`.** Run `pam daemon stop`, then `pam restart <app>` for
+  each application, and `pam startup --install` again.
+
+## Fixed
+
+### Security
+
+- **Laravel through `pam.php`** (the `laravel` template): a request no longer
+  leaves its application state, an open database transaction or its query
+  listeners to the next request of the worker, whoever sends it. `App::instance()`
+  and `App::setLocale()` no longer reach later requests, a transaction a request
+  leaves open is rolled back, and a query listener registered in a request no
+  longer hears the next requests' SQL. PAM 2.2.28 and 2.2.29 are affected
+  ([#288](https://github.com/push-in/pam/pull/288)).
+- **Workers no longer share what the boot opened.** In `PAM_WORKERS=N pam
+  script.php`, a database, cache or broker connection the script opened at boot
+  was shared by every worker, so one worker could read the reply to another
+  worker's query ([#286](https://github.com/push-in/pam/pull/286)). In
+  `pam start --workers N` and `PAM_WORKERS=N`, the pipes and pseudo-terminals of
+  a helper process started at boot were shared the same way, so a request could
+  get the answer meant for another client
+  ([#304](https://github.com/push-in/pam/pull/304),
+  [#310](https://github.com/push-in/pam/pull/310)).
+- **HTTP/1.1 request targets:** `GET @evil.example/x` with `Host: app.test` built
+  a request URL on `evil.example`, and `GET //evil.example/admin` was routed as
+  `/admin` while a proxy in front saw `//evil.example/admin`
+  ([#301](https://github.com/push-in/pam/pull/301)).
+- **Cancelled requests:** a request cancelled by a client disconnect no longer
+  stays in the worker, with its connections, when its cleanup waits again; each
+  aborted request could hold a Redis or database connection for good. Code can
+  catch the new public `Pam\Http\RequestCancelled`
+  ([#294](https://github.com/push-in/pam/pull/294)).
+- **PHP extension isolation** says where it cannot isolate (`PAM-W001`) instead of
+  leaving every extension loaded, `FFI` and `sockets` included, without a word
+  ([#306](https://github.com/push-in/pam/pull/306)).
+- **WebSocket session ids** are random (`socket-` and 32 hex digits) instead of
+  sequential, so a guessed id no longer names another client
+  ([#283](https://github.com/push-in/pam/pull/283)).
+- **Mobile runtimes:** the catalog moves to PHP 8.5.13 and 8.4.28, the security
+  releases of 2026-11-19 ([#268](https://github.com/push-in/pam/pull/268)).
+
+### Runtime and CLI
+
+- `pam build` on Linux x86_64 ships ICU's data (`share/pam/icu`) in the bundle
+  again, so `NumberFormatter` and `IntlDateFormatter` work in a built application
+  ([#297](https://github.com/push-in/pam/pull/297)).
+- A request that blocks past `requestTimeoutMs` still gets its `504`, and the
+  requests queued behind it on that worker are now served by a replacement
+  instead of reset ([#309](https://github.com/push-in/pam/pull/309)).
+- `pam start --workers N` serves applications that open a connection at boot
+  again, a regression of 2.2.29
+  ([#304](https://github.com/push-in/pam/pull/304)).
+- `pam start --workers N` no longer loses output lines when standard output or
+  error goes to a file opened without `O_APPEND`, a regression of 2.2.29
+  ([#286](https://github.com/push-in/pam/pull/286)).
+- Laravel through `pam.php`: sessions with `SESSION_DRIVER=database` (the
+  `laravel` template's default) or `cookie` work again, after-commit work runs
+  after the commit, and Livewire's script reaches every page
+  ([#288](https://github.com/push-in/pam/pull/288)).
+- PHP extension isolation works again on builds that load extensions as shared
+  modules (Linux aarch64): the requested extensions load from PAM's
+  `lib/php/extensions` ([#306](https://github.com/push-in/pam/pull/306)).
+- WebSocket emits made while PHP serves an HTTP request reach the sockets, and
+  with a WebSocket adapter an idle worker gets what other workers publish within
+  `websocketAdapterPollMs` (100 ms by default) instead of up to 15 s later
+  ([#283](https://github.com/push-in/pam/pull/283),
+  [#284](https://github.com/push-in/pam/pull/284)).
+- `PAM_WORKERS=N pam script.php` stops with `PAM-E004` when a worker exits before
+  it is ready, instead of forking it again every 50 ms
+  ([#278](https://github.com/push-in/pam/pull/278)).
+- macOS: shared tables (`Pam\Shared\Table`) no longer lose updates when workers
+  write the same stripe at once ([#273](https://github.com/push-in/pam/pull/273)).
+- A PAM Native app fresh from `pam init` passes `pam format --check`
+  ([#285](https://github.com/push-in/pam/pull/285)).
+
+## Known Issues
+
+Fixed in [2.2.31](/project/release-2-2-31/) unless noted.
+
+- **Port already in use.** `pam: serving http://…` is printed before the port is
+  bound, and a single worker exits with `pam: cannot listen on …` (status 70)
+  instead of `PAM-E008`. Check that the port is free before starting
+  ([2.2.31 notes](https://github.com/push-in/pam/releases/tag/v2.2.31)).
+- **PCRE2 10.47 on Linux** is affected by
+  [GHSA-r9hj-j2rw-4q3m](https://github.com/advisories/GHSA-r9hj-j2rw-4q3m)
+  (CVE-2026-103111), an out-of-bounds write in the JIT stack that `preg_*` uses.
+  Set `pcre.jit=0` in an `.ini` file in a directory listed in
+  `PAM_PHP_INI_SCAN_DIR`. The macOS, iOS and Android builds compile PCRE2 without
+  JIT and are not affected ([#307](https://github.com/push-in/pam/pull/307)).
+- **Scripts of a project need `php` on the `PATH`.** `bin/nimbus`, `bin/migrate`
+  and `vendor/bin/*` start with `#!/usr/bin/env php`, so with only PAM installed
+  they fail with `env: 'php': No such file or directory`. Run them through PAM:
+  `pam bin/nimbus list`, `pam vendor/bin/phpunit`. New projects get
+  `#!/usr/bin/env pam` from 2.2.31 on ([#298](https://github.com/push-in/pam/pull/298)).
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list. Still open in 2.2.32
+  ([2.2.30 notes](https://github.com/push-in/pam/releases/tag/v2.2.30)).
+
+The complete list of changes is the
+[`2.2.30` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.30/CHANGELOG.md#2230---2026-12-09)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.30).

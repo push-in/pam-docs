@@ -3,7 +3,9 @@ title: PAM 2.2.29
 description: The runtime is C and PHP, with the command line, pam.json, PHP APIs and HTTP behaviour of 2.2.28. A new release archive layout, HTTP/3 on every target, h2c proxied by the ingress, and project templates that pass their own checks.
 ---
 
-PAM 2.2.29 (released 2026-12-09) is the current stable runtime release. The
+PAM 2.2.29 (released 2026-12-09) moved the runtime to C. Patch releases
+followed: install the newest one, and read
+[2.2.30](/project/release-2-2-30/) for what it fixed in this release. The
 runtime is now a C core that embeds PHP through the Embed SAPI; the Rust
 implementation is gone. Projects keep working as they are: the command line,
 `pam.json`, the PHP APIs and the HTTP behaviour are those of
@@ -67,7 +69,7 @@ first three with their impact.
 
 ## Known Issues
 
-Fixes are on their way in the next patch releases.
+Each item names the release that fixed it.
 
 - **Output to a file without `O_APPEND`.** `pam start --workers N` loses lines
   when standard output or error goes to a file opened that way
@@ -76,11 +78,13 @@ Fixes are on their way in the next patch releases.
 - **Laravel sessions through `pam.php`.** With `SESSION_DRIVER=database` (the
   `laravel` template's default) or `cookie`, every visitor after the first one a
   worker serves loses the session, and forms answer 419. Use
-  `SESSION_DRIVER=file` until the fix ships. 2.2.28 behaves the same.
+  `SESSION_DRIVER=file` until the fix ships. 2.2.28 behaves the same. Fixed in
+  2.2.30.
 - **`pam build` on Linux x86_64 leaves the ICU data out of the bundle.** In the
   built application `NumberFormatter`, `IntlDateFormatter`, `Collator` and
   `Transliterator` throw `IntlException`, and some calls return a wrong value
-  without an error. Copy the data into the bundle after building:
+  without an error. Fixed in 2.2.30; with 2.2.29, copy the data into the bundle
+  after building:
 
   ```bash
   mkdir -p dist/share/pam/icu
@@ -89,7 +93,8 @@ Fixes are on their way in the next patch releases.
 - **A request that blocks past `requestTimeoutMs`** (30 s by default) gets its
   504, but the requests already queued on that worker get a connection reset
   instead of being served. Keep blocking work under the timeout, raise
-  `requestTimeoutMs` for slow endpoints, or run more than one worker.
+  `requestTimeoutMs` for slow endpoints, or run more than one worker. Fixed in
+  2.2.30.
 - **PHP extension isolation does not work in 2.2.29.** On Linux x86_64 and
   macOS every extension is built in, so `--php-extension` and the extension
   profiles leave the worker with all of them. On Linux aarch64, which loads
@@ -103,13 +108,17 @@ Fixes are on their way in the next patch releases.
   as `SoapClient` cannot be removed through configuration: never
   `unserialize()` untrusted data without `allowed_classes`. FFI stays
   unavailable to application code under the default `ffi.enable=preload`.
+  2.2.30 says so with `PAM-W001`, keeps the `conf.d` scan, and makes isolation
+  work again on Linux aarch64.
 - **`PAM_IO_THREADS` has no effect.** The 2.2.29 core does not read it: each
   worker serves HTTP on the thread that runs PHP, so a blocking call holds that
   worker's other connections until it returns or `requestTimeoutMs` expires.
-  Keep blocking work short or move it to a queue, and run more workers.
+  Keep blocking work short or move it to a queue, and run more workers. From
+  2.2.31, setting it prints `PAM-W002`.
 - **Port already in use.** `pam: serving http://…` is printed before the port is
   bound, and a single worker exits with `pam: cannot listen on …` (status 70)
-  instead of `PAM-E008`. Check that the port is free before starting.
+  instead of `PAM-E008`. Check that the port is free before starting. Fixed in
+  2.2.31.
 
 ## The C Runtime
 

@@ -1,0 +1,127 @@
+---
+title: PAM 2.2.31
+description: A worker runs no PHP after a bailout, the Linux builds take PHP from packages.sury.org with PCRE2 10.49 and a patched libxslt, a busy port is PAM-E008 again, and the boot unit of the process manager follows pam self-update.
+---
+
+PAM 2.2.31 (released 2026-12-09) stops a worker from serving PHP after a
+bailout. Once a request left the engine through `exit`, `die`, `dd()` or a fatal
+error, the next requests on that worker ran on what it left behind, so a Laravel
+application served by `pam.php` could show one visitor's page to the next or run
+their writes inside an open transaction. The Linux builds take PHP from
+packages.sury.org and ship PCRE2 10.49 and libxslt with Ubuntu's security fixes,
+a busy port is `PAM-E008` again, the scripts of new projects run with PAM alone,
+and the process manager's boot unit follows `pam self-update`. The 2.2 line
+moves on: read [PAM 2.2.32](/project/release-2-2-32/) and later before you
+install this one.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.31/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.31
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.31`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29
+  and 2.2.30.
+- **A request that leaves PHP through `exit`, `die`, `dd()` or a fatal error
+  drains its worker.** The requests that worker still holds get `503` with
+  `Retry-After: 1`, a new worker takes over, and clients that retry are served by
+  it.
+- **A busy port is `PAM-E008` again** (exit 70), as in 2.2.28, and
+  `pam: serving <url>` is printed only once the server listens. A deploy script
+  that waits for that line no longer takes a server that did not start for a
+  ready one.
+- **`PAM_IO_THREADS`** set to anything but `0` prints `! WARNING [PAM-W002]` once
+  at boot. It has had no effect since 2.2.29: remove it.
+- **`PAM_WORKERS` clusters and `PAM_PREFORK_BOOT=app`** close before forking only
+  the sockets the application opened and leave listeners open. A connection your
+  Composer autoload opens (an autoload `files` entry with a global client)
+  counts as the application's, so `pam start --workers N` then boots the
+  application in each worker and says so in its log.
+- **Process manager:** if you installed the boot service with
+  `pam startup --install` on an earlier release, run it again after this
+  update. Units written before 2.2.31 start the versioned path of the release
+  that wrote them. `pam self-update` now says what to run.
+- **Static Linux x86_64 engine:** the PECL `timezonedb` extension is no longer
+  built in, so `get_loaded_extensions()` has one entry less. PHP 8.5.13's own
+  timezone database is newer than the one the extension carried, so times do not
+  change.
+
+## Fixed
+
+### Security
+
+- **No PHP after a bailout.** Once a request leaves the engine through `exit`,
+  `die`, `dd()`, a fatal error or the end of the memory, the worker runs no PHP
+  for another request or event. Its `finally` blocks did not run, so with a
+  Laravel application served by `pam.php` the next client on that worker could
+  get the previous client's page or run inside its open database transaction. A
+  `Pam\WS` handler that bailed out and the cleanup of a cancelled request are
+  covered too ([#311](https://github.com/push-in/pam/pull/311)).
+- **Linux builds** take PHP and its libraries from packages.sury.org instead of
+  the frozen `ppa:ondrej/php`, with libgd 2.3.3-17 (CVE-2026-9672, and
+  `imageavif()` no longer leaks the encoded image). The Linux aarch64 bundle
+  ships PCRE2 10.49, which fixes
+  [GHSA-r9hj-j2rw-4q3m](https://github.com/advisories/GHSA-r9hj-j2rw-4q3m)
+  (CVE-2026-103111) ([#307](https://github.com/push-in/pam/pull/307)).
+- **Static Linux x86_64 engine:** libxslt is built from Ubuntu's patched source
+  package (CVE-2021-30560, CVE-2023-40403, CVE-2024-55549, CVE-2025-24855,
+  CVE-2025-7424), with PCRE2 10.49, Oniguruma 6.9.10 and libzip 1.12.1. Every
+  upstream source must match a pinned SHA-256 before it is compiled
+  ([#311](https://github.com/push-in/pam/pull/311)).
+- **PSR mode** (`Runtime::registerPsrHandler`): the request URI takes its host and
+  port from the `Host` header alone and its path and query from the request
+  target, so `Host: app.test@evil.example` no longer gives the application the
+  host `evil.example`. Use `pushinbr/pam-http-psr` 1.0.1
+  ([#299](https://github.com/push-in/pam/pull/299)).
+
+The `pcre.jit=0` workaround of 2.2.30 is no longer needed on either Linux
+release.
+
+### Runtime and CLI
+
+- `pam script.php` and `PAM_WORKERS=N pam script.php` print `pam: serving <url>`
+  only once they listen, and a busy port exits with `PAM-E008`
+  ([#311](https://github.com/push-in/pam/pull/311)).
+- `pam init --template api` and `--template web` write `bin/nimbus` and
+  `bin/migrate` with `#!/usr/bin/env pam`, so they run with PAM alone
+  ([#298](https://github.com/push-in/pam/pull/298)).
+- `pam startup --print` and `--install` write a unit that runs the installer's
+  `pam` link instead of a versioned path, so after `pam self-update` the daemon
+  starts the new release at boot ([#311](https://github.com/push-in/pam/pull/311)).
+- `PAM_WORKERS` clusters and the post-boot zygote no longer replace the sockets
+  the supervisor passed or the listeners the boot opened; on macOS each start no
+  longer prints `pam: cannot disconnect inherited socket … (connection to family
+  32)` ([#311](https://github.com/push-in/pam/pull/311)).
+- The Android runtime bundle carries only the runtimes of the catalog. It used
+  to ship a stray PHP 8.5.8-r1 (11.4 MB of the 49.0 MB download) onto the disk of
+  every app ([#305](https://github.com/push-in/pam/pull/305)).
+
+## Known Issues
+
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list. Still open in 2.2.32
+  ([2.2.31 notes](https://github.com/push-in/pam/releases/tag/v2.2.31)).
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`, and Composer's `vendor/bin/*` proxies always
+  use it, so with only PAM installed they fail with `env: 'php': No such file or
+  directory`. Run them through PAM (`pam bin/nimbus list`,
+  `pam vendor/bin/phpunit`), or change the first line of `bin/nimbus` and
+  `bin/migrate` to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.31` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.31/CHANGELOG.md#2231---2026-12-09)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.31).
