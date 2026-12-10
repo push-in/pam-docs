@@ -31,8 +31,38 @@ validates latitude/longitude; `MapMarker` carries stable identity; `MapStyle`
 normalizes platform styles. Up to 5,000 markers are supported.
 
 Provide `com.google.android.geo.API_KEY`, enable billing, and restrict the key
-by application/API. Request location permission before user location. Preserve
-marker IDs and batch changes to avoid unnecessary native recreation. PAM never
-stores or transmits the key.
+by application/API. Preserve marker IDs and batch changes to avoid unnecessary
+native recreation. PAM never stores or transmits the key.
+
+## User location
+
+A map with markers, cameras and gestures needs no location permission, and
+since 0.3.0 the plugin declares none on Android. Only `showUserLocation()` uses
+location, so the app that calls it declares the permission in `pam-native.json`:
+
+```json title="pam-native.json"
+{
+    "android": {
+        "permissions": ["android.permission.ACCESS_COARSE_LOCATION"]
+    }
+}
+```
+
+Approximate location is enough for the layer. Add
+`android.permission.ACCESS_FINE_LOCATION` only when the app needs a precise
+position: from 2027-01-27 Google Play asks every app that declares it to justify
+it in the Play Console (see [Location](/native/location-and-sensors/#location)).
+Request `PermissionKind::LocationWhenInUse` before enabling the layer; either
+permission, once granted, shows it.
+
+With neither permission in the manifest, `showUserLocation()` leaves the layer
+off and the view sends one `MapEventKind::Error` event:
+
+```text
+MapView::showUserLocation() needs android.permission.ACCESS_COARSE_LOCATION (and android.permission.ACCESS_FINE_LOCATION for precise location) in "android.permissions" of pam-native.json
+```
+
+Up to 0.2.1 the plugin declared both permissions for every app that installed
+it, and the layer turned on only with precise location granted.
 
 `MapsPluginProvider` registers `MapView` and its module automatically.

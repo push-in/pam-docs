@@ -46,7 +46,9 @@ the APK, and the runtime request fails.
 
 | Feature | Permission(s) | Declared by |
 | --- | --- | --- |
-| Location | `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION` | `pam-native-location` |
+| Location | `ACCESS_COARSE_LOCATION` | `pam-native-location` (0.2+) |
+| Precise location (GPS) | `ACCESS_FINE_LOCATION` | your `pam-native.json`, only if the app needs it ([Location](../location-and-sensors/#location)); Google Play asks for a declaration from 2027-01-27 |
+| "My location" layer on a map (`MapView::showUserLocation()`) | `ACCESS_COARSE_LOCATION` (or `ACCESS_FINE_LOCATION` for a precise dot) | your `pam-native.json` (`pam-native-maps` 0.3+ declares none) |
 | Notifications (Android 13+) | `POST_NOTIFICATIONS` | `pam-native-notifications` |
 | Contacts | `READ_CONTACTS` | `pam-native-contacts` |
 | Voice recording | `RECORD_AUDIO` | `pam-native-audio` |
