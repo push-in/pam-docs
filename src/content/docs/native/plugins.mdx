@@ -55,14 +55,28 @@ acme-maps/
 ├── composer.json
 ├── pam-native.plugin.json
 ├── src/
-│   └── MapsPluginProvider.php
+│   ├── MapsPluginProvider.php
+│   ├── Geocoder.php
+│   └── Position.php
 ├── android/
 │   ├── src/main/kotlin/com/acme/maps/GeocoderModule.kt
+│   ├── src/main/kotlin/com/acme/maps/PositionModule.kt
 │   ├── src/main/kotlin/com/acme/maps/RouteMapFactory.kt
 │   └── consumer-rules.pro
-└── ios/
-    └── Sources/GeocoderModule.swift
+├── ios/
+│   └── Sources/
+│       ├── GeocoderModule.swift
+│       ├── PositionModule.swift
+│       └── RouteMapFactory.swift
+└── tests/
+    └── PositionTest.php
 ```
+
+The example wraps a fictional vendor SDK: `com.example:maps-android`,
+`AcmeLocationSource` and `AcmeRouteMapView` stand for the SDK your plugin wraps,
+so replace them with yours. `consumer-rules.pro` holds the R8 keep rules your
+classes need and may be empty, but the file must exist when the descriptor
+names it.
 
 ### Composer declaration
 
@@ -74,7 +88,7 @@ acme-maps/
     "license": "MIT",
     "require": {
         "php": "^8.5",
-        "pushinbr/pam-native": "^1.0"
+        "pushinbr/pam-native": "^1.54"
     },
     "autoload": {
         "psr-4": {
@@ -90,7 +104,9 @@ acme-maps/
 ```
 
 `extra.pam-native.plugin` points at the descriptor, relative to the package
-root.
+root. Keep the `pushinbr/pam-native` constraint in step with
+`pamNative.minimum` in the descriptor, so Composer never installs a core the
+build refuses.
 
 ### The descriptor
 
@@ -170,7 +186,7 @@ Only `version`, `protocol`, and `pamNative` are required. The full set of keys:
 | `ios.extensions` | App extensions (share, widget, notification service, App Intents, Live Activity) |
 | `idl` | Typed bridge IDL file |
 | `modules` | Native modules: `name`, Android `class`, optional `iosClass` |
-| `views` | Native view factories: `name`, Android `class` |
+| `views` | Native view factories: `name`, Android `class`, optional `iosClass` |
 | `share` | Content accepted from other apps' share sheets: `configKey`, `accept` (MIME types), `multiple`. PAM generates the Android intent filters and the iOS Share Extension activation rule; apps override them under `plugins.<configKey>` in `pam-native.json` |
 
 All paths are package-relative.
@@ -272,6 +288,10 @@ class GeocoderModule(
         when (method) {
             "lookup" -> executor.execute {
                 val query = (WireMap.decode(payload)["query"] as? WireValue.Text)?.value.orEmpty()
+                if (query.isEmpty()) {
+                    completion.complete(ModuleResultStatus.FAILURE, "lookup needs a query".toByteArray())
+                    return@execute
+                }
                 // ... resolve the query ...
                 completion.complete(
                     ModuleResultStatus.SUCCESS,
@@ -306,7 +326,7 @@ public final class GeocoderModule: NativeModule {
         switch method {
         case "lookup":
             queue.async {
-                guard case let .text(query)? = try? WireMap.decode(payload)["query"] else {
+                guard case let .text(query)? = try? WireMap.decode(payload)["query"], !query.isEmpty else {
                     completion(.failure, Data("lookup needs a query".utf8))
                     return
                 }
@@ -720,10 +740,22 @@ as the core:
 
 ## Install and inspect locally
 
-Add your package to an app with a Composer path repository, then:
+From the app, add the package through a Composer path repository that
+**copies** it and gives it a **fixed version**, then require it:
 
 ```bash
-pam composer require acme/maps-plugin
+pam composer config repositories.acme '{"type":"path","url":"../acme-maps","options":{"symlink":false,"versions":{"acme/maps-plugin":"1.0.0"}}}'
+pam composer require 'acme/maps-plugin:^1.0'
+```
+
+A default path repository fails in three ways, in this order: Composer
+reports no stable version (a path package is `dev-main`), the symlink it
+creates points outside `vendor/` (refused by the build), and with a `@dev`
+version the plugin lock refuses a version that is not an immutable release.
+After changing the package, run `pam composer reinstall acme/maps-plugin` to
+copy it again (`update` keeps the old copy). Then:
+
+```bash
 pam mobile plugin:doctor
 pam mobile plugin:list
 pam mobile codegen
