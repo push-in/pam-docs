@@ -1,0 +1,104 @@
+---
+title: PAM 2.2.33
+description: Laravel on pam.php no longer leaks Inertia shared props or cache events between requests, invalid UTF-8 no longer hides errors from the log, and PHP code past requestTimeoutMs is stopped.
+---
+
+PAM 2.2.33 (released 2026-12-10) closes four security gaps in long-running
+workers: a Laravel application served by `pam.php` no longer hands one visitor's
+Inertia shared props or cache events to the next request, an exception message
+that is not valid UTF-8 reaches the log instead of hiding the error, and a worker
+whose PHP code hit the request deadline stops running PHP. `pam start` and
+`pam script.php` also stop PHP code that keeps the thread past
+`requestTimeoutMs`, and the workers no longer interleave each other's log
+records.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.33/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.33
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.33`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.32.
+- **`requestTimeoutMs` now stops PHP code.** Code that keeps the PHP thread past
+  the deadline gets `Pam\Http\RequestTimedOut`, an `\Error`, at the next
+  interruption check of the VM (a loop iteration, a function call). A
+  `catch (\Exception)` lets it through and the request's `finally` blocks run.
+  Code that swallows it and keeps the thread one more second gets the fatal
+  error of `max_execution_time`. The client gets `504`. If a handler of yours
+  legitimately runs longer than `requestTimeoutMs`, raise the limit or move the
+  work to a queue. See [Request Limits](/reference/configuration/#request-limits).
+- **After a request timeout, the worker is replaced.** The requests that worker
+  holds get `503` with `Retry-After: 1` and the message
+  `worker is restarting after a request timeout`, and a new worker serves the
+  retries.
+- **Long log records are cut.** A JSON record of the runtime is at most 4,095
+  bytes plus its newline, so a pipe from systemd or Docker keeps it whole. A
+  longer one keeps its fields, with the message and the context strings cut on a
+  character boundary, and carries `"truncated": true`.
+
+## Fixed
+
+### Security
+
+- **Laravel on `pam.php`, Inertia:** an application that makes Inertia's
+  response factory at boot (an `Inertia::share()` in a service provider) no
+  longer hands one visitor's shared props (a flash message, the signed-in user)
+  to the next request on the same worker. The factory and the SSR gateway go
+  back to their boot state around every request
+  ([#331](https://github.com/push-in/pam/pull/331)).
+- **Laravel on `pam.php`, cache events:** the cache repositories use each
+  request's event dispatcher, so a listener that one request registers with
+  `Event::listen()` no longer receives the `CacheHit` and `KeyWritten` events,
+  key and value, of later requests, and a later request's listeners hear their
+  own events (CWE-200; [#319](https://github.com/push-in/pam/pull/319)).
+- **Invalid UTF-8 in an exception message** reaches the log again, with the
+  invalid bytes as U+FFFD. The runtime's log record used to fail with
+  `JsonException`, so one invalid byte in a request could hide an error and its
+  request ID from the logs ([#331](https://github.com/push-in/pam/pull/331)).
+- **After a request timeout reaches PHP code**, the worker runs no more PHP: the
+  exception may have cut a cleanup short, so the worker drains and is replaced
+  instead of serving the next request on that engine
+  ([#331](https://github.com/push-in/pam/pull/331)).
+
+### Runtime
+
+- `pam start` and `pam script.php` stop PHP code that keeps the thread past
+  `requestTimeoutMs` with `Pam\Http\RequestTimedOut`. Such a loop used to keep
+  burning CPU until `--graceful-timeout` killed the worker
+  ([#331](https://github.com/push-in/pam/pull/331)).
+- Workers no longer interleave each other's log records: each line is one
+  `write(2)`. With 12 workers logging one 300-byte line per request, 10% of the
+  records used to reach a log collector broken
+  ([#331](https://github.com/push-in/pam/pull/331)).
+
+## Known Issues
+
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.33` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.33/CHANGELOG.md#2233---2026-12-10)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.33).
