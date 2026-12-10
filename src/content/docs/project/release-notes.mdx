@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.32, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.33, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.32**, published on 2026-12-10. The complete, line-by-line
+release is **PAM 2.2.33**, published on 2026-12-10. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,24 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.33
+
+Released 2026-12-10. Four security fixes for long-running workers.
+
+- **Security:** a Laravel application served by `pam.php` no longer hands one
+  visitor's Inertia shared props, or the cache events of a request, to the next
+  request on the same worker.
+- **Security:** an exception message that is not valid UTF-8 reaches the log,
+  with the bytes as U+FFFD, instead of hiding the error and its request ID.
+- **Security, behaviour change:** PHP code that keeps the thread past
+  `requestTimeoutMs` gets `Pam\Http\RequestTimedOut` (an `\Error`), the client
+  gets `504`, and the worker runs no more PHP: it answers the requests it holds
+  with `503` and `Retry-After: 1` and is replaced.
+- Workers no longer interleave each other's log records, and a runtime record is
+  at most 4,095 bytes.
+
+Read the [PAM 2.2.33 release record](/project/release-2-2-33/).
 
 ## PAM 2.2.32
 
@@ -284,6 +302,7 @@ first:
 
 Detailed records of releases, with their evidence and artifacts:
 
+- [PAM 2.2.33](/project/release-2-2-33/)
 - [PAM 2.2.32](/project/release-2-2-32/)
 - [PAM 2.2.31](/project/release-2-2-31/)
 - [PAM 2.2.30](/project/release-2-2-30/)
