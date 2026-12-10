@@ -281,6 +281,12 @@ pam start index.php --workers 8 \
   --php-extension pdo --php-extension pdo_pgsql --php-extension tokenizer
 ```
 
+:::caution[Isolation needs shared modules]
+Isolation can only leave out extensions that PHP loads as shared modules, as the Linux aarch64 release ships them. The **Linux x86_64** release (since 2.2.29) and the **macOS** release build every extension into PAM, so there `--php-extension`, `--isolate-php-extensions` and the extension profile cannot leave anything out: workers keep every extension, `FFI`, `curl`, `soap` and `sockets` included. From 2.2.30, `pam start` says so at boot with `! WARNING [PAM-W001]` and keeps the `conf.d` scan on, `pam doctor` shows the same warning, and `pam extensions` no longer prints the arguments.
+
+On those builds, harden workers with `disable_functions` in an `.ini` file of `PAM_PHP_INI_SCAN_DIR` (above). PHP 8.5 has no `disable_classes`, so a class such as `SoapClient` cannot be removed through configuration: never `unserialize()` untrusted data without the `allowed_classes` option. `FFI` stays closed to application code under the default `ffi.enable=preload`.
+:::
+
 :::tip
 Composer only knows about extensions that packages declare. Add the ones your code needs at runtime but no package requires, such as the PDO driver for your database (`pdo_pgsql`, `pdo_mysql`, `pdo_sqlite`) and `opcache`.
 :::
