@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.29, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.32, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.29**, published on 2026-12-09. The complete, line-by-line
+release is **PAM 2.2.32**, published on 2026-12-10. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,61 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.32
+
+Released 2026-12-10. Four security fixes and help for every command.
+
+- **Security:** a Symfony application served by `pam` renders errors for the web
+  (CVE-2026-133762): every HTTP request's `$_SERVER` carries
+  `APP_RUNTIME_MODE=web=1&worker=1` unless the application sets it. Also use
+  FrameworkBundle 7.4.24 or 8.1.12.
+- **Security:** `pam deploy:remote --init` generates `APP_KEY` on the server.
+- **Security, behaviour change:** `pam composer` prints `PAM-W003` below
+  Composer 2.11.4 (2.2.34 on the LTS line) and updates the copy it cached.
+- **Security:** the JSON Schemas name `https://pamphp.com/schemas/<file>` as
+  their `$id`.
+- `pam help` and `--help` answer for every command, and `pam mobile`,
+  `pam desktop` and `pam sign` take a project path from anywhere.
+
+Read the [PAM 2.2.32 release record](/project/release-2-2-32/).
+
+## PAM 2.2.31
+
+Released 2026-12-09.
+
+- **Security:** once a request leaves PHP through `exit`, `die`, `dd()` or a
+  fatal error, its worker runs no more PHP: the requests it holds get `503` with
+  `Retry-After: 1` and a new worker serves the retries.
+- **Security:** the Linux builds take PHP from packages.sury.org, with libgd
+  2.3.3-17 and PCRE2 10.49; the static Linux x86_64 engine builds libxslt with
+  Ubuntu's security fixes from sources pinned by SHA-256.
+- **Security:** PSR mode builds the request URI from the `Host` header and the
+  path of the request target only.
+- **Behaviour change:** a busy port is `PAM-E008` again, and `pam: serving` is
+  printed only once the server listens.
+- New `api` and `web` projects run `bin/nimbus` and `bin/migrate` with PAM alone,
+  and the process manager's boot unit follows `pam self-update`.
+
+Read the [PAM 2.2.31 release record](/project/release-2-2-31/).
+
+## PAM 2.2.30
+
+Released 2026-12-09. Fixes what 2.2.29 broke or left open.
+
+- **Security:** a Laravel application served by `pam.php` no longer carries
+  application state, an open transaction or query listeners from one request to
+  the next; sessions with the `database` and `cookie` drivers work again.
+- **Security:** workers no longer share connections, pipes or pseudo-terminals
+  the boot opened, and HTTP/1.1 refuses request targets that change the host or
+  the routed path.
+- **Behaviour change:** `pam start --workers N` boots each worker on its own when
+  the boot leaves a connection or a pipe open, and PHP extension isolation prints
+  `PAM-W001` where it cannot isolate.
+- `pam build` on Linux x86_64 ships ICU's data, and the requests queued behind a
+  stuck worker are served instead of reset.
+
+Read the [PAM 2.2.30 release record](/project/release-2-2-30/).
 
 ## PAM 2.2.29
 
@@ -229,6 +284,9 @@ first:
 
 Detailed records of releases, with their evidence and artifacts:
 
+- [PAM 2.2.32](/project/release-2-2-32/)
+- [PAM 2.2.31](/project/release-2-2-31/)
+- [PAM 2.2.30](/project/release-2-2-30/)
 - [PAM 2.2.29](/project/release-2-2-29/)
 - [PAM 2.2.27](/project/release-2-2-27/)
 - [PAM 2.2.16](/project/release-2-2-16/)
