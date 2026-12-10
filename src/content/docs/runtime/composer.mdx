@@ -21,21 +21,61 @@ pam composer --version
 ```
 
 ```text
-Composer version 2.11.2 2026-11-10 10:09:37
-PHP version 8.5.13 (~/.local/share/pam/v2.2.27-linux-x86_64/bin/pam)
+Composer version 2.11.4 2026-12-09 16:36:26
+PHP version 8.5.13 (~/.local/share/pam/v2.2.32-linux-x86_64/bin/pam)
 ```
 
 The PHP version Composer reports is PAM's embedded PHP. You do not need a `php` binary on your `PATH`, and you should not use one: a system PHP with a different version or extension set would resolve different packages than the runtime that executes them.
 
 ### Where Composer Comes From
 
-The first time you run `pam composer`, PAM downloads the official installer from `getcomposer.org`, verifies it against Composer's published SHA-384 signature, and caches `composer.phar` in `$XDG_CACHE_HOME/pam` (or `~/.cache/pam` when `XDG_CACHE_HOME` is unset). Later runs reuse the cached PHAR.
+`pam composer` runs the first Composer it finds, in this order:
 
-To use a specific, trusted PHAR instead, point `PAM_COMPOSER` at it:
+1. The PHAR that `PAM_COMPOSER` points to, when the variable is set.
+2. The copy PAM cached on an earlier run: `composer.phar` in `$XDG_CACHE_HOME/pam` (or `~/.cache/pam` when `XDG_CACHE_HOME` is unset).
+3. A `composer` on your `PATH`, when it is at the release floor (see below).
+4. A fresh download: PAM fetches the official installer from `getcomposer.org`, verifies it against Composer's published signature, and caches the resulting `composer.phar` for step 2.
 
 ```bash
 PAM_COMPOSER=/opt/tools/composer.phar pam composer install
 ```
+
+### Release Floor
+
+Since 2.2.32, PAM does not run a Composer older than **2.11.4** (or **2.2.34** on Composer's 2.2 LTS line) without telling you. Those are the current Composer releases, and they fix security advisories that older ones do not. What happens below the floor depends on where that Composer came from:
+
+| Source | Below the floor |
+| --- | --- |
+| Cached copy | PAM updates it with `composer self-update`, which checks the signature, then runs it. |
+| `composer` on `PATH` | PAM passes it over, downloads a verified copy and runs that one. |
+| `PAM_COMPOSER` | It is your explicit choice: it runs, with a warning. |
+
+Each case that runs or skips an old Composer prints `PAM-W003` on standard error, and the command goes on. For example, with an older Composer from your Linux distribution on `PATH` and an empty cache:
+
+```text
+Pam is downloading and verifying Composer...
+Composer installed at /home/alice/.cache/pam/composer.phar
+! WARNING [PAM-W003] passed over /usr/bin/composer (Composer 2.9.5, below 2.11.4) for the verified Composer in /home/alice/.cache/pam/composer.phar
+  Fix: update that Composer, or set PAM_COMPOSER=/usr/bin/composer to run it anyway
+```
+
+A cached copy from an earlier PAM release updates itself on the next run:
+
+```text
+Pam is updating Composer 2.11.2 in /home/alice/.cache/pam/composer.phar to 2.11.4 or later (security fixes) with `composer self-update`...
+Upgrading to version 2.11.4 (stable channel).
+```
+
+Offline, when the update or the download is not possible, the older Composer still runs, with the warning. A Composer that does not report its version counts as below the floor, except one set through `PAM_COMPOSER`, which runs without the warning.
+
+`pam doctor` shows the Composer that `pam composer` would run, where it comes from and whether it is at the floor. It never downloads or updates anything:
+
+```text
+▲ [warn] [PAM-W003] Composer toolchain: 2.9.5 (PATH: /usr/bin/composer) is below 2.11.4, which fixes security advisories; `pam composer` passes it over for a verified copy
+● [ok] Composer toolchain: 2.11.4 (cache: /home/alice/.cache/pam/composer.phar)
+```
+
+`pam doctor --json` reports the same data as `composer`: `source` (`PAM_COMPOSER`, `cache`, `PATH` or `none`), `path`, `version` and `status` (`ok`, `warn`, or `missing` when there is no Composer yet and the first `pam composer` will download one). A below-floor Composer never fails the audit.
 
 ### Composer Scripts
 
