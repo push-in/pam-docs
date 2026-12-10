@@ -188,6 +188,9 @@ public function resumed(): void
 {
     $this->watch ??= Location::watch(
         fn (LocationPosition $position) => $this->track($position),
+        // Android: needs "android.permission.ACCESS_FINE_LOCATION" in
+        // "android.permissions" of pam-native.json, or the watch fails
+        // with LocationError::Permission.
         highAccuracy: true,
         distanceFilterMeters: 10.0,
         intervalMs: 5_000,
