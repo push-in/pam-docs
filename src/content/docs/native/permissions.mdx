@@ -52,7 +52,8 @@ the APK, and the runtime request fails.
 | Notifications (Android 13+) | `POST_NOTIFICATIONS` | `pam-native-notifications` |
 | Contacts | `READ_CONTACTS` | `pam-native-contacts` |
 | Voice recording | `RECORD_AUDIO` | `pam-native-audio` |
-| Camera capture, gallery | `CAMERA`, `RECORD_AUDIO`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` | `pam-native-media` |
+| Camera capture, saving to the gallery | `CAMERA`, `RECORD_AUDIO`, `WRITE_EXTERNAL_STORAGE` (Android 9 and older) | `pam-native-media` |
+| Reading the gallery (`MediaLibrary`) | `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` (Android 12 and older) | your `pam-native.json`, plus a Google Play declaration ([custom gallery](../files-and-media/#build-a-custom-gallery)) |
 | Vibration (`Vibration::vibrate()`) | `VIBRATE` | your `pam-native.json` |
 | Finite background work | `WAKE_LOCK` | your `pam-native.json` |
 

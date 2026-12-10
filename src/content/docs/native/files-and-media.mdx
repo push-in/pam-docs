@@ -20,9 +20,11 @@ without moving bytes through PHP.
 | Crop, filter, compose, or resize an image | `ImageEditor::render()` | `pushinbr/pam-native-media-editor` |
 
 The system pickers need no permission: the user grants access to exactly the
-items they choose. Camera capture and a custom gallery need permissions, which
-`pam-native-media` declares for you; request them at the point of use — see
-[Permissions](../permissions/).
+items they choose. Camera capture needs permissions, which `pam-native-media`
+declares for you. A custom gallery reads the user's whole photo library, so
+your app declares that access itself (see
+[Build a custom gallery](#build-a-custom-gallery)). Request both at the point
+of use — see [Permissions](../permissions/).
 
 ## Pick one file
 
@@ -134,6 +136,34 @@ for Android (MediaStore) and iOS (PhotoKit). It queries on a dedicated worker,
 returns bounded pages of metadata, and gives the renderer stable asset
 sources. No thumbnail bytes cross
 the PHP bridge and no source file is copied while the user scrolls.
+
+Build one only when the gallery is a core function of your app. Google Play's
+[photo and video permissions policy](https://support.google.com/googleplay/android-developer/answer/14115180)
+allows `READ_MEDIA_IMAGES` and `READ_MEDIA_VIDEO` only for such apps, which
+send a declaration in the Play Console; for anything else, `Files::pick()`
+above is the answer. Since 0.8, `pam-native-media` declares none of the gallery
+permissions, and the app lists the ones it needs in `pam-native.json`:
+
+```json title="pam-native.json"
+{
+  "android": {
+    "permissions": [
+      "android.permission.READ_MEDIA_IMAGES",
+      "android.permission.READ_MEDIA_VIDEO",
+      "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+      "android.permission.READ_EXTERNAL_STORAGE"
+    ]
+  }
+}
+```
+
+Declare only the kinds the gallery lists: with `READ_MEDIA_IMAGES` alone, list
+`MediaPickerType::Image`. `READ_MEDIA_VISUAL_USER_SELECTED` lets Android 14+
+users share only some photos, and PAM caps `READ_EXTERNAL_STORAGE` at Android
+12 (`maxSdkVersion="32"`). Without the lines, Android shows no dialog for
+`PermissionKind::Photos` (the request answers `Blocked`), and `MediaLibrary`
+fails with an error that names them. iOS needs `NSPhotoLibraryUsageDescription`
+in `ios.usageDescriptions`.
 
 ```php
 use Pam\Native\FileReference;
