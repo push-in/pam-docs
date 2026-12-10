@@ -10,7 +10,9 @@ application served by `pam` no longer renders production errors for a terminal
 line) without a warning, and the JSON Schemas name `pamphp.com` as their `$id`.
 `pam help` and `--help` answer for every command, `pam mobile`, `pam desktop`
 and `pam sign` take a project path from anywhere, and the product template's
-Desktop app uses the workspace's design tokens.
+Desktop app uses the workspace's design tokens. The 2.2 line moves on: read
+[PAM 2.2.33](/project/release-2-2-33/), which fixes a cross-request leak in
+Laravel applications, before you install this one.
 
 ## Install
 
@@ -86,6 +88,11 @@ An existing installation moves to this exact release with
 
 ## Known Issues
 
+- **Laravel through `pam.php`, cache events (security):** a cache listener that
+  one request registers with `Event::listen()` receives the `CacheHit` and
+  `KeyWritten` events, key and value, of every later request of the worker, the
+  session payload included with a cache session driver. Fixed in
+  [PAM 2.2.33](/project/release-2-2-33/); upgrade.
 - **`opcache` in a PHP extension list** (`--php-extension opcache`, or
   `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
   extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
