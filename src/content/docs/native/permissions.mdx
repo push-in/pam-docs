@@ -50,7 +50,8 @@ the APK, and the runtime request fails.
 | Precise location (GPS) | `ACCESS_FINE_LOCATION` | your `pam-native.json`, only if the app needs it ([Location](../location-and-sensors/#location)); Google Play asks for a declaration from 2027-01-27 |
 | "My location" layer on a map (`MapView::showUserLocation()`) | `ACCESS_COARSE_LOCATION` (or `ACCESS_FINE_LOCATION` for a precise dot) | your `pam-native.json` (`pam-native-maps` 0.3+ declares none) |
 | Notifications (Android 13+) | `POST_NOTIFICATIONS` | `pam-native-notifications` |
-| Contacts | `READ_CONTACTS` | `pam-native-contacts` |
+| Contacts you pick (`Contacts::pick()`) | none | — |
+| The whole address book (`Contacts::all()`) | `READ_CONTACTS` | your `pam-native.json` (`pam-native-contacts` 0.2+ declares none); Google Play asks for a declaration, and apps that target Android 17+ may request it only when the contact picker is not sufficient ([Contacts](../capabilities/#contacts)) |
 | Voice recording | `RECORD_AUDIO` | `pam-native-audio` |
 | Camera capture, gallery | `CAMERA`, `RECORD_AUDIO`, `READ_MEDIA_IMAGES`, `READ_MEDIA_VIDEO`, `READ_MEDIA_VISUAL_USER_SELECTED`, `READ_EXTERNAL_STORAGE` | `pam-native-media` |
 | Vibration (`Vibration::vibrate()`) | `VIBRATE` | your `pam-native.json` |
