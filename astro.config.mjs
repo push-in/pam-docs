@@ -1,8 +1,10 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import starlightSidebarTopics from 'starlight-sidebar-topics';
+import starlightLlmsTxt from 'starlight-llms-txt';
 import { topics, topicOptions } from './src/sidebar/index.mjs';
 import { sectionRedirects } from './src/redirects/index.mjs';
+import { llmsTxtOptions } from './src/llms/index.mjs';
 
 const site = process.env.SITE_URL ?? 'https://pamphp.com';
 const base = process.env.BASE_PATH ?? '/';
@@ -43,7 +45,8 @@ export default defineConfig({
       // "On this page" lists only the main (##) sections.
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 2 },
       // One tab per product (Runtime, Laravel, Native, Desktop, Ecosystem), each with its own sidebar.
-      plugins: [starlightSidebarTopics(topics, topicOptions)],
+      // /llms.txt (llmstxt.org) with the page index, plus the docs as plain text for code agents.
+      plugins: [starlightSidebarTopics(topics, topicOptions), starlightLlmsTxt(llmsTxtOptions(site, basePath))],
       head: [
         // Google Analytics 4 (property "PAM (pamphp.com)"); only loaded on the production host.
         {

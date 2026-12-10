@@ -92,7 +92,15 @@ npm run validate
 ```
 
 Validation checks Astro content and types, builds the static site, verifies
-internal links, and runs the accessibility and SEO contracts.
+internal links and the `/llms.txt` index, and runs the accessibility and SEO
+contracts.
+
+For code agents, the build also publishes [`/llms.txt`](https://pamphp.com/llms.txt)
+([llmstxt.org](https://llmstxt.org/)) through `starlight-llms-txt`: notes for
+agents and an index of every page, generated from the same sidebar files as the
+site (`src/llms/index.mjs`), then `/llms-full.txt`, `/llms-small.txt` and one
+plain-text set per header tab under `/_llms-txt/`. `npm run check:llms-txt`
+fails when a link in it has no page in the build, a navigation page is missing, or a text file stops being Markdown (heading anchor text, or a heading or table glued to a paragraph).
 
 `public/og-pam.png`, the link preview of every page, comes from
 `scripts/render-social-image.mjs`. Run `npm run render:social-image` after
@@ -110,6 +118,7 @@ Runtime dependencies of the site, checked before they were added:
 | Package | Version | License | Evaluation |
 | --- | --- | --- | --- |
 | [`astro`](https://github.com/withastro/astro) | 7.4.14 (exact) | MIT | Upgraded from 7.1.3, which had six advisories up to 7.4.6, among them remote code execution through AVIF image optimization during the build (GHSA-26w7-cxv4-gfx2, fixed in 7.2.8). `npm audit fix` without `--force` took the high-severity transitive fixes: vite 8.4.2, sharp 0.35.6, svgo 4.1.0, devalue 6.0.4, fast-uri 3.1.9, js-yaml 4.3.3, smol-toml 1.9.1, source-map-js 1.3.0 and zod 4.6.7. Maintained by the Astro core team; about 13.6 million weekly downloads; 7.4.14 is from 2026-12-01, has no install scripts and no advisories in OSV; `npm audit` reports 0 vulnerabilities. `@astrojs/starlight` 0.41.4 accepts it (peer `astro ^7.0.2`). Checked on 2026-12-09. |
+| [`starlight-llms-txt`](https://github.com/delucis/starlight-llms-txt) | 0.12.0 (exact, with `integrity` in the lock) | MIT | Builds `/llms.txt`, `/llms-full.txt`, `/llms-small.txt` and the per-tab sets; writing our own would duplicate its MDX-to-Markdown conversion. Maintained by delucis (Chris Swithinbank), a Starlight maintainer; about 378,000 weekly downloads; 120 GitHub stars; 0.12.0 is from 2026-09-15; peers `astro ^7.0.0` and `@astrojs/starlight >=0.41.0`, which match. No install scripts in it or in the 31 packages it adds (all MIT/ISC; `@bruits/satteri-*` are optional per-platform binaries of its Markdown parser); no advisories in OSV. It brings its own `@astrojs/mdx` 8.1.6 next to Starlight's 7.0.3. `npm audit --omit=dev` lists 8 moderate entries against 7 on `main`: all are the `css-what` advisories reached through `astro` → `svgo`, and the extra entry is this package, listed because it depends on `astro`. Checked on 2026-12-10. |
 | [`starlight-sidebar-topics`](https://github.com/HiDeoo/starlight-sidebar-topics) | 0.8.0 (exact, with `integrity` in the lock) | MIT | Maintained by HiDeoo, a Starlight maintainer; about 102,000 weekly downloads; 16 releases, the latest 0.9.0 from 2026-09; no install scripts; no advisories in OSV; its only dependency is `picomatch` `^4.0.3`. Checked on 2026-12-09. |
 
 <a id="documentation-standard"></a>
