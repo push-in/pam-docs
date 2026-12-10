@@ -1,6 +1,6 @@
 ---
 title: Error Codes
-description: The PAM-E### codes printed by the pam CLI, their exit codes, JSON envelope and fixes, plus the HTTP errors the runtime answers by itself.
+description: The PAM-E### error and PAM-W### warning codes printed by the pam CLI, their exit codes, JSON envelope and fixes, plus the HTTP errors the runtime answers by itself.
 ---
 
 When a `pam` command fails, it prints one stable error code, the message, a suggested fix and a command that verifies the fix:
@@ -11,7 +11,7 @@ When a `pam` command fails, it prints one stable error code, the message, a sugg
   Verify: pam --help
 ```
 
-The code identifies the **category** of the failure, so scripts and support tickets can rely on it; the message carries the specific cause. This page lists every code the CLI defines, then the HTTP status codes the runtime returns without entering your PHP code.
+The code identifies the **category** of the failure, so scripts and support tickets can rely on it; the message carries the specific cause. This page lists every error and warning code the CLI defines, then the HTTP status codes the runtime returns without entering your PHP code.
 
 ## CLI Error Codes
 
@@ -84,6 +84,47 @@ A broken or partial `vendor` directory is the usual cause; reinstall with `pam c
 ### PAM-E008: Server
 
 The HTTP server could not start with its configuration, for example an address it cannot bind, an unreadable TLS certificate or key, or an invalid internal listen address. Check the `listen()` options and the port, then retry.
+
+## Warning Codes
+
+A warning reports something that works differently from what you probably expect. The command goes on, and its exit code does not change. Commands such as `pam start` and `pam composer` print the warning on standard error, with a stable `PAM-W###` code and a suggested fix:
+
+```text
+! WARNING [PAM-W003] passed over /usr/bin/composer (Composer 2.9.5, below 2.11.4) for the verified Composer in /home/alice/.cache/pam/composer.phar
+  Fix: update that Composer, or set PAM_COMPOSER=/usr/bin/composer to run it anyway
+```
+
+`--json-errors` does not change these lines. `pam doctor` reports the same codes as `▲ [warn] [PAM-W###]` lines in its audit, which a warning never fails, and `pam extensions` prints `[PAM-W001]` in its own output.
+
+| Code | Since | Printed when | Fix |
+| --- | --- | --- | --- |
+| `PAM-W001` | 2.2.30 | PHP extension isolation is requested on a build with every extension built in | Drop `--php-extension`, `--isolate-php-extensions` and the extension profile on this build; harden workers with `disable_functions` in an `.ini` file of `PAM_PHP_INI_SCAN_DIR` |
+| `PAM-W002` | 2.2.31 | `PAM_IO_THREADS` is set to anything but `0` | Unset `PAM_IO_THREADS`; for blocking calls keep `requestTimeoutMs` short, run enough workers and move long work to a queue |
+| `PAM-W003` | 2.2.32 | The Composer that `pam composer` runs or skips is older than 2.11.4 (2.2.34 on the 2.2 LTS line) | Update that Composer, or let `pam composer` use a verified copy |
+
+### PAM-W001: Extension Isolation Has No Effect
+
+The Linux x86_64 and macOS releases build every PHP extension into `pam`, so `--php-extension`, `--isolate-php-extensions` and an extension profile cannot leave any extension out: workers keep all of them. `pam start` (and so `pam up`) prints the warning at boot, `pam doctor` shows it, and `pam extensions` prints it instead of the `--php-extension` arguments:
+
+```text
+! WARNING [PAM-W001] PHP extension isolation has no effect on this build: every PHP extension is built into pam, so workers keep all of them; the INI scan (PAM_PHP_INI_SCAN_DIR) stays on
+```
+
+See [PHP Extensions](/getting-started/configuration/#php-extensions).
+
+### PAM-W002: `PAM_IO_THREADS` Has No Effect
+
+From 2.2.25 to 2.2.28, `PAM_IO_THREADS` added separate I/O threads. Since 2.2.29 each worker serves HTTP on its PHP thread and PAM does not read the variable. `pam start`, `pam up` and a script that starts a server print the warning once at boot, from the process that opens the listeners:
+
+```text
+! WARNING [PAM-W002] PAM_IO_THREADS has no effect since 2.2.29: each worker serves HTTP on its PHP thread, so a blocking call holds the worker's other connections until it returns or the request times out
+```
+
+See [Threads and Blocking Code](/runtime/production/#threads-and-blocking-code).
+
+### PAM-W003: Composer Below the Release Floor
+
+`pam composer` found a Composer older than the release floor: 2.11.4, or 2.2.34 on Composer's 2.2 LTS line. Older releases miss security fixes. Depending on where that Composer came from, PAM passed it over for a verified copy, could not update or replace it (offline), or ran it because `PAM_COMPOSER` points to it. `pam doctor` shows the same warning for the Composer that `pam composer` would run. See [Release Floor](/runtime/composer/#release-floor).
 
 ## JSON Errors
 
