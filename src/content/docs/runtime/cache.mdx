@@ -111,17 +111,34 @@ $sessions->del('s1');
 
 | Method | Returns |
 | --- | --- |
-| `set($key, $values)` | `true`, or `false` when the table is full |
+| `set($key, $values)` | `true`, or `false` when the table is full. Throws `ValueError` for a string longer than its column or a key longer than `keySize`, and then writes nothing to the row |
 | `get($key, $field = null)` | The row, one field, or `false` when missing |
 | `exists($key)` / `exist($key)` | `bool` |
 | `del($key)` / `delete($key)` | `bool` |
-| `incr($key, $column, $by = 1)` / `decr(...)` | The new value, or `false` |
+| `incr($key, $column, $by = 1)` / `decr(...)` | The new value. A missing key creates the row from zero, so the first `incr()` returns `$by`; `false` only when that new row does not fit because the table is full. Throws `ValueError` when `$column` is not an int or float column |
 | `count()` | Rows in use |
 | `stats()` | `size`, `memory_size`, `key_size`, `recoveries` |
 | `getSize()` / `getMemorySize()` | Capacity in rows / bytes reserved |
 | `destroy()` | Detach this handle |
 
-Keys are limited to `keySize` bytes (64 by default); a longer key throws `ValueError`. A table created with `new Table(2)` accepts two rows and then `set()` returns `false` for new keys, so size tables for your peak, not your average.
+Keys are limited to `keySize` bytes (64 by default); writing a longer key throws `ValueError`. A table created with `new Table(2)` accepts two rows and then `set()` returns `false` for new keys, so size tables for your peak, not your average.
+
+### Differences from `Swoole\Table`
+
+Most code written for `Swoole\Table` runs unchanged. Keep these rules in mind when you port it:
+
+- **A string longer than its column throws.** `set()` throws `ValueError` (`Value for column "user" is 100 bytes; the column holds 64`) where Swoole cuts the value and emits a warning. A cut value is wrong data stored without an error, so PAM refuses the write instead. The failed `set()` leaves that row as it was, but rows written earlier in the request keep their changes. Limit values that come from users before you store them:
+
+  ```php
+  $sessions->set($id, ['user' => mb_strcut($name, 0, 64)]); // at most 64 bytes, never half a character
+  ```
+
+- **A key longer than `keySize` throws** `ValueError` from `set()`, `incr()` and `decr()`. `get()`, `exists()` and `del()` return `false` for it. Hash long keys yourself, for example with `hash('xxh128', $key)`.
+- **`create()` is lazy.** A `set()` before `create()` creates the table with the columns defined so far, and from then on `column()` returns `false`.
+- **Columns are fixed after `create()`.** A later `column()` returns `false` and changes nothing.
+- **Unknown columns are ignored.** A key in `set()` that is not a column is skipped without an error.
+
+The tables that [Laravel Octane](/packages/octane/) declares in `octane.tables` keep Octane's own checks: a value too large for its column throws Octane's `ValueTooLargeForColumnException`, and a key longer than the key size is stored under a digest.
 
 :::tip
 `Table::available()` tells you whether the runtime has shared tables, which is useful for code that also runs under plain PHP.
