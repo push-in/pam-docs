@@ -110,6 +110,8 @@ cannot start, as in containers).
 
 The site is built with Astro Starlight; content lives in `src/content/docs/`. The [`Documentation health`](.github/workflows/docs-health.yml) workflow runs `npm run validate` on every pull request and, weekly, also compares the docs with the latest PAM release (`npm run check:freshness`).
 
+A PAM release touches these pages in the same pull request: the new `project/release-X-Y-Z.mdx`, a `## Upgrading to X.Y.Z From …` section in `project/upgrade.mdx` (only what someone who upgrades must check or change, with the "Likelihood of impact"; when nothing changes, one line that says so, with the link to the release page), `project/release-notes.mdx`, the archive list in `project.mdx`, `src/components/pam-version.ts` and `getting-started/installation.mdx`. `check:freshness` fails when the release page, the upgrade section or a version marker is missing.
+
 <a id="evaluated-packages"></a>
 ## Evaluated packages
 

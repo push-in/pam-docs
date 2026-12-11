@@ -51,6 +51,18 @@ for (const file of files) {
   }
 }
 
+// Every release gets a section in the upgrade guide, even one that only says
+// that nothing needs to change.
+const upgradeGuide = 'src/content/docs/project/upgrade.mdx';
+try {
+  const guide = await readFile(new URL(`../${upgradeGuide}`, import.meta.url), 'utf8');
+  if (!new RegExp(`^## Upgrading to ${version.replaceAll('.', '\\.')} From `, 'm').test(guide)) {
+    missing.push(`${upgradeGuide} has no "## Upgrading to ${version} From …" section`);
+  }
+} catch {
+  missing.push(`${upgradeGuide} does not exist`);
+}
+
 // What visitors see: the header badge and the home page of the built site.
 let home = '';
 try {
