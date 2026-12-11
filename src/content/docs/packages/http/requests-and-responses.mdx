@@ -162,8 +162,20 @@ final readonly class CreatePostData
 $data = $request->dto(CreatePostData::class);
 ```
 
-A missing required parameter or an invalid enum value throws an `InvalidArgumentException`. A small helper on
-the form request keeps controllers tidy:
+A parameter reads the validated key with its own name. Since Nimbus 0.8.13, when that key is absent it also reads
+the snake_case form, so `$expiresInDays` gets `expires_in_days`. On a promoted parameter, `#[Field('key')]` names
+the key, as it does on `Input` properties.
+
+A class without constructor parameters gets its public, non-static properties filled by the same rules (Nimbus
+0.8.13). A property that is not in the data keeps its default. A `readonly` property is refused, since only the class
+itself can set it, unless an empty constructor initialises it and the data has no key for it. A virtual property
+with only a `get` hook is computed and left alone.
+
+The property or parameter type must accept whatever its rule lets through, including the `null` of `nullable`;
+otherwise PHP throws a `TypeError`.
+
+A missing required parameter or an invalid enum value throws an `InvalidArgumentException`. The message names
+the keys it looked for. A small helper on the form request keeps controllers tidy:
 
 ```php
 public function data(): CreatePostData
