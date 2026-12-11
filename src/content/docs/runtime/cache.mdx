@@ -133,7 +133,7 @@ Most code written for `Swoole\Table` runs unchanged. Keep these rules in mind wh
   $sessions->set($id, ['user' => mb_strcut($name, 0, 64)]); // at most 64 bytes, never half a character
   ```
 
-- **A key longer than `keySize` throws** `ValueError` from `set()`, `incr()` and `decr()`. `get()`, `exists()` and `del()` return `false` for it. Hash long keys yourself, for example with `hash('xxh128', $key)`.
+- **A key longer than `keySize` throws** `ValueError` from `set()`, `incr()` and `decr()`. `get()`, `exists()` and `del()` return `false` for it. Hash long keys yourself with a cryptographic hash, for example `hash('sha256', $key)` (64 hex characters, the default `keySize`). A non-cryptographic hash such as xxh128 is not built to resist collisions chosen by whoever controls the key, and two keys with the same hash share a row.
 - **`create()` is lazy.** A `set()` before `create()` creates the table with the columns defined so far, and from then on `column()` returns `false`.
 - **Columns are fixed after `create()`.** A later `column()` returns `false` and changes nothing.
 - **Unknown columns are ignored.** A key in `set()` that is not a column is skipped without an error.
