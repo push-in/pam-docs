@@ -191,6 +191,10 @@ public function authorize(): bool
 | `input(string $key, mixed $default = null)` | One validated top-level field. |
 | `dto(string $class)` | The validated data hydrated into an object of your class. |
 
+`dto()` fills constructor parameters by name. `$expiresInDays` reads `expiresInDays`, or `expires_in_days` when that
+key is absent. A class without constructor parameters gets its public properties filled instead (both since Nimbus
+0.8.13). See [Data Transfer Objects](/packages/http/requests-and-responses/#data-transfer-objects).
+
 ## Typed Inputs
 
 A typed input is a class that extends `Nimbus\Validation\Input`. Its public properties are the accepted fields; their PHP types are enforced and attributes add rules. Generate one with the CLI:
