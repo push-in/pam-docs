@@ -1,0 +1,108 @@
+---
+title: PAM 2.2.34
+description: GD and its AVIF codecs built from pinned sources on Linux, no libheif and no GPL code in the archives, and THIRD-PARTY-NOTICES in every release archive.
+---
+
+PAM 2.2.34 (released 2026-12-11) changes what the release archives contain.
+Both Linux targets build GD and its AVIF codecs from pinned sources, which
+replaces Ubuntu jammy's libavif, libaom and dav1d (their security fixes ship
+only through Ubuntu Pro) and drops libheif and its codecs. The Linux archives no
+longer contain GPL code, and every archive, Linux and macOS, ships
+`THIRD-PARTY-NOTICES` with the license text of each bundled component. PHP code
+sees no change except that `imagetruecolortopalette()` can pick slightly
+different colors.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.34/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.34
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.34`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.33.
+- **Palette images can pick slightly different colors.** libgd is built without
+  libimagequant, so `imagetruecolortopalette()` uses libgd's own quantizer. If a
+  test compares palette images byte for byte, regenerate its fixtures. Every
+  other GD function, and `gd_info()`, are unchanged.
+- **`lib/` holds different files.** If you package PAM or copy libraries out of
+  its `lib/` directory, the list changed: one `libavif.so.16`, with libaom and
+  dav1d inside, replaces `libavif.so.13`, `libaom.so.3`, `libdav1d.so.5`,
+  `libgav1.so.0`, `libyuv.so.0` and the `libabsl_*` libraries, and libheif,
+  libde265, libx265 and libnuma are gone. On aarch64, `lib/libgd.so.3` is the
+  source-built libgd. Nothing changes for code that only runs `pam`.
+
+See [Upgrading to 2.2.34](/project/upgrade/#upgrading-to-2234-from-2233).
+
+## Fixed
+
+### Security
+
+- **GD is built from source on both Linux targets:** libgd from Ubuntu's
+  2.3.3-17ubuntu2 source package, with its patch series (CVE-2026-9672
+  included), without HEIF; AVIF through libavif 1.4.2 with libaom 3.15.3 (encoder)
+  and dav1d 1.5.5 (decoder), all pinned by SHA-256. jammy's libavif 0.9.3
+  (CVE-2025-48174, CVE-2025-48175), libaom 3.3.0 and dav1d 0.9.2 get fixes only
+  through Ubuntu Pro. On x86_64, `pam` still loads `libavif.so.16` on the first
+  AVIF call; on aarch64, `lib/` shrinks from 11.5 MB to 7.8 MB of image libraries
+  ([#356](https://github.com/push-in/pam/pull/356)).
+- **No libheif in the Linux x86_64 archive.** `libheif.so.1`, `libde265.so.0`,
+  `libx265.so.199` and `libnuma.so.1` (17 MB) sat in every installation with
+  jammy's versions, whose security fixes ship only through Ubuntu Pro. PHP has no
+  HEIF function, so nothing loaded them. AVIF is unchanged (`imageavif()`,
+  `imagecreatefromavif()`, `imagecreatefromstring()`)
+  ([#356](https://github.com/push-in/pam/pull/356)).
+
+### Licensing
+
+- **The Linux archives contain no GPL code.** The x86_64 engine linked
+  libimagequant (GPL-3.0-or-later) through libgd, and the aarch64 `lib/` shipped
+  `libimagequant.so.0`, `libtiff.so.5` and `libjbig.so.0` (GPL-2.0-or-later),
+  inside an archive licensed as Apache-2.0. The build now refuses a GPL or AGPL
+  component, and any license outside a reviewed allow list. `LICENSING.md` lists
+  the GPL components that the Linux archives up to 2.2.33 contained, with their
+  source packages ([#356](https://github.com/push-in/pam/pull/356)).
+- **`THIRD-PARTY-NOTICES` in every release archive**, Linux and macOS, at its root
+  and in `share/pam/`: each bundled component (PHP, OpenSSL, PCRE2, ICU, libcurl,
+  the GD image chain, the Ubuntu libraries, the compiler's runtime, the vendored
+  nghttp2, nghttp3 and ngtcp2) with its version, SPDX license expression and
+  license text. `pam --version --verbose` prints PAM's license and where the
+  installed notices are; `pam --version` is unchanged
+  ([#356](https://github.com/push-in/pam/pull/356)).
+
+```text
+$ pam --version --verbose
+pam 2.2.34
+license: Apache-2.0
+third-party notices: /home/alice/.local/share/pam/v2.2.34-linux-x86_64/share/pam/THIRD-PARTY-NOTICES
+```
+
+## Known Issues
+
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.34` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.34/CHANGELOG.md#2234---2026-12-11)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.34).
