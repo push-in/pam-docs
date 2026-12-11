@@ -120,6 +120,25 @@ $app->background()->scheduler(
 );
 ```
 
+`DatabaseSchedulerLock` needs the `scheduler_locks` table, which `Nimbus\Jobs\QueueTablesMigration` creates (with the `jobs` and `failed_jobs` tables of the database queue). Publish that migration into the application once, run the migrations, and pass the application's `ArcanoDatabaseProvider` to the lock:
+
+```bash
+pam exec bin/nimbus tinker --execute='$container->get(Nimbus\Database\ArcanoMigrationManager::class)->publish("create_queue_tables", Nimbus\Jobs\QueueTablesMigration::class)'
+pam exec bin/nimbus migrate
+```
+
+```php
+use Nimbus\Database\ArcanoDatabaseProvider;
+use Nimbus\Scheduling\DatabaseSchedulerLock;
+use Nimbus\Scheduling\Scheduler;
+
+$app->background()->scheduler(
+    new Scheduler($schedule, new DatabaseSchedulerLock($app->container()->get(ArcanoDatabaseProvider::class))),
+);
+```
+
+Each claim of a minute lasts an hour and is never released. Since pushinbr/nimbus 0.8.12, the lock clears the expired claims of every task at most once a minute, so the table holds about an hour of claims per task. Earlier versions keep every claim; deleting the expired rows (`expires_at` at or before the current Unix time) is safe at any moment.
+
 `withoutOverlapping()` also skips a run while the previous run of the same task still holds its lock. The lock expires after 1,440 minutes by default (pass a smaller number for short tasks) so that a crashed worker cannot block a task forever.
 
 Failed tasks are logged through `Pam\Observability\Telemetry` with the task name and exception class, and do not stop the other tasks of the same tick.
