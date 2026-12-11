@@ -3,7 +3,7 @@ title: PAM Browser
 description: Drive headless Chrome or Chromium from PHP through the Chrome DevTools Protocol, without Node.js or Puppeteer.
 ---
 
-`pushinbr/pam-browser` is a small, typed [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/) (CDP) client for PHP applications running on PAM. It launches Chrome or Chromium as a supervised child process, connects to it over a WebSocket, and gives you pages you can navigate, evaluate JavaScript in, screenshot, and listen to.
+`pushinbr/pam-browser` is a small, typed [Chrome DevTools Protocol](https://chromedevtools.github.io/devtools-protocol/) (CDP) client for PHP applications running on PAM. It launches Chrome or Chromium as a supervised child process, uses its debugging pipe by default, and gives you pages you can navigate, evaluate JavaScript in, screenshot, and listen to.
 
 There is no Node.js, npm, Puppeteer, or Playwright involved. The browser stays an external process; everything you write is PHP.
 

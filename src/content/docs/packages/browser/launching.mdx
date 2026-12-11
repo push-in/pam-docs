@@ -85,6 +85,13 @@ A debugging port has no authentication. Any local account, or any process that s
 $browser = Browser::launch(new LaunchOptions(remoteDebuggingPort: true));
 ```
 
+This option lets another client attach to the local Chrome process PAM Browser
+starts. For a smoke test against a Chrome instance that is already running
+elsewhere, use a client that supports its endpoint protocol. For example,
+[Playwright's CDP client](https://playwright.dev/docs/api/class-browsertype#browser-type-connect-over-cdp)
+can accept the secure WebSocket endpoint from
+[a virtual Chrome desktop](https://cloudbrowser.tv/virtual-browser).
+
 :::caution[Upgrading from 1.0]
 `BrowserProcess::$webSocketUrl` is `null` without `remoteDebuggingPort: true`. Code that connected to it takes `$process->pipeTransport()` instead (see [Raw CDP Access](/packages/browser/protocol/)), or passes the option. `pushinbr/pam-crawl-browser` 0.1.5 and older read it, so 1.1.0 conflicts with them: update both packages together.
 :::
