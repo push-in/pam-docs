@@ -40,8 +40,12 @@ An existing installation moves to this exact release with
   its `lib/` directory, the list changed: one `libavif.so.16`, with libaom and
   dav1d inside, replaces `libavif.so.13`, `libaom.so.3`, `libdav1d.so.5`,
   `libgav1.so.0`, `libyuv.so.0` and the `libabsl_*` libraries, and libheif,
-  libde265, libx265 and libnuma are gone. On aarch64, `lib/libgd.so.3` is the
-  source-built libgd. Nothing changes for code that only runs `pam`.
+  libde265, libx265 and libnuma are gone. Their own dependencies went with them:
+  `libstdc++.so.6`, `libgcc_s.so.1` and `libjpeg.so.8` on x86_64,
+  `libdeflate.so.0` and `libgomp.so.1` on aarch64. On aarch64, `lib/libgd.so.3`
+  is the source-built libgd, and the GPL `libimagequant.so.0`, `libtiff.so.5`
+  and `libjbig.so.0` are gone. `libavif.so.16` is the only file added. Nothing
+  changes for code that only runs `pam`.
 
 See [Upgrading to 2.2.34](/project/upgrade/#upgrading-to-2234-from-2233).
 
@@ -55,7 +59,7 @@ See [Upgrading to 2.2.34](/project/upgrade/#upgrading-to-2234-from-2233).
   and dav1d 1.5.5 (decoder), all pinned by SHA-256. jammy's libavif 0.9.3
   (CVE-2025-48174, CVE-2025-48175), libaom 3.3.0 and dav1d 0.9.2 get fixes only
   through Ubuntu Pro. On x86_64, `pam` still loads `libavif.so.16` on the first
-  AVIF call; on aarch64, `lib/` shrinks from 11.5 MB to 7.8 MB of image libraries
+  AVIF call; on aarch64, the AVIF, HEIF and GD libraries in `lib/` go from 11.5 MB to 7.3 MB
   ([#356](https://github.com/push-in/pam/pull/356)).
 - **No libheif in the Linux x86_64 archive.** `libheif.so.1`, `libde265.so.0`,
   `libx265.so.199` and `libnuma.so.1` (17 MB) sat in every installation with

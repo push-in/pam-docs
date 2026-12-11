@@ -92,9 +92,12 @@ Only matters if you package PAM, copy libraries out of its `lib/` directory, or
 scan them. On both Linux targets, one `libavif.so.16` (libaom and dav1d inside,
 depending only on libc and libm) replaces `libavif.so.13`, `libaom.so.3`,
 `libdav1d.so.5`, `libgav1.so.0`, `libyuv.so.0` and the `libabsl_*` libraries.
-libheif, libde265, libx265 and libnuma are gone, as are the GPL
-`libimagequant.so.0`, `libtiff.so.5` and `libjbig.so.0` of the aarch64 archive,
-whose `lib/libgd.so.3` is now built from source. Every archive ships
+libheif, libde265, libx265 and libnuma are gone, with the libraries they brought
+in: `libstdc++.so.6`, `libgcc_s.so.1` and `libjpeg.so.8` on x86_64,
+`libdeflate.so.0` and `libgomp.so.1` on aarch64. On x86_64, `libexec/pam-engine`
+now takes `libgcc_s.so.1` from the system, like any glibc program. The aarch64 archive also drops
+the GPL `libimagequant.so.0`, `libtiff.so.5` and `libjbig.so.0`, and its
+`lib/libgd.so.3` is now built from source. `libavif.so.16` is the only new file. Every archive ships
 `THIRD-PARTY-NOTICES` at its root and in `share/pam/`; `pam --version --verbose`
 prints where.
 
