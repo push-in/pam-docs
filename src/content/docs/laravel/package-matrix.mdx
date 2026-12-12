@@ -52,7 +52,7 @@ version constraints to widen a table.
 
 ## Runtime Behavior
 
-The integration tests (`cargo test --test laravel`) cover:
+The integration tests (`tests/laravel/run.py`) cover:
 
 - Artisan with a real CLI identity, arguments, and exit codes;
 - migrations and a database queue through Artisan;
@@ -82,8 +82,9 @@ with your real `composer.lock` before going to production.
 From a checkout of the PAM repository:
 
 ```bash
+scripts/build-c.sh
 pam composer install --working-dir=compat/laravel-smoke
-cargo test --test laravel -- --nocapture --test-threads=1
+PAM_BIN="$PWD/c/build/bin/pam" python3 tests/laravel/run.py
 ```
 
 :::danger

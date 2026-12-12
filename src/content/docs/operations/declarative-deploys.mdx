@@ -237,7 +237,7 @@ The server needs PAM installed. `deploy:remote` refuses a project without `compo
 
 ## Canary Releases
 
-The traffic ingress is a small Rust proxy that splits requests between a **stable** and a **candidate** address by weight, then promotes or aborts the candidate from live error rates. Weights are basis points: `10000` is 100%.
+The traffic ingress is a small C proxy (a `pam` process of its own) that splits requests between a **stable** and a **candidate** address by weight, then promotes or aborts the candidate from live error rates. Weights are basis points: `10000` is 100%.
 
 ```bash
 # Front the stable release (optionally terminating TLS)

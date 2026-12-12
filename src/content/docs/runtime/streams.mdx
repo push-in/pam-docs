@@ -3,7 +3,7 @@ title: Streams & SSE
 description: Stream response bodies, Server-Sent Events and socket data with bounded memory and client backpressure.
 ---
 
-PAM can send a response while your code is still producing it. Instead of building a 200 MB CSV in a string, you yield it row by row; instead of polling, a browser keeps one connection open and receives [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). Every chunk passes through a bounded queue in Rust, so a slow client makes your producer wait rather than making the worker's memory grow.
+PAM can send a response while your code is still producing it. Instead of building a 200 MB CSV in a string, you yield it row by row; instead of polling, a browser keeps one connection open and receives [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events). Every chunk passes through a bounded queue in the C core, so a slow client makes your producer wait rather than making the worker's memory grow.
 
 The same ideas apply to raw sockets: the `Pam\Stream` classes read and write in bounded chunks and suspend the request Fiber while the network catches up.
 

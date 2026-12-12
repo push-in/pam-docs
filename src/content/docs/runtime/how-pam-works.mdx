@@ -115,7 +115,7 @@ The Laravel bridge deliberately pins one active PHP request per worker, because 
 
 ### Bounded Work
 
-Every queue between Rust and PHP is bounded, so overload is predictable instead of turning into unbounded memory growth. The defaults, which you can change in the `listen()` options, include:
+Every queue between the C core and PHP is bounded, so overload is predictable instead of turning into unbounded memory growth. The defaults, which you can change in the `listen()` options, include:
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -156,7 +156,7 @@ A standalone server that hits a fatal error or a wedged request exits after answ
 
 ## Native Boundary
 
-PHP and Rust talk through a small, versioned C ABI (`native/pam.h`, ABI version 1). PAM refuses to start if the compiled C shim and the Rust binary disagree on the ABI version, and you can read it from PHP:
+The C core and PHP meet in PAM's PHP extension (`native/`), which exposes a small, versioned ABI (`native/pam.h`, ABI version 1). The engine refuses to start if the extension and the core disagree on the ABI version, and you can read it from PHP:
 
 ```bash
 pam inspect server.php
@@ -172,7 +172,7 @@ pam inspect server.php
 }
 ```
 
-(Output trimmed.) Every suspension that crosses the boundary carries a numeric operation kind, a deadline and a payload that Rust validates before acting on it, and Rust validates the status line and headers again before it writes a response to the network.
+(Output trimmed.) Every suspension that crosses the boundary carries a numeric operation kind, a deadline and a payload that the C core checks before acting on it; an unknown kind is refused. `Pam\Http\Response` validates the status code and every header name and value as you set them, and the C core decodes the finished response with bounds checks and a header limit, answering `500` when the encoding is malformed.
 
 ## Next Steps
 

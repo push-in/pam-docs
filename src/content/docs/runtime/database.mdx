@@ -64,7 +64,7 @@ PDO, `mysqli` and `pam-pg` wait for the database on the worker's PHP thread. Whi
 
 ## Native PostgreSQL Client
 
-`pam-pg` is a PostgreSQL client written in Rust and linked into the runtime. It speaks the extended query protocol only, always binds values as parameters (SQL text is never built from values), prepares each statement once per session and returns values exactly as `pdo_pgsql` would. It supports SCRAM-SHA-256 and MD5 authentication and TLS through rustls with `sslmode` up to `verify-full`.
+`pam-pg` is a PostgreSQL client written in C and linked into the runtime. It speaks the extended query protocol only, always binds values as parameters (SQL text is never built from values), prepares each statement once per session and returns values exactly as `pdo_pgsql` would. It supports SCRAM-SHA-256 and MD5 authentication and TLS through OpenSSL with `sslmode` up to `verify-full`.
 
 You rarely call it directly. In Nimbus, set the driver and keep using Arcano:
 

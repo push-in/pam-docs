@@ -34,7 +34,7 @@ request                              └─ request N ─┘
   OPcache stay warm across requests, so each request only does its own work.
 - **One install, no system PHP.** The installer ships PAM with its own PHP 8.5
   runtime and a curated extension set, and `pam composer` downloads and verifies
-  Composer on first use. You don't need PHP, Composer, or Rust on the machine.
+  Composer on first use. You don't need PHP, Composer, or a C compiler on the machine.
 - **Built-in server.** HTTP/1.1, HTTP/2, HTTP/3, TLS, WebSockets, and
   server-sent events are handled by the C core. There is no separate web server or
   FPM pool to configure.
@@ -126,8 +126,8 @@ diagnostics, and OpenTelemetry on top. Laravel Octane applications can use the
 ### Native Mobile Apps
 
 [PAM Native](/native/overview/) renders real Android Views and UIKit controls
-from PHP, with no WebView in between. PHP owns state and composition, Rust
-validates and reconciles the view tree, and Kotlin or Swift applies the changes
+from PHP, with no WebView in between. PHP owns state and composition, a C
+engine validates and reconciles the view tree, and Kotlin or Swift applies the changes
 on the platform UI thread.
 
 ### Desktop Apps

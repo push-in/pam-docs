@@ -5,7 +5,7 @@ description: The raw HTTP contract of the PAM runtime - Pam\Http\Server, Request
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Every PAM web application, whatever framework it uses, ends in the same place: a PHP callable registered with the runtime's HTTP server. PAM owns the socket in Rust (HTTP/1.1, HTTP/2, and HTTP/3 over TLS), parses the request, and calls your handler inside a PHP Fiber of a worker that stays in memory between requests.
+Every PAM web application, whatever framework it uses, ends in the same place: a PHP callable registered with the runtime's HTTP server. PAM owns the socket in its C core (HTTP/1.1, HTTP/2, and HTTP/3 over TLS), parses the request, and calls your handler inside a PHP Fiber of a worker that stays in memory between requests.
 
 Most applications never touch this layer directly. [Nimbus](/basics/routing/), the HTTP framework that `pam init --template api` installs, builds on it and calls `Pam\Http\Server` for you. Read this page when you want to:
 
@@ -169,7 +169,7 @@ set-cookie: theme=dark; Max-Age=3600; Path=/; HttpOnly; SameSite=Lax
 
 ### Streaming
 
-Streamed responses are sent with chunked transfer encoding. Each chunk is handed to the Rust transport through a bounded queue; when the client reads slowly, the request Fiber suspends instead of buffering the whole response in PHP memory.
+Streamed responses are sent with chunked transfer encoding. Each chunk is handed to the C transport through a bounded queue; when the client reads slowly, the request Fiber suspends instead of buffering the whole response in PHP memory.
 
 ```php
 $response->stream((function (): Generator {
@@ -310,7 +310,7 @@ The listener also accepts WebSocket options (`websocket*`, see [WebSockets](/run
 
 ## CORS
 
-Set `corsOrigins` on the listener. The Rust transport then answers every preflight request (`OPTIONS` with `Access-Control-Request-Method`) with `204` before PHP runs, and adds `access-control-allow-origin` to responses for allowed origins:
+Set `corsOrigins` on the listener. The C transport then answers every preflight request (`OPTIONS` with `Access-Control-Request-Method`) with `204` before PHP runs, and adds `access-control-allow-origin` to responses for allowed origins:
 
 ```bash
 $ curl -i -X OPTIONS http://127.0.0.1:3000/api/products \

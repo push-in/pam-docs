@@ -178,7 +178,7 @@ pam start index.php --workers 8 --task-workers 2
 
 ## Runtime Pools
 
-Pools split one application into dedicated groups of workers by path prefix, so a slow area (reports, exports) cannot starve a fast one. A small Rust ingress listens on `--ingress-address` and proxies each request to the pool whose prefix matches:
+Pools split one application into dedicated groups of workers by path prefix, so a slow area (reports, exports) cannot starve a fast one. A small C ingress in the master listens on `--ingress-address` and proxies each request to the pool whose prefix matches:
 
 ```bash
 pam start index.php \

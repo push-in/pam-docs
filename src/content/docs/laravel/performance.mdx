@@ -134,7 +134,7 @@ Laravel Octane on PAM (`pam octane:start`) uses fork-after-boot by default.
 ## Edge Response Cache
 
 For public, anonymous pages (a product catalog, a pricing page, a public API),
-PAM can serve the response from Rust without entering PHP at all. It is off
+PAM can serve the response from its C core without entering PHP at all. It is off
 until you list the paths:
 
 ```php title="pam.php"

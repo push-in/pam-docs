@@ -113,11 +113,13 @@ see [Writing Documentation](/community/documentation/).
 
 ## Local Development
 
-Runtime contributors need:
+PAM's runtime is C (the core in `c/` and the PHP extension in `native/`) plus
+PHP (the CLI tooling in `c/cli`). Runtime contributors need:
 
-- Rust 1.88 (pinned in `rust-toolchain.toml`, with `clippy` and `rustfmt`);
-- PHP 8.5 Embed development headers;
-- a C toolchain;
+- a C toolchain (GCC or Clang, and `make`);
+- the PHP 8.5 Embed SDK (`libphp8.5-embed` and `php8.5-dev` from
+  packages.sury.org; `.github/scripts/install-c-build-deps.sh` installs
+  everything CI uses);
 - Composer 2.
 
 Inspect manifests and lockfiles before changing or installing dependencies, and
@@ -125,12 +127,13 @@ run the relevant dry run first.
 
 ### Running the Checks
 
-These are the same checks CI runs on the Rust code:
+These are the same builds and tests CI runs on the C core:
 
 ```bash
-cargo fmt --all -- --check
-cargo clippy --locked --all-targets --all-features -- -D warnings
-cargo test --locked --all-targets --all-features -- --test-threads=1
+scripts/build-c.sh                                   # c/build/bin/pam
+scripts/build-c.sh cli-lint edge-test data-test cluster-test ws-test uring-test
+PAM_BIN="$PWD/c/build/bin/pam" tests/e2e/run.sh      # conformance suite
+c/tests/stress/run-all.sh quick                      # stress smoke
 ```
 
 For the Laravel Octane bridge in `packages/octane`:
@@ -139,7 +142,7 @@ For the Laravel Octane bridge in `packages/octane`:
 pam composer install --working-dir=packages/octane --dry-run
 pam composer install --working-dir=packages/octane
 pam composer --working-dir=packages/octane verify
-cargo test --locked --test cluster --test server -- --test-threads=1
+PAM_BIN="$PWD/c/build/bin/pam" tests/e2e/run.sh --filter '^(cluster|http:)'
 ```
 
 For Nimbus and other PHP packages, add focused PHPUnit tests and run
@@ -187,7 +190,8 @@ Package pull requests also need to:
 
 ## Coding Style
 
-- **Rust:** `rustfmt` formatting and `clippy` with warnings denied.
+- **C:** the core builds with `-Wall -Wextra` (see `c/Makefile`); keep new code
+  free of warnings and covered by a C unit test target or an e2e case.
 - **PHP:** `declare(strict_types=1);`, typed properties and signatures, and the
   project formatter (`pam format`, which uses Pint in generated projects).
 - **Enums:** coded status, type, state, kind, and category values use
@@ -218,10 +222,11 @@ template cannot complete its first run.
 
 Maintainers follow `RELEASE.md` in the runtime repository:
 
-1. **Release pull request.** `Cargo.toml`, `Cargo.lock`, and `CHANGELOG.md`
-   carry the new version with a dated `## X.Y.Z - YYYY-MM-DD` heading, and every
-   changed package has its own dated changelog heading.
-   `scripts/package-release.sh validate-tag vX.Y.Z` checks both.
+1. **Release pull request.** `PAMC_VERSION` in `c/src/pamc.h`, the CLI version
+   constants and `CHANGELOG.md` carry the new version with a dated
+   `## X.Y.Z - YYYY-MM-DD` heading, and every changed package has its own dated
+   changelog heading. `scripts/package-release.sh validate-tag vX.Y.Z` checks
+   both.
 2. **Tag.** Pushing `vX.Y.Z` from the merged commit on `main` builds every
    target, runs the release gates, creates the GitHub release, and publishes the
    `ghcr.io/push-in/nimbus-skeleton` image (amd64 and arm64, with SBOM and

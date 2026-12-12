@@ -180,7 +180,7 @@ Earlier 0.1.x releases had experimental `pam sandbox`, `pam record`, `pam replay
 
 ## How PAM Itself Is Tested
 
-Every pull request to the PAM repository runs `cargo deny`, `composer audit`, six fuzz targets (HTTP request path, multipart, C header reader, dispatch envelope, page cache policy, shared table) and integration tests under AddressSanitizer and UndefinedBehaviorSanitizer, plus CodeQL for C/C++, Rust and workflows. A nightly job runs an RSS soak and Valgrind. A green run reduces known risks; it does not prove the absence of leaks in extensions or Composer packages your application loads.
+Every pull request that changes the runtime runs `composer audit` on the committed lockfiles, two fuzz targets (the C core's JSON, JSON DOM and base64 decoders, and HTTP/1, multipart, WebSocket and header cases sent over the network to a sanitizer build of the server) and the regression, abuse and TLS abuse scenarios under AddressSanitizer and UndefinedBehaviorSanitizer, plus CodeQL for C/C++ and workflows. A nightly job fuzzes ten times longer and runs an RSS soak and Valgrind on the server path. A green run reduces known risks; it does not prove the absence of leaks in extensions or Composer packages your application loads.
 
 ## Reporting a Vulnerability
 
