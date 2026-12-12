@@ -124,7 +124,7 @@ const native = {
     ]),
     group('Release', [
       item('Building and Signing', 'native/building-and-signing'),
-      item('App Store Submission', 'native/app-store-submission'),
+      item('Publishing to the Stores', 'native/app-store-submission'),
       item('Over-the-Air Updates', 'native/ota-updates'),
       item('Build Hygiene', 'native/build-hygiene'),
     ]),
