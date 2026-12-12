@@ -5,7 +5,7 @@ description: Install the pam command on Linux, macOS or Windows (WSL 2), verify 
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-Every PAM project starts with one command: `pam`. You install it once per machine, and it brings everything a PHP application needs to run: a private PHP 8.5 build with the Embed SAPI, a curated set of extensions, its own `php.ini`, and a verified Composer toolchain. You do **not** need a system PHP, a global Composer, PHP-FPM, Rust or PHP development headers.
+Every PAM project starts with one command: `pam`. You install it once per machine, and it brings everything a PHP application needs to run: a private PHP 8.5 build with the Embed SAPI, a curated set of extensions, its own `php.ini`, and a verified Composer toolchain. You do **not** need a system PHP, a global Composer, PHP-FPM, a C compiler or PHP development headers.
 
 After installation the same `pam` command creates projects, runs the development server, executes tests, builds production bundles and supervises workers.
 
@@ -244,11 +244,11 @@ If you installed with `PAM_INSTALL_DIR` or `PAM_BIN_DIR`, remove those directori
 
 ## Building From Source
 
-Only runtime contributors need this. You need Rust 1.88 or newer, a C toolchain, and PHP 8.5 development headers plus the Embed library:
+Only runtime contributors need this. PAM's runtime is written in C. You need a C toolchain and the PHP 8.5 Embed SDK (development headers plus the Embed library, from packages.sury.org on Debian and Ubuntu):
 
 ```bash
 sudo apt-get install -y build-essential php8.5-dev libphp8.5-embed
-cargo build --locked --release
+scripts/build-c.sh            # builds c/build/bin/pam
 ```
 
 The repository's own `Dockerfile` builds the same way on Debian bookworm. See the [Contribution Guide](/community/contributing/) for the full workflow.

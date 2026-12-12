@@ -7,7 +7,7 @@ Because PAM workers stay in memory, you have caching options that do not exist u
 
 - **Worker memory.** A static array survives between requests, so it is the fastest cache there is. It is private to one worker and lost when the worker restarts.
 - **Shared memory tables.** `Pam\Shared\Table` is a fixed-size table in shared memory that every worker of a cluster can read and update atomically, with the API of `Swoole\Table`.
-- **The edge page cache.** PAM can store complete HTTP responses in its Rust layer and answer later requests without entering PHP at all, like a built-in Varnish.
+- **The edge page cache.** PAM can store complete HTTP responses in its C layer and answer later requests without entering PHP at all, like a built-in Varnish.
 
 For application data that must be shared between servers, use [Redis](/runtime/redis/) or your framework's cache (Nimbus `Cache`, Laravel `Cache`).
 
@@ -146,7 +146,7 @@ The tables that [Laravel Octane](/packages/octane/) declares in `octane.tables` 
 
 ## The Edge Page Cache
 
-The page cache stores full responses in each worker's Rust layer. A hit is served without a PHP slot, without your framework, and with precompressed gzip/brotli copies and `ETag`/`304` handling. It is opt-in twice: the server must enable it and each response must ask to be cached with standard headers.
+The page cache stores full responses in each worker's C layer. A hit is served without a PHP slot, without your framework, and with precompressed gzip/brotli copies and `ETag`/`304` handling. It is opt-in twice: the server must enable it and each response must ask to be cached with standard headers.
 
 ```php title="index.php"
 <?php

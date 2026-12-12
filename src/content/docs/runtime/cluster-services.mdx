@@ -86,7 +86,7 @@ A worker asks to be recycled when it reaches `--max-requests`, when a PHP fatal 
 
 If the replacement fails to start, the old worker keeps serving and the master tries again later.
 
-The request limit is staggered so workers do not recycle together: with `--workers 4 --max-requests 1000`, the limits are spread between 1,000 and 750. Requests answered entirely by Rust, such as edge-cache hits and `/metrics`, never count toward the limit.
+The request limit is staggered so workers do not recycle together: with `--workers 4 --max-requests 1000`, the limits are spread between 1,000 and 750. Requests answered entirely by the C core, such as edge-cache hits and `/metrics`, never count toward the limit.
 
 ```bash
 pam start index.php --workers 8 --max-requests 500000

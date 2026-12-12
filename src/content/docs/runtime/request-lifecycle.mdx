@@ -77,7 +77,7 @@ For every request, PAM runs these steps:
 3. **A new Fiber.** PAM creates a root Fiber for the request and opens its `RequestScope`.
 4. **Superglobals.** `$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_REQUEST`, `$_SERVER` and `php://input` are populated for this request, and the session ID is taken from the cookie.
 5. **Your handler runs.** Middleware and the handler run until they return a response or suspend on an async operation. While suspended, other requests can run on the same worker.
-6. **Response.** The response is serialized and handed back to Rust, which validates the status and headers again before writing it. Streamed responses advance only when the client accepts each chunk.
+6. **Response.** The response is serialized and handed back to the C core, which decodes it with bounds checks (a malformed response becomes a `500`) and writes it. Streamed responses advance only when the client accepts each chunk.
 7. **Cleanup.** PAM runs the scope's cleanup callbacks, discards output buffers, closes the session, clears the superglobals, cancels pending futures, clears the Fiber context and deletes temporary uploads.
 8. **Housekeeping.** Every 256 requests PAM runs `gc_collect_cycles()`, and every 1,024 requests it calls `gc_mem_caches()` to return memory from PHP's allocator.
 
@@ -274,7 +274,7 @@ Nimbus's `HealthEndpoints` use `pam_draining()` for their `/ready` route.
 
 ## Recycling After N Requests
 
-`pam start --max-requests N` replaces a worker after it has served `N` requests that ran PHP (responses served entirely by Rust, such as page-cache hits or `/metrics`, do not count). The default is 10,000,000. Recycling is **make-before-break**: the old worker keeps serving until its replacement is ready, then drains.
+`pam start --max-requests N` replaces a worker after it has served `N` requests that ran PHP (responses served entirely by the C core, such as page-cache hits or `/metrics`, do not count). The default is 10,000,000. Recycling is **make-before-break**: the old worker keeps serving until its replacement is ready, then drains.
 
 To avoid every worker recycling at the same moment, PAM staggers the limit per worker by up to 25%: `--max-requests` is a ceiling, not an exact count.
 

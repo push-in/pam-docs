@@ -62,7 +62,7 @@ It takes one new file, `pam.php`.
 
 ```text
             ┌──────────────────────── pam start pam.php --workers 4 ──┐
-client ───▶ │ PAM master (Rust, owns the listening socket)            │
+client ───▶ │ PAM master (C, supervises and replaces the workers)     │
             │   ├─ worker 1: Laravel booted once ─▶ request sandbox   │
             │   ├─ worker 2: Laravel booted once ─▶ request sandbox   │
             │   ├─ worker 3: ...                                      │
