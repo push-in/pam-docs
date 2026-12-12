@@ -176,8 +176,13 @@ Declare only what your shipped features need:
 Run the audit and review every high or critical finding:
 
 ```bash
-pam audit --deny-high
+pam audit
 ```
+
+`pam audit` fails only on critical findings. A sensitive permission your app
+really uses, such as the camera above, is a high finding, so
+`pam audit --deny-high` fails for that app by design: use `--deny-high` as a
+CI gate only for apps that should not request sensitive access.
 
 ### Localization
 
@@ -207,14 +212,16 @@ hidden by the status bar, notch, home indicator, or navigation bar.
 store upload, the short version is:
 
 ```bash
-pam audit --deny-high
+pam audit
 pam release --check
 pam sign
 pam release --platform android
 ```
 
-- `pam audit --deny-high` lists every permission, entitlement and native
-  dependency your app and its plugins declare, and fails on high findings.
+- `pam audit` lists every permission, entitlement and native dependency your
+  app and its plugins declare, and fails on critical findings. Add
+  `--deny-high` only if your app declares no sensitive permission; see
+  [Permissions and purpose strings](#permissions-and-purpose-strings).
 - `pam release --check` runs the PAM Native doctor and plugin certification,
   then stops before signing and packaging. It is a quick gate for CI.
 - `pam sign` checks the four `PAM_ANDROID_*` signing variables without
@@ -456,10 +463,10 @@ host refuses a bundle that needs capabilities it does not have.
 | April 2027 | App Store | Submissions need [iPhone Duo screenshots](https://developer.apple.com/news/?id=kkphp5qo). | Store listing step. |
 | August 2027 | Google Play | Target [Android 17 (API 37)](https://developer.android.com/blog/posts/google-play-adaptive-quality-standards); the exact day is not published yet. | Raise `android.targetSdk` when `pushinbr/pam-native` supports it. |
 
-## Before you submit
+## Submission checklist
 
 - [ ] `versionCode` increased and `versionName` updated.
-- [ ] `pam audit --deny-high` reviewed; every high finding is backed by a shipped feature.
+- [ ] `pam audit` passes and is reviewed; every high finding is backed by a shipped feature.
 - [ ] `pam release --check` passes.
 - [ ] App icons, launch screen and orientations set.
 - [ ] The release build tested on a physical device, with no content under the status bar, notch, or navigation bar.
