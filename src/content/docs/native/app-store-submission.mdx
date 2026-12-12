@@ -1,6 +1,6 @@
 ---
-title: App Store Submission
-description: Prepare a PAM Native app's identity, icons, permissions, and privacy strings, then submit the packaged artifacts to Google Play and the App Store.
+title: Publishing to the Stores
+description: Set up the store accounts, build the signed artifacts, fill in the declarations Google Play and the App Store require, and check the 2027 deadlines before you submit a PAM Native app.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -11,15 +11,47 @@ inside the binary (identity, version, icon, permissions, purpose strings, deep
 links) is declared in `pam-native.json` and by the plugins you install, so you
 can check it before you upload.
 
-The upload itself, the store listing, screenshots, privacy questionnaires, and
-review are the standard Google Play and App Store processes. PAM does not
-upload to stores or hold store credentials. This page shows what to prepare in
-your project and points out where the store process takes over.
+The accounts, the upload, the store listing, the policy forms and the review
+happen in the Play Console and App Store Connect. PAM does not upload to stores
+or hold store credentials. This page covers what to prepare in your project,
+what each store asks for, and the store deadlines coming in 2027.
+
+:::note[Store rules change]
+Every store requirement on this page links to its official source. The sources
+were last checked on 2026-12-11. Read the linked page again before each
+release, because the stores update these rules several times a year.
+:::
+
+## Plan the first release
+
+Two account steps take days or weeks, so start them before the app is
+finished.
+
+- **Google Play account type.** Some apps can only be published from an
+  [organization account](https://support.google.com/googleplay/android-developer/answer/13634885):
+  financial products and services (banking, loans, investing, crypto wallets
+  and exchanges), health apps, apps that use `VpnService`, and government apps.
+  An organization account needs a
+  [D-U-N-S number](https://support.google.com/googleplay/android-developer/answer/13628312),
+  which is free but can take up to 30 days to get. Choose the account type
+  before you create the account.
+- **Closed test before production.** A Google Play
+  [personal account created after 2023-11-13](https://support.google.com/googleplay/android-developer/answer/14151465)
+  must run a closed test with at least 12 testers, opted in continuously for
+  at least 14 days, before it can apply for production access. Plan at least
+  two weeks between your first upload and your public launch.
+- **Apple Developer Program.** Enroll as an individual or as an organization.
+  App Store Connect, TestFlight and distribution certificates all require an
+  active membership.
+- **Android developer verification.** Starting in
+  [January 2027](https://developer.android.com/blog/posts/android-developer-verification-2027),
+  Android requires verified developers for apps installed through Google Play
+  and six other app stores. Complete it in the Play Console when it is offered
+  for your account.
 
 ## Before you submit
 
-Work through these in `pam-native.json`, then build with
-[Building and Signing](../building-and-signing/).
+Work through these in `pam-native.json` before the first build.
 
 ### App identity
 
@@ -169,65 +201,279 @@ release. Check startup, sign-in, the longest lists, backgrounding and
 returning, rotation, and every permission prompt. Confirm that no content is
 hidden by the status bar, notch, home indicator, or navigation bar.
 
-## Google Play
+## Build the release
 
-PAM produces `dist/<name>-<version>-android.aab` with `pam package`. The steps
-below are the standard Google Play process.
+[Building and Signing](../building-and-signing/) explains every option. For a
+store upload, the short version is:
+
+```bash
+pam audit --deny-high
+pam release --check
+pam sign
+pam release --platform android
+```
+
+- `pam audit --deny-high` lists every permission, entitlement and native
+  dependency your app and its plugins declare, and fails on high findings.
+- `pam release --check` runs the PAM Native doctor and plugin certification,
+  then stops before signing and packaging. It is a quick gate for CI.
+- `pam sign` checks the four `PAM_ANDROID_*` signing variables without
+  building.
+- `pam release --platform android` writes the App Bundle, a universal APK,
+  their `.sha256` files and `android-release.json` to `dist/`.
+
+For a project named `acme` at `versionName` `1.4.0`, the end of the release
+output looks like this:
+
+```text
+16 KB page size: …/bundle/release/app-release.aab: 4 native libraries, 0 failing, 0 with a RELRO warning
+Packaged …/dist/acme-1.4.0-android.aab
+Packaged …/dist/acme-1.4.0-android.apk
+Metadata …/dist/android-release.json
+```
+
+Release builds check every 64-bit native library in the APK and the App Bundle,
+including those of plugins, and stop when one cannot load on a device with
+16 KB memory pages. To check an artifact again, or a library a plugin ships:
+
+```bash
+pam mobile android:page-size dist/acme-1.4.0-android.aab
+```
+
+On macOS, `pam release --platform ios` produces the `.ipa` the same way, after
+you set `PAM_IOS_DEVELOPMENT_TEAM` and `PAM_IOS_EXPORT_OPTIONS_PLIST`.
+
+## Google Play
 
 1. **Create the app** in the Play Console with the same package name as your
    `applicationId`.
-2. **Enroll in Play App Signing.** Google holds the app signing key and your
-   `PAM_ANDROID_KEYSTORE` becomes the upload key.
-3. **Upload the `.aab`** to the internal testing track first, then promote it
-   through closed or open testing to production.
-4. **Complete the policy forms:** Data safety (what the app and its plugins
-   collect and share), content rating, target audience, and any
-   sensitive-permission declarations the Console asks for (for example
-   location in the background, or broad photo and video access with
-   `READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`).
+2. **Enroll in Play App Signing.** Google holds the app signing key, and the
+   keystore in `PAM_ANDROID_KEYSTORE` becomes your upload key. Google can reset
+   a lost upload key; it cannot recover an app signing key you keep yourself.
+3. **Upload `dist/acme-1.4.0-android.aab`** to the internal testing track
+   first. New personal accounts then run the closed test described in
+   [Plan the first release](#plan-the-first-release) before production.
+4. **Fill in "App content"** (Policy and programs → App content). The
+   declarations below block a release until they are complete.
 5. **Use a staged rollout** for production and watch crashes and ANRs in
-   Android vitals before you go to 100 %.
+   Android vitals before you go to 100%.
 
-:::note
-Google Play requires new apps and updates to target a recent API level. PAM
-Native defaults to `targetSdk` 36, the highest it currently supports. Check
-the Play Console's current requirement before each release.
-:::
+### App content declarations
 
-`dist/android-release.json` contains the application ID, version code, and
-artifact names, so CI upload tools can read them instead of parsing file
-names.
+| Declaration | Who needs it |
+| --- | --- |
+| Privacy policy | Every app. |
+| [Data safety](https://support.google.com/googleplay/android-developer/answer/10787469) | Every app. Declare what your app, your backend calls, and your plugins collect and share. Apps with accounts also answer the data deletion questions; see [Account deletion](#account-deletion). |
+| [Financial features](https://support.google.com/googleplay/android-developer/answer/16550159) | Every app, even one without financial features. Until it is complete you cannot publish updates. |
+| Content rating and target audience | Every app. Apps with dating, matchmaking, or real-money gambling must also use the Play Console's age-restriction features. |
+| [Child safety standards](https://support.google.com/googleplay/android-developer/answer/15899442) | Social and dating apps, before they publish. |
+| [Foreground service types](https://support.google.com/googleplay/android-developer/answer/13392821) | Apps with a `FOREGROUND_SERVICE_*` permission. Several plugins add one (for example for background transfers or calls); `pam audit` lists every permission and the plugin that adds it. |
+| [Health apps](https://support.google.com/googleplay/android-developer/answer/12991134) | Apps that read or write Health Connect data. Request only the data types your app uses. |
+| Sensitive permissions | Apps with broad photo and video access (`READ_MEDIA_IMAGES`/`READ_MEDIA_VIDEO`), background location, and other permissions the Console flags after an upload. |
+
+### Target API level
+
+Since 2026-08-31, new apps and updates must
+[target Android 16 (API 36) or higher](https://support.google.com/googleplay/android-developer/answer/11926878).
+PAM Native sets `targetSdk` 36 by default (`android.targetSdk` in
+`pam-native.json`). Keep the default unless the Play Console asks for a newer
+level.
 
 ## App Store
-
-PAM produces `dist/<name>-<version>-ios.ipa` with `pam ios:package` on macOS.
-The steps below are the standard App Store Connect process.
 
 1. **Register the bundle identifier** in your Apple Developer account and
    create the app in App Store Connect with it.
 2. **Upload the `.ipa`** with Apple's Transporter app, Xcode's Organizer, or
    your CI's App Store Connect integration.
-3. **Test with TestFlight**, internally first, then with external testers
-   (external builds go through a short beta review).
-4. **Complete the privacy details** ("App Privacy") for the data your app and
-   its plugins collect, and the export-compliance questions.
-5. **Submit for review**, optionally with a phased release.
+3. **Test with TestFlight**, internally first, then with external testers.
+   External builds go through a short beta review.
+4. **Complete "App Privacy"** for the data your app, your backend calls, and
+   your plugins collect, and answer the export compliance questions.
+5. **Answer the age rating questionnaire**, described below.
+6. **Submit for review**, optionally with a phased release. Describe every new
+   feature in the review notes.
 
-:::caution[Privacy manifest]
-The generated iOS host does not include a privacy manifest
-(`PrivacyInfo.xcprivacy`). If App Store Connect reports missing privacy
-manifest declarations after an upload, add the manifest your app needs before
-you submit for review.
-:::
+### Privacy manifest
+
+App Store Connect
+[rejects uploads](https://developer.apple.com/documentation/bundleresources/describing-use-of-required-reason-api)
+whose [privacy manifest](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)
+(`PrivacyInfo.xcprivacy`) does not explain the "required reason" APIs the app
+uses. The iOS host that PAM Native generates already ships one. It declares no
+tracking, no tracking domains, and no collected data, plus the reasons for the
+APIs the runtime calls:
+
+| API category | Reason | Used for |
+| --- | --- | --- |
+| User defaults | `CA92.1` | Storage, appearance and text-scale settings |
+| File timestamps | `C617.1` | Hot reload, media cache, release integrity checks, PHP `stat()` |
+| System boot time | `35F9.1` | Elapsed-time measurements |
+| Disk space | `E174.1` | PHP `disk_free_space()` |
+
+The "App Privacy" answers in App Store Connect are separate from the manifest:
+fill them in for the data your own app collects. If an upload is rejected for
+a required-reason API that the host does not declare, the code that calls it
+comes from a plugin. Report it to that plugin, which must declare it.
+
+### Age rating
+
+The questionnaire changed in 2026, and every app must answer it again:
+
+- New descriptors, including "Shared Location" and "Dating and
+  Relationships", must be answered by
+  [2027-01-12](https://developer.apple.com/news/?id=yxkh08us). An app that
+  shares the user's location with other people answers "Shared Location".
+- Since September 2026, new apps and updates must answer the
+  [social media questions](https://developer.apple.com/news/?id=tlur8uvi).
+  An app that lets users redistribute, amplify, or interact with
+  user-generated content through a feed shows a "Social Media" descriptor on
+  its product page.
+- In Brazil, loot boxes lead to an
+  [18+ rating](https://developer.apple.com/news/?id=f5zj08ey), and fixed-odds
+  betting requires a license from the Secretaria de Prêmios e Apostas
+  ([details](https://developer.apple.com/news/?id=x4eyetnp)).
+
+## Account deletion
+
+If users can create an account for your app, both stores require a way to
+delete it, even when sign-up happens on your website:
+
+- **App Store:** [guideline 5.1.1(v)](https://developer.apple.com/app-store/review/guidelines/#5.1.1)
+  requires account deletion *within the app*.
+- **Google Play:** the [User Data policy](https://support.google.com/googleplay/android-developer/answer/13327111)
+  requires an in-app path to request deletion of the account and its data,
+  and a web page where users can request it without the app. You enter that
+  page's URL in the Data safety form.
+
+PAM Native does not include a sign-up flow, so deletion is part of your app
+and your backend. One authenticated endpoint can serve both stores: the app
+calls it from a settings screen, and your web page calls it after the user
+signs in there.
+
+```php title="src/Account/DeleteAccount.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Account;
+
+use Pam\Native\Attributes\Prop;
+use Pam\Native\Attributes\State;
+use Pam\Native\Component;
+use Pam\Native\Element;
+use Pam\Native\Http\Http;
+use Pam\Native\Http\HttpResponse;
+use Pam\Native\System\Alert;
+use Pam\Native\UI\Button;
+use Pam\Native\UI\Column;
+use Pam\Native\UI\Text;
+
+final class DeleteAccount extends Component
+{
+    #[State]
+    public bool $deleting = false;
+
+    #[State]
+    public string $error = '';
+
+    public function __construct(
+        #[Prop(required: true)] public readonly string $token,
+    ) {
+    }
+
+    public function render(): Element
+    {
+        return Column::make(
+            Text::make('Deleting your account removes your profile and your data from our servers.'),
+            Button::make('Delete my account')
+                ->loading($this->deleting)
+                ->onPress($this->delete(...)),
+            Text::make($this->error),
+        );
+    }
+
+    public function delete(): void
+    {
+        $this->deleting = true;
+        $this->error = '';
+
+        Http::delete(
+            'https://api.example.com/account',
+            function (HttpResponse $response): void {
+                $this->deleting = false;
+                if (!$response->successful()) {
+                    $this->error = 'We could not delete your account. Try again later.';
+                    return;
+                }
+                Alert::show('Account deleted', 'Your account and its data have been deleted.');
+                // Sign the user out here: clear the stored token and go to the sign-in screen.
+            },
+            headers: ['Authorization' => "Bearer {$this->token}"],
+        );
+    }
+}
+```
+
+Put the screen where users look for it, such as account settings, and say in
+the review notes where it is. See [HTTP Networking](../networking/) for the
+client.
+
+## Over-the-air updates and store rules
+
+PHP-only fixes can reach users without a store release through signed
+[over-the-air updates](../ota-updates/). Both stores allow that for
+interpreted code, within limits:
+
+- **App Store:** the
+  [Apple Developer Program License Agreement](https://developer.apple.com/support/terms/apple-developer-program-license-agreement/)
+  (section 3.3.1(B)) allows downloaded interpreted code only if it does not
+  change the app's primary purpose. [Guideline 2.5.2](https://developer.apple.com/app-store/review/guidelines/#2.5.2)
+  forbids downloaded code that introduces or changes features, and [guideline
+  2.5.19](https://developer.apple.com/app-store/review/guidelines/#2.5.19) forbids hidden, dormant, or undocumented features.
+- **Google Play:** the
+  [Device and Network Abuse policy](https://support.google.com/googleplay/android-developer/answer/9888379)
+  forbids downloading executable code (dex, JAR, `.so`) from outside Google
+  Play. Code that runs in an interpreter with indirect access to Android APIs,
+  like the PHP in a PAM bundle, is outside that restriction, but it must
+  still follow Google Play policies.
+
+In practice, use OTA updates for fixes and content. Ship new features, and
+features you turn on with a remote flag, through a store release that the
+reviewers can see. Anything that changes native code, plugins, permissions,
+entitlements, or purpose strings needs a store release anyway: the installed
+host refuses a bundle that needs capabilities it does not have.
+
+## Deadlines in 2027
+
+| Date | Store | Requirement | In a PAM Native app |
+| --- | --- | --- | --- |
+| 2027-01-12 | App Store | Answer the [new age rating descriptors](https://developer.apple.com/news/?id=yxkh08us). | Answer in App Store Connect; see [Age rating](#age-rating). |
+| January 2027 | Android | [Developer verification](https://developer.android.com/blog/posts/android-developer-verification-2027) starts for Google Play and six other stores. | Account step, no build change. |
+| 2027-02-01 | Google Play | Updates must [support 16 KB memory pages](https://developer.android.com/guide/practices/page-sizes). | Release builds check every 64-bit native library and stop when one fails (`pushinbr/pam-native` 1.55.1 or later). |
+| 2027-02-15 | Google Play | [Memory limits](https://support.google.com/googleplay/android-developer/answer/18852573) per device RAM tier, and at least 25% obfuscation, optimization and shrinking for apps with more than 10 MB of DEX ([announcement](https://support.google.com/googleplay/android-developer/answer/19029379)). | Release builds shrink and obfuscate with R8. The App Bundle of a new `pam init --template native` project has 2.65 MB of DEX code, well under 10 MB. Watch memory in Android vitals. |
+| April 2027 | Google Play | [Tier 3 of the adaptive app quality guidelines](https://developer.android.com/blog/posts/google-play-adaptive-quality-standards) for foldables, and 3 foldable screenshots in the store listing. | Test your layouts on a foldable and in multi-window; see [Responsive layout](../responsive-layout/). |
+| April 2027 | App Store | Uploads must be [built with the iOS 27 SDK](https://developer.apple.com/news/?id=k1mtkt1k) or later (Xcode 27). | Build with Xcode 27 once your `pushinbr/pam-native` release supports it; check its changelog. |
+| April 2027 | App Store | Submissions need [iPhone Duo screenshots](https://developer.apple.com/news/?id=kkphp5qo). | Store listing step. |
+| August 2027 | Google Play | Target [Android 17 (API 37)](https://developer.android.com/blog/posts/google-play-adaptive-quality-standards); the exact day is not published yet. | Raise `android.targetSdk` when `pushinbr/pam-native` supports it. |
+
+## Before you submit
+
+- [ ] `versionCode` increased and `versionName` updated.
+- [ ] `pam audit --deny-high` reviewed; every high finding is backed by a shipped feature.
+- [ ] `pam release --check` passes.
+- [ ] App icons, launch screen and orientations set.
+- [ ] The release build tested on a physical device, with no content under the status bar, notch, or navigation bar.
+- [ ] Google Play: account type chosen, closed test running (new personal accounts), every "App content" declaration complete.
+- [ ] App Store: App Privacy, export compliance, and the age rating questionnaire answered.
+- [ ] Account deletion available in the app, and a web deletion page for Google Play, if users can create accounts.
+- [ ] New features described in the review notes.
 
 ## After release
 
 - Keep the `dist/` artifacts, checksums, and `android-release.json` of every
   release; they identify exactly what you shipped.
-- PHP-only fixes can reach users faster with signed
-  [over-the-air updates](../ota-updates/). Anything that changes native code,
-  plugins, permissions, entitlements, or purpose strings still needs a new
-  store release.
+- Fix PHP-only bugs with [over-the-air updates](../ota-updates/), within the
+  [store rules](#over-the-air-updates-and-store-rules).
 
 ## Next steps
 
