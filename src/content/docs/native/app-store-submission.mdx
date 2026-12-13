@@ -357,6 +357,15 @@ and your backend. One authenticated endpoint can serve both stores: the app
 calls it from a settings screen, and your web page calls it after the user
 signs in there.
 
+Make the request hard to send by accident or with a stolen session: the
+screen asks the user to confirm, and the endpoint wants the account's
+password again, typed on the same screen. Both stores accept such steps, as
+long as the user completes them in the app; Apple rejects apps that make
+deletion "unnecessarily difficult", such as sending the user to support
+([Apple's guidance](https://developer.apple.com/support/offering-account-deletion-in-your-app/)).
+The access token comes from [`SecureStorage`](../storage/#secure-storage) when
+the request is sent, not through the component tree.
+
 ```php title="src/Account/DeleteAccount.php"
 <?php
 
@@ -364,62 +373,120 @@ declare(strict_types=1);
 
 namespace App\Account;
 
-use Pam\Native\Attributes\Prop;
 use Pam\Native\Attributes\State;
 use Pam\Native\Component;
 use Pam\Native\Element;
 use Pam\Native\Http\Http;
 use Pam\Native\Http\HttpResponse;
+use Pam\Native\Storage\SecureStorage;
 use Pam\Native\System\Alert;
+use Pam\Native\System\AlertButton;
 use Pam\Native\UI\Button;
 use Pam\Native\UI\Column;
+use Pam\Native\UI\Input;
 use Pam\Native\UI\Text;
 
 final class DeleteAccount extends Component
 {
+    /** The SecureStorage key your sign-in flow saved the access token under. */
+    private const TOKEN_KEY = 'session-token';
+
+    #[State]
+    public string $password = '';
+
     #[State]
     public bool $deleting = false;
 
     #[State]
     public string $error = '';
 
-    public function __construct(
-        #[Prop(required: true)] public readonly string $token,
-    ) {
-    }
-
     public function render(): Element
     {
         return Column::make(
             Text::make('Deleting your account removes your profile and your data from our servers.'),
+            Input::make($this->password)
+                ->placeholder('Your password')
+                ->secure()
+                ->onChange(fn (string $value) => $this->password = $value),
             Button::make('Delete my account')
                 ->loading($this->deleting)
-                ->onPress($this->delete(...)),
+                ->onPress($this->confirm(...)),
             Text::make($this->error),
         );
     }
 
-    public function delete(): void
+    public function confirm(): void
+    {
+        if ($this->password === '') {
+            $this->error = 'Enter your password to delete your account.';
+            return;
+        }
+
+        Alert::choose(
+            'Delete your account?',
+            'Your profile and your data will be deleted. This cannot be undone.',
+            [AlertButton::cancel('Cancel'), AlertButton::destructive('Delete')],
+            function (int $pressed): void {
+                if ($pressed === 1) {
+                    $this->delete();
+                }
+            },
+        );
+    }
+
+    private function delete(): void
     {
         $this->deleting = true;
         $this->error = '';
 
-        Http::delete(
-            'https://api.example.com/account',
-            function (HttpResponse $response): void {
+        SecureStorage::get(self::TOKEN_KEY, function (?string $token): void {
+            if ($token === null) {
                 $this->deleting = false;
-                if (!$response->successful()) {
-                    $this->error = 'We could not delete your account. Try again later.';
-                    return;
-                }
-                Alert::show('Account deleted', 'Your account and its data have been deleted.');
-                // Sign the user out here: clear the stored token and go to the sign-in screen.
-            },
-            headers: ['Authorization' => "Bearer {$this->token}"],
-        );
+                $this->error = 'Sign in again to delete your account.';
+                return;
+            }
+
+            Http::delete(
+                'https://api.example.com/account',
+                function (HttpResponse $response): void {
+                    $this->deleting = false;
+                    $this->password = '';
+                    if ($response->statusCode === 422) {
+                        $this->error = 'The password is not correct.';
+                        return;
+                    }
+                    if (!$response->successful()) {
+                        $this->error = 'We could not delete your account. Try again later.';
+                        return;
+                    }
+                    SecureStorage::delete(self::TOKEN_KEY);
+                    Alert::show('Account deleted', 'Your account and its data have been deleted.');
+                    // Go to the sign-in screen here.
+                },
+                headers: ['Authorization' => "Bearer {$token}", 'Content-Type' => 'application/json'],
+                body: json_encode(['password' => $this->password], JSON_THROW_ON_ERROR),
+            );
+        });
     }
 }
 ```
+
+On a [Nimbus](/packages/nimbus/) backend, the route needs an authenticated user
+and a low rate limit, so the password cannot be guessed through it:
+
+```php title="routes.php"
+$app->delete('/account', [AccountController::class, 'destroy'])->auth()->throttle(5);
+```
+
+`destroy()` checks the `password` of the request body with
+`password_verify()` against the user's stored hash and answers 422 when it
+does not match, before it deletes anything. If the account has a second
+factor ([`pushinbr/nimbus-2fa`](https://packagist.org/packages/pushinbr/nimbus-2fa)),
+also ask for a current code and check it with `TwoFactor::verify()`. Users
+who signed in with Apple have their tokens revoked through
+[Apple's REST API](https://developer.apple.com/documentation/sign_in_with_apple/revoke_tokens)
+when the account is deleted. Deletion may finish later, for example in a
+queued job, if the app tells the user how long it takes.
 
 Put the screen where users look for it, such as account settings, and say in
 the review notes where it is. See [HTTP Networking](../networking/) for the
