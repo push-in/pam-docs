@@ -177,10 +177,12 @@ use Pam\Native\Http\HttpError;
 Api::client()
     ->get('/orders', ['page' => 2])
     ->json()
-    ->then(fn (array $orders) => $this->orders = $orders)
-    ->catch(fn (HttpError $error) => $this->error = $error->isNetworkError()
-        ? 'You are offline.'
-        : "Could not load orders ({$error->status}).");
+    ->then(fn (mixed $orders) => $this->orders = is_array($orders) ? $orders : [])
+    ->catch(fn (Throwable $error) => $this->error = match (true) {
+        !$error instanceof HttpError => 'Could not load orders.',
+        $error->isNetworkError() => 'You are offline.',
+        default => "Could not load orders ({$error->status}).",
+    });
 
 Api::client()->post('/orders', ['product_id' => 42, 'quantity' => 1]);
 ```
@@ -195,6 +197,13 @@ Api::client()->post('/orders', ['product_id' => 42, 'quantity' => 1]);
 | `onResponse(fn (Response $r) => ...)` | Inspect or replace a successful response |
 | `onError(fn (HttpError $e) => ...)` | Recover with a `Response`, resend a `Request`, or rethrow |
 | `retry` / `retryDelay` | Extra attempts (0–5) for idempotent requests after a transport failure, `408`, `429`, or `5xx` |
+
+`Thenable` is generic for PHPStan (pam-native 1.58 and later): a
+`PendingResponse` is a `Thenable<Response>`, so `->then(fn (Response $r) => ...)`
+passes analysis, `->text()` is a `Thenable<string>`, and `->json()` is a
+`Thenable<mixed>` because the body can decode to anything. A callback can
+return another thenable, so whatever `then()` returns is a `Thenable<mixed>`.
+`catch()` receives a `Throwable`: narrow it with `instanceof`, as above.
 
 A status of 400 or above rejects with an `HttpError`, which exposes `status`,
 `request`, `response`, `isNetworkError()`, `isTimeout()`, `isClientError()`,
