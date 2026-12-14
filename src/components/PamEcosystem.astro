@@ -2,6 +2,7 @@
 const capabilities = [
   ['audio', 'Media', 'Voice-note playback with a native queue, speed control, earpiece routing, and pushed progress.', 'pam-native-audio'],
   ['auth', 'Identity & security', 'Encrypted credentials and OAuth 2.1/PKCE primitives.', 'pam-native-auth'],
+  ['credentials', 'Identity & security', 'Sign-in restored without a tap on a new Android phone.', 'pam-native-credentials'],
   ['age-range', 'Identity & security', "The app store's age range on Android and iOS 26+.", 'pam-native-age-range'],
   ['background-transfer', 'Files & background', 'Durable uploads and downloads outside the PHP lifecycle.', 'pam-native-background-transfer'],
   ['bluetooth', 'Hardware', 'BLE discovery, GATT operations, and bounded native events.', 'pam-native-bluetooth'],
@@ -46,7 +47,7 @@ const categories = [...new Map(
 
 <div class="pam-catalog-intro">
   <div class="pam-catalog-copy">
-    <p class="pam-home-kicker">32 official capabilities · one workflow</p>
+    <p class="pam-home-kicker">{capabilities.length} official capabilities · one workflow</p>
     <h2>One command between idea and native capability.</h2>
     <p>Choose what the product needs. PAM resolves compatibility, updates the project, and refreshes native integration through one predictable workflow.</p>
   </div>
