@@ -1,0 +1,108 @@
+---
+title: PAM 2.2.37
+description: The Linux x86_64 engine builds libcurl and OpenLDAP's client from source with no LGPL libraries, a second pam on a busy port stops with PAM-E008, and the release build checks its Ubuntu source pins.
+---
+
+PAM 2.2.37 (released 2026-12-12) changes how the Linux x86_64 engine gets
+libcurl, and makes a second `pam` on a port that is already served stop with
+`PAM-E008`. There is no 2.2.36 to install: its release build stopped before
+publishing anything, and 2.2.37 ships its changes.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.37/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.37
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.37`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.35.
+- **On Linux x86_64, curl has no IDN and no RTMP.** Pass a host name outside
+  ASCII in its ASCII form (`idn_to_ascii()`). `curl_version()` reports
+  `libssh2/1.11.1` for SCP and SFTP. Every other protocol and feature stays,
+  NTLM and Kerberos included.
+- **A second `pam` on a port that is already served stops with `PAM-E008`**
+  (exit 70). From 2.2.29 to 2.2.35 it started and shared the connections with the
+  first one. In `pam start`, a busy port is now `PAM-E008` instead of `PAM-E004`.
+
+See [Upgrading to 2.2.37](/project/upgrade/#upgrading-to-2237-from-2235).
+
+## Fixed
+
+### Runtime
+
+- **A second `pam` on the port of one that is already serving stops with
+  `PAM-E008`** (exit 70), as in PAM 2.2.28, in `pam script.php`,
+  `PAM_WORKERS=N` and `pam start`. Every listener had `SO_REUSEPORT`, so the
+  kernel accepted the second server and split the connections between the two. A
+  single-process server no longer sets `SO_REUSEPORT`, and a cluster checks the
+  port with a bind without it before its workers listen
+  ([#369](https://github.com/push-in/pam/pull/369)).
+
+### Licensing
+
+- **The Linux x86_64 engine builds libcurl and OpenLDAP's client from source** on
+  its own OpenSSL, with libssh2 and libpsl: libcurl from Ubuntu's 7.81.0 source
+  package (the same release as before) and OpenLDAP 2.6.16. Linking Ubuntu's
+  archives brought eight LGPL libraries into the Apache-2.0 engine (GnuTLS,
+  Nettle, GMP, libtasn1, libssh, librtmp, libidn2 and libunistring) and, with
+  GnuTLS, a second TLS stack. The only LGPL code the engine links is now PHP's
+  own libbcmath and libmbfl, and `THIRD-PARTY-NOTICES` lists the libraries
+  earlier releases linked, with their source packages
+  ([#375](https://github.com/push-in/pam/pull/375)).
+
+### Security
+
+- **The release build checks its Ubuntu source packages.** The curl and libxslt
+  source packages the x86_64 engine builds from are compared with
+  jammy-security and jammy-updates, and a release cannot go out while Ubuntu has
+  already shipped a newer revision of either
+  ([#375](https://github.com/push-in/pam/pull/375)).
+
+### Ecosystem
+
+- **The catalog lists `pushinbr/pam-native-credentials`** (Android Restore
+  Credentials), so the ecosystem certification covers it
+  ([#381](https://github.com/push-in/pam/pull/381)).
+
+## Known Issues
+
+- **Security: on Linux x86_64, libssh2 1.11.1 is compiled as upstream published
+  it**, without the 2026 fixes that upstream has only on its development branch.
+  A server could overflow the client's heap before authentication. PHP code that
+  opens an `sftp://` or `scp://` URL with curl, or passes a user's URL to curl
+  without restricting `CURLOPT_PROTOCOLS_STR`, is exposed to a hostile server.
+  Fixed in [2.2.38](/project/release-2-2-38/); upgrade.
+- **Two clustered instances started at the same instant can still share a
+  port.** Both pass the port check before either listens, and their workers then
+  join one `SO_REUSEPORT` group. Start the second instance after the first
+  prints `pam: serving <url>`. A single-process server is not affected.
+- **A header named with digits only** (`123`) in a PSR-7 response makes the
+  request fail with `500`: PHP turns the array key into an integer.
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.37` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.37/CHANGELOG.md#2237---2026-12-12)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.37).

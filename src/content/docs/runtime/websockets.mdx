@@ -169,7 +169,9 @@ The client receives:
 
 `Acknowledgement::send($data = null)` replies once; further calls, or calls for a message without an `id`, do nothing.
 
-If a handler throws, PAM logs the exception and sends the client an `error` event with the message `The WebSocket event failed.` (or the real message when `exposeErrors` is on). An event with no registered handler is reported the same way.
+If a handler throws, PAM logs the exception as an `error` and sends the client an `error` event with the message `The WebSocket event failed.` (or the real message when `exposeErrors` is on).
+
+An invalid message is the client's mistake, not the application's: a message that is not a JSON object, has no `event`, names an event with no registered handler, carries an acknowledgement id that is neither a string nor an integer, or is a binary frame with no `binary` handler. The client gets the same `error` event, and the log gets one `warning` (`Invalid WebSocket message`) with the event name cut to 128 bytes. The eleventh invalid message within 60 seconds closes the socket with code `1008` and the reason `too many invalid messages`. Exceptions from your own handlers do not count toward that limit.
 
 ## Authentication
 

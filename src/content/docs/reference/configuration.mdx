@@ -104,6 +104,7 @@ Unknown keys are ignored, but every known key is type-checked: integers must be 
 | `maxConnections` | int, `0` allowed | `0` | Open connections per worker; `0` means the open file limit minus 256 |
 | `phpExecutorQueueCapacity` | int | `1024` | Requests queued for the PHP thread |
 | `rateLimitPerSecond` | int, `0` allowed | `0` | Per-client token bucket per worker; `0` disables |
+| `rateLimitIpv6Prefix` | int, 32 to 128 | `56` | IPv6 network the rate limit counts as one client; `128` counts every address |
 
 ### Responses and Streaming
 

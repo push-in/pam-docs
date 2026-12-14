@@ -1,0 +1,87 @@
+---
+title: PAM 2.2.35
+description: The runtime rate limit keys an IPv6 client by its network, a /56 by default, and pam start --workers N on macOS no longer fails to boot after a zygote fallback.
+---
+
+PAM 2.2.35 (released 2026-12-11) changes how the runtime rate limit counts IPv6
+clients and fixes an intermittent boot failure of `pam start --workers N` on
+macOS. The rate limit is still off by default, so only applications that set
+`rateLimitPerSecond` see the first change.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.35/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.35
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.35`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.34.
+- **With `rateLimitPerSecond` set, the addresses of one IPv6 network share a
+  bucket.** A client is its IPv4 address or its IPv6 /56, as one customer
+  network gets a whole /56 and not one address. If unrelated users of your
+  service share a /56, set `rateLimitIpv6Prefix` to `64`, or to `128` to count
+  every address on its own.
+
+See [Upgrading to 2.2.35](/project/upgrade/#upgrading-to-2235-from-2234).
+
+## Fixed
+
+### Security
+
+- **The runtime rate limit keys an IPv6 client by its network**, a /56 by
+  default. A client that changed its address inside its own network got a new
+  bucket each time. The new `rateLimitIpv6Prefix` option takes 32 to 128 (`128`
+  keeps one bucket per address). IPv4 addresses written as IPv6
+  (`::ffff:a.b.c.d`, `64:ff9b::a.b.c.d`) count as the IPv4 client. When the table
+  of 65,536 clients per worker is full, the client seen least recently makes room
+  for the new one, and the idle sweep visits only expired clients.
+  `$_SERVER['REMOTE_ADDR']` still has the full address
+  ([#359](https://github.com/push-in/pam/pull/359)).
+
+### Runtime
+
+- **`pam start --workers N` on macOS no longer fails to boot, now and then,**
+  with `cannot adopt the listener … (reply: Protocol error)` and
+  `PAM-E004 … exited before readiness`. The master sent a worker's first spawn
+  command while the post-boot zygote was still booting; a zygote that fell back
+  to pre-boot forking exited without reading it, and the Darwin kernel could drop
+  the next worker's channel with it. The master now waits for the zygote to boot
+  or fall back before the first spawn, and a worker that still reads end-of-file
+  there exits with status 75 and is started again (twice per generation at most)
+  instead of failing the boot or the reload
+  ([#347](https://github.com/push-in/pam/pull/347)).
+
+## Known Issues
+
+- **A second `pam` on the port of one that is already serving starts without an
+  error**, and the kernel splits the connections between the two. Every release
+  from 2.2.29 to 2.2.35 does this. Fixed in
+  [2.2.37](/project/release-2-2-37/).
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.35` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.35/CHANGELOG.md#2235---2026-12-11)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.35).

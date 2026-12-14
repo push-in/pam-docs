@@ -1,0 +1,108 @@
+---
+title: PAM 2.2.38
+description: Security release. libssh2 with Ubuntu's 2026 fixes, PSR-15 responses validated like native ones, and a WebSocket client's invalid messages no longer flood the log.
+---
+
+PAM 2.2.38 (released 2026-12-14) is a security release; upgrade every
+installation. On Linux x86_64, curl's SCP and SFTP run on a libssh2 with
+Ubuntu's security patches, where 2.2.37 let a hostile server overflow the
+client's heap. A PSR-15 handler can no longer write an invalid status or an
+injected header to the client, and a WebSocket client that sends invalid
+messages gets one bounded `warning` per message and is closed after ten of them.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.38/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.38
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.38`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.37.
+- **A PSR-15 response with a status outside 100-599, a header name that is not
+  an HTTP token, or a header value with CR, LF or NUL fails with `500`** and the
+  log line `Unhandled request exception`. Before, the response reached the
+  client as it was. Responses of `Pam\Http\Response` already followed these rules.
+- **A WebSocket client that sends ten invalid messages within 60 seconds is
+  closed on the eleventh** with code `1008` and the reason
+  `too many invalid messages`. An invalid message (not a JSON object, no
+  `event`, an event with no handler, an acknowledgement id that is neither a
+  string nor an integer, or a binary frame with no `binary` handler) still gets
+  the `error` event, and is logged as a `warning` (`Invalid WebSocket message`)
+  instead of an `error`. Alerts that count `Unhandled WebSocket exception` lines
+  no longer see these messages.
+
+See [Upgrading to 2.2.38](/project/upgrade/#upgrading-to-2238-from-2237).
+
+## Fixed
+
+### Security
+
+- **libssh2 from Ubuntu's patched source package.** The Linux x86_64 engine
+  builds libssh2 (curl's SCP and SFTP) from Ubuntu's `1.11.1-1ubuntu0.26.04.4`
+  source package instead of the 1.11.1 release that 2.2.37 compiled as
+  published. That release lacks the fixes of 2026, which upstream has only on
+  its development branch: a server could overflow the client's heap before
+  authentication (CVE-2026-55200, CVE-2026-66035, and CVE-2026-66033 in AES-GCM
+  on OpenSSL), and CVE-2026-55199, CVE-2026-66032, CVE-2025-15661,
+  CVE-2026-58050, CVE-2026-58051 and CVE-2026-7598 cover SFTP, public key and
+  user authentication parsing. PHP code that opens an `sftp://` or `scp://` URL
+  with curl, or passes a user's URL to curl without restricting
+  `CURLOPT_PROTOCOLS_STR`, was exposed to a hostile server. `curl_version()`
+  still reports `libssh2/1.11.1`, and `THIRD-PARTY-NOTICES` names the Ubuntu
+  revision. A release build now also fails while Ubuntu 26.04 publishes a newer
+  libssh2 revision than the build's
+  ([#393](https://github.com/push-in/pam/pull/393)).
+- **PSR-15 responses follow the rules of `Pam\Http\Response`.** A PSR-7
+  implementation that does not validate header names let a name such as
+  `"X-A\r\nSet-Cookie: ..."` add a header to the response (response splitting), a
+  NUL in a value went out as it was, and status 700 was written as
+  `HTTP/1.1 700`. Those responses now fail with `500`. The HTTP/1.1, HTTP/2 and
+  HTTP/3 writers also drop any header whose name is not a token or whose value
+  has CR, LF or NUL, whichever PHP code produced it
+  ([#386](https://github.com/push-in/pam/pull/386)).
+- **A WebSocket client's invalid messages no longer flood the log.** Each one is
+  a single `warning` line, with the event name cut to 128 bytes, where a 900 KB
+  name made a 900 KB line. The eleventh within 60 seconds closes the socket with
+  `1008` and logs one more `warning`; nothing the client sends while the close
+  completes is logged. Before, four unauthenticated sockets wrote 104 MB of
+  `error` lines in 1.2 seconds, and a socket stayed open through any number of
+  them. An exception thrown by the application's own handler is still an `error`
+  line and does not count
+  ([#390](https://github.com/push-in/pam/pull/390)).
+
+## Known Issues
+
+- **Two clustered instances started at the same instant can still share a
+  port.** Both pass the port check before either listens, and their workers then
+  join one `SO_REUSEPORT` group. Start the second instance after the first
+  prints `pam: serving <url>`. A single-process server is not affected.
+- **A header named with digits only** (`123`) in a PSR-7 response makes the
+  request fail with `500`: PHP turns the array key into an integer.
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.38` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.38/CHANGELOG.md#2238---2026-12-14)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.38).
