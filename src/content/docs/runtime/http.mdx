@@ -260,7 +260,8 @@ Nimbus' `App::listen()` takes the same options and passes them through unchanged
 | `maxConnections` | `0` | Connections per worker; `0` means the open file limit minus 256 descriptors kept for PHP. Past it the worker stops accepting until a connection closes. |
 | `maxInflightBodyBytes` | a quarter of `memory_limit` | Request bodies PHP may hold at once in a worker; `0` disables the budget. A request over it waits up to `requestTimeoutMs`, then gets `503` with `Retry-After`. `PAM_MAX_INFLIGHT_BODY_BYTES` overrides it. |
 | `phpExecutorQueueCapacity` | `1024` | Requests queued for the PHP thread. |
-| `rateLimitPerSecond` | `0` (off) | Per-client token bucket in the transport; tracks at most 65,536 clients per worker. |
+| `rateLimitPerSecond` | `0` (off) | Per-client token bucket in the transport; tracks at most 65,536 clients per worker, and the client seen least recently makes room for a new one. |
+| `rateLimitIpv6Prefix` | `56` | IPv6 network that counts as one client for `rateLimitPerSecond`, from 32 to 128. IPv4 addresses written as IPv6 (`::ffff:a.b.c.d`, `64:ff9b::a.b.c.d`) count as the IPv4 client. |
 
 Multipart uploads follow PHP's own settings (`file_uploads`, `upload_max_filesize`, `post_max_size`, `max_file_uploads`, `upload_tmp_dir`). A body with more parts than `max_multipart_body_parts` (by default `max_input_vars` + `max_file_uploads`) is rejected with `400`.
 

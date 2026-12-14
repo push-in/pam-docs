@@ -109,6 +109,10 @@ release.
 
 ## Known Issues
 
+- **A second `pam` on the port of one that is already serving starts without an
+  error**, and the kernel splits the connections between the two: every listener
+  has `SO_REUSEPORT`. The `PAM-E008` above covers a port held by another program.
+  Fixed in [2.2.37](/project/release-2-2-37/).
 - **`opcache` in a PHP extension list** (`--php-extension opcache`, or
   `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
   extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5

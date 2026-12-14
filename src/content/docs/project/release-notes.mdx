@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.34, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.38, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.34**, published on 2026-12-11. The complete, line-by-line
+release is **PAM 2.2.38**, published on 2026-12-14. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,46 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.38
+
+Released 2026-12-14. A security release: upgrade every installation.
+
+- **Security:** on Linux x86_64, curl's SCP and SFTP use libssh2 built from
+  Ubuntu's patched source package; the 1.11.1 that 2.2.37 compiled as published
+  let a hostile server overflow the client's heap before authentication.
+- **Security:** PSR-15 responses follow the rules of `Pam\Http\Response`: an
+  invalid status, header name or header value fails with `500` instead of
+  reaching the client, and the HTTP writers drop unsafe header lines.
+- **Security:** a WebSocket client's invalid messages log one bounded `warning`
+  each, and the eleventh within 60 seconds closes the socket with `1008`.
+
+Read the [PAM 2.2.38 release record](/project/release-2-2-38/).
+
+## PAM 2.2.37
+
+Released 2026-12-12. 2.2.36 was not published; 2.2.37 ships its changes.
+
+- The Linux x86_64 engine builds libcurl and OpenLDAP's client from source and
+  links no LGPL library except PHP's own; curl there has no IDN and no RTMP.
+- **Behaviour change:** a second `pam` on the port of one that is already
+  serving stops with `PAM-E008` instead of sharing the port.
+- **Security:** a release cannot go out while Ubuntu has a newer revision of the
+  curl or libxslt source packages the engine builds from.
+
+Read the [PAM 2.2.37 release record](/project/release-2-2-37/).
+
+## PAM 2.2.35
+
+Released 2026-12-11.
+
+- **Security:** the runtime rate limit keys an IPv6 client by its network, a /56
+  by default (`rateLimitIpv6Prefix`), and evicts the client seen least recently
+  when its table is full.
+- `pam start --workers N` on macOS no longer fails to boot, now and then, after
+  the zygote falls back to pre-boot forking.
+
+Read the [PAM 2.2.35 release record](/project/release-2-2-35/).
 
 ## PAM 2.2.34
 
@@ -316,6 +356,9 @@ first:
 
 Detailed records of releases, with their evidence and artifacts:
 
+- [PAM 2.2.38](/project/release-2-2-38/)
+- [PAM 2.2.37](/project/release-2-2-37/)
+- [PAM 2.2.35](/project/release-2-2-35/)
 - [PAM 2.2.34](/project/release-2-2-34/)
 - [PAM 2.2.33](/project/release-2-2-33/)
 - [PAM 2.2.32](/project/release-2-2-32/)

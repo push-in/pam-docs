@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.33 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.38 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -69,6 +69,94 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.38 From 2.2.37
+
+The [release record](/project/release-2-2-38/) lists what changed. 2.2.38 is a
+security release: upgrade every installation.
+
+### PSR-15 Responses Are Validated
+
+**Likelihood of impact: Low**
+
+Only applications that serve a PSR-15 handler notice. A response with a status
+outside 100-599, a header name that is not an HTTP token, or a header value with
+CR, LF or NUL now fails with `500`, logged as `Unhandled request exception`,
+instead of reaching the client. `Pam\Http\Response` already followed these
+rules, and `pushinbr/pam-http-psr` 1.0.2 refuses such headers when the response
+is built. If such a `500`
+appears after the upgrade, the response it replaced was malformed: fix the header
+or status where the application sets it.
+
+### Invalid WebSocket Messages Are Warnings, and Ten of Them Close the Socket
+
+**Likelihood of impact: Low**
+
+A message that is not a JSON object, has no `event`, names an event with no
+handler, carries an acknowledgement id that is neither a string nor an integer,
+or is a binary frame with no `binary` handler still gets the `error` event. The
+log line is now one `warning` (`Invalid WebSocket message`) instead of an `error`
+(`Unhandled WebSocket exception`), so alerts on that `error` line no longer count
+these messages. The eleventh within 60 seconds closes the socket with code
+`1008` and the reason `too many invalid messages`. A client that sends events the
+server does not handle, for example an older app version against a newer server,
+must reconnect after that close; register a handler for the events it may still
+send. An exception from your own handler is still an `error` and does not count.
+
+## Upgrading to 2.2.37 From 2.2.35
+
+The [release record](/project/release-2-2-37/) lists what changed. 2.2.36 was
+not published, so this section covers both.
+
+### A Second `pam` on a Served Port Stops
+
+**Likelihood of impact: Low**
+
+A second `pam` on the port of one that is already serving now stops with
+`PAM-E008` (exit status 70) in `pam script.php`, `PAM_WORKERS=N` and `pam start`.
+From 2.2.29 to 2.2.35 it started without an error and the kernel split the
+connections between the two. A deploy that starts the new server before stopping
+the old one on the same port now fails: use `pam reload`, or stop the old server
+first. In `pam start`, a busy port is now `PAM-E008` instead of `PAM-E004`.
+
+### curl Without IDN and RTMP on Linux x86_64
+
+**Likelihood of impact: Low**
+
+The Linux x86_64 engine builds libcurl from source with no LGPL libraries.
+`curl_version()` no longer lists IDN nor `rtmp`, so pass a host name outside
+ASCII in its ASCII form:
+
+```php
+curl_init('https://' . idn_to_ascii('bücher.example') . '/');
+```
+
+SCP and SFTP now use libssh2 (`libssh2/1.11.1` in `curl_version()`); upgrade
+to 2.2.38, which builds it with Ubuntu's security patches. Every other protocol
+and feature stays, NTLM and Kerberos included.
+
+## Upgrading to 2.2.35 From 2.2.34
+
+The [release record](/project/release-2-2-35/) lists what changed.
+
+### The Runtime Rate Limit Counts an IPv6 Network as One Client
+
+**Likelihood of impact: Low**
+
+Only applications that set `rateLimitPerSecond` notice. An IPv6 client is now
+its /56 network, as one customer network gets a whole /56, so its addresses
+share one bucket as an IPv4 client's requests do. IPv4 addresses written as IPv6
+(`::ffff:a.b.c.d`, `64:ff9b::a.b.c.d`) count as the IPv4 client. If unrelated
+users of your service share a /56, set `rateLimitIpv6Prefix` to `64`, or to `128`
+to count every address on its own. `$_SERVER['REMOTE_ADDR']` still has the full
+address.
+
+```php
+$server->listen((int) (getenv('PAM_PORT') ?: 3000), '0.0.0.0', [
+    'rateLimitPerSecond' => 50,
+    'rateLimitIpv6Prefix' => 64,
+]);
+```
 
 ## Upgrading to 2.2.34 From 2.2.33
 
@@ -191,6 +279,9 @@ A busy port is `PAM-E008` again (exit status 70), as in 2.2.28, and
 `pam: serving <url>` is printed only once the server listens. A deploy script
 that waits for that line no longer takes a server that did not start for a
 ready one.
+
+A port that another `pam` was already serving was still shared without an
+error until 2.2.37: see [Upgrading to 2.2.37](#upgrading-to-2237-from-2235).
 
 ### Run `pam startup --install` Again
 

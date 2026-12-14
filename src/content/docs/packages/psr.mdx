@@ -98,6 +98,13 @@ PAM builds the `ServerRequest` from the native request: the method, an absolute 
 request target, all headers, the body as a stream, `$_SERVER` as server params, query params, cookies, the parsed
 body for form submissions and uploaded files as `UploadedFileInterface` objects.
 
+### What the Response Must Contain
+
+The runtime checks the response the handler returns, as it does for `Pam\Http\Response`. A status outside 100-599,
+a header name that is not an HTTP token, or a header value with CR, LF or NUL makes the request fail with `500`
+(logged as `Unhandled request exception`) instead of reaching the client. The classes of this package already refuse
+such headers when the response is built; the check also covers other PSR-7 implementations.
+
 ### Mixing With Nimbus Routes
 
 A PSR-15 handler takes over the listener. When `handler()` is set, `listen()` serves every request through the
