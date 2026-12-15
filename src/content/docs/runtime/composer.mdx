@@ -42,11 +42,11 @@ PAM_COMPOSER=/opt/tools/composer.phar pam composer install
 
 ### Release Floor
 
-Since 2.2.32, PAM does not run a Composer older than **2.11.4** (or **2.2.34** on Composer's 2.2 LTS line) without telling you. Those are the current Composer releases, and they fix security advisories that older ones do not. What happens below the floor depends on where that Composer came from:
+Since 2.2.32, PAM does not run a Composer older than **2.11.4** without telling you. That is the current Composer release, and it fixes security advisories that older ones do not. Since 2.2.40 the floor applies to Composer's 2.2 LTS line too: that line only exists for PHP older than 7.2.5, PAM runs PHP 8.5, and its support ends on 2026-12-31. What happens below the floor depends on where that Composer came from:
 
 | Source | Below the floor |
 | --- | --- |
-| Cached copy | PAM updates it with `composer self-update`, which checks the signature, then runs it. |
+| Cached copy | PAM updates it with `composer self-update`, which checks the signature, then runs it. From 2.2 or 1.x it runs `composer self-update --2`: a plain `self-update` keeps a stored `2.2` or `1` channel. |
 | `composer` on `PATH` | PAM passes it over, downloads a verified copy and runs that one. |
 | `PAM_COMPOSER` | It is your explicit choice: it runs, with a warning. |
 
@@ -56,7 +56,7 @@ Each case that runs or skips an old Composer prints `PAM-W003` on standard error
 Pam is downloading and verifying Composer...
 Composer installed at /home/alice/.cache/pam/composer.phar
 ! WARNING [PAM-W003] passed over /usr/bin/composer (Composer 2.9.5, below 2.11.4) for the verified Composer in /home/alice/.cache/pam/composer.phar
-  Fix: update that Composer, or set PAM_COMPOSER=/usr/bin/composer to run it anyway
+  Fix: update that Composer (`composer self-update`), or set PAM_COMPOSER=/usr/bin/composer to run it anyway
 ```
 
 A cached copy from an earlier PAM release updates itself on the next run:
