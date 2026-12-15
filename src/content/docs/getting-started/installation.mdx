@@ -169,7 +169,7 @@ pam self-update v2.2.38   # install one exact version
 Downgrades are refused unless you name the version and opt in explicitly:
 
 ```bash
-pam self-update v2.2.28 --allow-downgrade
+pam self-update vX.Y.Z --allow-downgrade   # X.Y.Z: the older release you need
 ```
 
 The same applies to an installation of 3.0.0, the tag that PAM published on 2026-12-05 and withdrew on
@@ -191,10 +191,10 @@ PAM Native and PAM Desktop builds pick their PHP runtime from a versioned catalo
 
 ## Running PAM in Docker
 
-Server applications usually ship as a container. The official Nimbus skeleton includes a production `Dockerfile` that installs a pinned, checksum-verified PAM release into a distroless image:
+Server applications usually ship as a container. The official Nimbus skeleton includes a production `Dockerfile` that installs a pinned, checksum-verified PAM release into a distroless image. Set `PAM_VERSION` to the release you run (`pam --version`) or pass it with `--build-arg PAM_VERSION=…`:
 
 ```dockerfile title="Dockerfile (excerpt)"
-ARG PAM_VERSION=v2.2.26
+ARG PAM_VERSION=v2.2.38
 
 FROM debian:bookworm-slim AS pam
 ARG PAM_VERSION
