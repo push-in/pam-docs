@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.29   # install one exact release
+pam self-update v2.2.38   # install one exact release
 pam --version
 pam doctor
 ```
@@ -38,7 +38,7 @@ pam doctor
 Downgrades are refused unless you authorize exactly one older version:
 
 ```bash
-pam self-update v2.2.28 --allow-downgrade
+pam self-update vX.Y.Z --allow-downgrade   # X.Y.Z: the older release you need
 ```
 
 You can also pin a version with the installer, which is useful in Dockerfiles and
@@ -46,7 +46,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.29 sh
+  | PAM_VERSION=v2.2.38 sh
 ```
 
 ### Updating Packages

@@ -51,6 +51,30 @@ for (const file of files) {
   }
 }
 
+// Copy-paste commands that install or pin a release (`pam self-update vX.Y.Z`,
+// `PAM_VERSION=vX.Y.Z`, the Docker excerpt) name the latest one; a downgrade
+// example uses the vX.Y.Z placeholder. The upgrade guide is checked up to its
+// first per-release section, which names older releases on purpose.
+const pinnedExamples = [
+  ['src/content/docs/getting-started/installation.mdx', (text) => text],
+  ['src/content/docs/runtime/security-replay-and-trust.mdx', (text) => text],
+  ['src/content/docs/project/upgrade.mdx', (text) => text.split(/^## Upgrading to /m)[0]],
+];
+for (const [file, scope] of pinnedExamples) {
+  let content;
+  try {
+    content = scope(await readFile(new URL(`../${file}`, import.meta.url), 'utf8'));
+  } catch {
+    missing.push(`${file} does not exist`);
+    continue;
+  }
+  const stale = [...new Set([...content.matchAll(/\bv(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]))]
+    .filter((found) => found !== version);
+  if (stale.length > 0) {
+    missing.push(`${file} pins ${stale.map((found) => `v${found}`).join(', ')} instead of ${tag}`);
+  }
+}
+
 // Every release gets a section in the upgrade guide, even one that only says
 // that nothing needs to change.
 const upgradeGuide = 'src/content/docs/project/upgrade.mdx';
