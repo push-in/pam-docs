@@ -1,0 +1,133 @@
+---
+title: PAM 2.2.39
+description: Security release. The OPcache file cache of one-shot runs only in a directory nobody else can write, the Nimbus skeleton and Helm chart on the current release, and Nimbus 0.8.17 closes a JWT revocation bypass.
+---
+
+PAM 2.2.39 (released 2026-12-15) is a security release; upgrade every
+installation. One-shot runs (`pam -r`, `pam script.php`, `pam artisan`) use the
+OPcache file cache only in a cache directory that no other user can write, where
+2.2.38 loaded opcodes that another user could have planted. The Nimbus
+skeleton's `Dockerfile` and Helm chart default to the current release instead of
+2.2.26. Nimbus 0.8.17, released with it, identifies a JWT without `jti` by its
+signed content, so a revoked token is no longer accepted again with its signature
+written another way.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.39/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.39
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.39`, or to the newest one with `pam self-update`. Update
+Nimbus with `composer update pushinbr/nimbus` (0.8.17).
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.38.
+- **One-shot runs skip the OPcache file cache when the cache directory is not
+  trusted.** The cache is used only in a directory of the user running `pam`,
+  from `XDG_CACHE_HOME` or `HOME` (from `/` for root), that nobody else can write
+  and with no directory above it that another user could swap. Otherwise the run
+  compiles without the file cache, without a message. `pam start` is not
+  affected.
+- **Nimbus:** code that checks a `TokenRevocationStore` itself, instead of
+  through `BearerTokenAuthenticator` or `JwtAuthenticator`, should revoke tokens
+  without `jti` again. `JwtCodec::verify()` now refuses segments outside the
+  base64url alphabet.
+- **Projects built from the Nimbus skeleton** keep their own copy of the
+  `Dockerfile` and `deploy/helm/nimbus`. Set `ARG PAM_VERSION` and the chart's
+  `appVersion` to the current release there, or always pass
+  `--build-arg PAM_VERSION=…` and `image.tag`.
+
+See [Upgrading to 2.2.39](/project/upgrade/#upgrading-to-2239-from-2238).
+
+## Fixed
+
+### Security
+
+- **The OPcache file cache of one-shot runs is used only in a trusted
+  directory.** PHP loads cached opcodes without checking who wrote them, so a
+  cache directory another user could write (a shared `HOME=/tmp`, `sudo -E pam`
+  with a user's `HOME`) ran that user's code. The cache is now used only in a
+  directory of the user running `pam` that nobody else can write, and with no
+  directory above it, from `XDG_CACHE_HOME` or `HOME` (from `/` for root), that
+  another user could swap
+  ([#404](https://github.com/push-in/pam/pull/404)).
+- **The Nimbus skeleton and Helm chart default to the current release.** The
+  skeleton's `Dockerfile` and the chart in `deploy/helm/nimbus` defaulted to PAM
+  2.2.26, which lacked the security fixes of 2.2.27 to 2.2.38: `docker build .`
+  without `--build-arg PAM_VERSION=…` installed 2.2.26, and the chart pulled the
+  `nimbus-skeleton:2.2.26` image unless `image.tag` was set. CI now fails while
+  either default differs from the release version, so every release moves them
+  ([#402](https://github.com/push-in/pam/pull/402)).
+- **Nimbus 0.8.17: a JWT without `jti` is identified by its signed content.**
+  `JwtCodec` hashed the whole token, and the same signature has several
+  encodings (non-zero padding bits in the last base64url character, characters
+  outside the alphabet that firebase/php-jwt skipped, `s` and `n - s` in
+  ES256/ES384). Each encoding gave another `tokenIdentifier`, so a revoked
+  identity provider token was accepted again with its signature written another
+  way. The identifier is now the hash of the signed `header.payload`, and
+  `verify()` refuses segments outside the base64url alphabet.
+  `BearerTokenAuthenticator` and `JwtAuthenticator` still honour revocations
+  stored under the old identifier until they expire, for every encoding of the
+  revoked token's signature
+  ([#405](https://github.com/push-in/pam/pull/405)).
+
+### Runtime
+
+- **One-shot runs no longer die with a read-only `HOME`.** `pam -r`,
+  `pam script.php` and `pam artisan` stopped with `opcache.file_cache must be a
+  full path of an accessible directory` (exit status 254) when the cache
+  directory could not be created or written, as with `docker run --read-only`,
+  the `nimbus-skeleton` image health check or systemd `ProtectHome=`. They now
+  run without the OPcache file cache. This affected 2.2.29 to 2.2.38
+  ([#404](https://github.com/push-in/pam/pull/404)).
+- The Nimbus skeleton image sets `PAM_OPCACHE_FILE_CACHE=0`, so its `pam -r`
+  health check works with a read-only root filesystem
+  ([#402](https://github.com/push-in/pam/pull/402)).
+
+### PAM Native
+
+- **The PHP 8.5 Android runtime is built without the OPcache JIT** and without
+  the huge-code-pages stub, on every ABI. The PAM Native host already turned the
+  JIT off at startup, and the stub's 2 MiB-aligned section padded every app's
+  native library with zeros. OPcache stays on as the bytecode cache, and PHP
+  behaviour does not change. An empty app's arm64 library goes from 9,708,368 to
+  8,213,568 bytes, and to 7,605,696 bytes with the packed relocations of PAM
+  Native 1.58.0
+  ([#398](https://github.com/push-in/pam/pull/398)).
+
+## Known Issues
+
+- **Two clustered instances started at the same instant can still share a
+  port.** Both pass the port check before either listens, and their workers then
+  join one `SO_REUSEPORT` group. Start the second instance after the first
+  prints `pam: serving <url>`. A single-process server is not affected.
+- **A header named with digits only** (`123`) in a PSR-7 response makes the
+  request fail with `500`: PHP turns the array key into an integer.
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.39` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.39/CHANGELOG.md#2239---2026-12-15),
+the [Nimbus `0.8.17` changelog](https://github.com/push-in/pam/blob/v2.2.39/packages/nimbus/CHANGELOG.md)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.39).

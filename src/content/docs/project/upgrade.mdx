@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.38 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.39 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.38   # install one exact release
+pam self-update v2.2.39   # install one exact release
 pam --version
 pam doctor
 ```
@@ -46,7 +46,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.38 sh
+  | PAM_VERSION=v2.2.39 sh
 ```
 
 ### Updating Packages
@@ -69,6 +69,41 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.39 From 2.2.38
+
+The [release record](/project/release-2-2-39/) lists what changed. 2.2.39 is a
+security release: upgrade every installation, and Nimbus to 0.8.17.
+
+### One-Shot Runs Skip an Untrusted OPcache File Cache
+
+**Likelihood of impact: Low**
+
+`pam -r`, `pam script.php` and `pam artisan` use the OPcache file cache only in a
+cache directory of the user running `pam`, from `XDG_CACHE_HOME` or `HOME` (from
+`/` for root), that nobody else can write and with no directory above it that
+another user could swap. Otherwise they run without the file cache and print
+nothing, so a shared `HOME=/tmp` or `sudo -E pam` compiles every script again.
+A read-only `HOME` no longer stops these runs with exit status 254.
+
+### Nimbus: Tokens Without `jti` Get a New Identifier
+
+**Likelihood of impact: Low**
+
+`JwtCodec` identifies a JWT without `jti` by the hash of its signed
+`header.payload`, and `verify()` refuses segments outside the base64url
+alphabet. `BearerTokenAuthenticator` and `JwtAuthenticator` still honour
+revocations stored under the old identifier until they expire. Code that checks
+a `TokenRevocationStore` itself should revoke such tokens again.
+
+### Skeleton Projects Pin Their Own PAM Version
+
+**Likelihood of impact: Medium**
+
+New projects from the Nimbus skeleton default to the current release in the
+`Dockerfile` (`ARG PAM_VERSION`) and in `deploy/helm/nimbus` (`appVersion`).
+A project created from an earlier skeleton still defaults to 2.2.26 there: set both
+to the release you deploy, or pass `--build-arg PAM_VERSION=…` and `image.tag`.
 
 ## Upgrading to 2.2.38 From 2.2.37
 
