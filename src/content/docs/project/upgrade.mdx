@@ -35,6 +35,23 @@ pam --version
 pam doctor
 ```
 
+:::caution[Installed with `PAM_INSTALL_DIR` or `PAM_BIN_DIR`]
+Up to 2.2.39, `pam self-update` ignores the directories of the running
+installation. From a shell that does not export the two variables, it installs the
+new release under `~/.local`, prints "PAM update complete", and the `pam` of
+your installation keeps the old release. Update such an installation with the
+installer and the same variables you installed with:
+
+```bash
+curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
+  | PAM_INSTALL_DIR=/opt/pam PAM_BIN_DIR=/usr/local/bin sh
+```
+
+Use `| sudo env PAM_INSTALL_DIR=… PAM_BIN_DIR=… sh` if you installed with `sudo`.
+Then remove the stray copy: `~/.local/share/pam/v*` and the `~/.local/bin/pam`
+link. A release with the fix will say so in its upgrade section.
+:::
+
 Downgrades are refused unless you authorize exactly one older version:
 
 ```bash
