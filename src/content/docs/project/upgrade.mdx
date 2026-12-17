@@ -49,7 +49,9 @@ curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
 
 Use `| sudo env PAM_INSTALL_DIR=… PAM_BIN_DIR=… sh` if you installed with `sudo`.
 Then remove the stray copy: `~/.local/share/pam/v*` and the `~/.local/bin/pam`
-link. A release with the fix will say so in its upgrade section.
+link. Fixed in 2.2.40: from 2.2.40 on, `pam self-update` updates the
+installation it runs from. The step above is needed once, for the update from
+2.2.39 or older.
 :::
 
 Downgrades are refused unless you authorize exactly one older version:
