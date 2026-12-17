@@ -32,14 +32,14 @@ The official installer downloads the release archive and its `.sha256` file, req
 To pin an archive digest you obtained through an independent channel:
 
 ```bash
-PAM_VERSION=v2.2.39 PAM_EXPECTED_ARCHIVE_SHA256=<sha256> sh install.sh
+PAM_VERSION=v2.2.40 PAM_EXPECTED_ARCHIVE_SHA256=<sha256> sh install.sh
 ```
 
 `pam self-update` goes further. Official binaries embed the identity of the release-signing key; before running the installer, the updater verifies an Ed25519-signed manifest for the target platform and the authorized archive digest. It never downgrades silently:
 
 ```bash
 pam self-update --check                      # verify and report a newer authorized release
-pam self-update v2.2.39                      # install a specific version
+pam self-update v2.2.40                      # install a specific version
 pam self-update vX.Y.Z --allow-downgrade     # an explicit, intentional downgrade
 ```
 
