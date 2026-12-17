@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.39, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.40, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.39**, published on 2026-12-15. The complete, line-by-line
+release is **PAM 2.2.40**, published on 2026-12-17. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,21 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.40
+
+Released 2026-12-17. A security release: upgrade every installation. No Nimbus
+release goes with it.
+
+- **Security:** a request's `Proxy` header no longer becomes
+  `$_SERVER['HTTP_PROXY']` (httpoxy, CVE-2016-5385), so a client can no longer
+  choose the proxy of the application's outgoing requests. Update Guzzle to
+  7.19.1 or 8.8.1 as well (GHSA-jxpx-53gf-mvvw).
+- `pam self-update` updates the installation that runs it, including one made
+  with `PAM_INSTALL_DIR` and `PAM_BIN_DIR`, and fails instead of printing
+  "complete" when the `pam` that ran it still runs the old release.
+
+Read the [PAM 2.2.40 release record](/project/release-2-2-40/).
 
 ## PAM 2.2.39
 

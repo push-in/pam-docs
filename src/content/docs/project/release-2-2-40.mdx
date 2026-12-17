@@ -1,0 +1,114 @@
+---
+title: PAM 2.2.40
+description: Security release. A request's Proxy header no longer becomes HTTP_PROXY in $_SERVER (httpoxy), and pam self-update updates an installation made under its own prefix.
+---
+
+PAM 2.2.40 (released 2026-12-17) is a security release; upgrade every
+installation. A request's `Proxy` header no longer becomes
+`$_SERVER['HTTP_PROXY']` (httpoxy, CVE-2016-5385), so a client can no longer
+choose where the application's outgoing requests, and the credentials they
+carry, are sent. `pam self-update` now updates the installation that runs it,
+including one made with `PAM_INSTALL_DIR` and `PAM_BIN_DIR`.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.40/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.40
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.40`, or to the newest one with `pam self-update`. An
+installation made with `PAM_INSTALL_DIR` and `PAM_BIN_DIR` and updated by 2.2.39
+or earlier runs the installer once instead; see below. No Nimbus release goes
+with 2.2.40.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.39.
+- **Update Guzzle to 7.19.1 or 8.8.1** (GHSA-jxpx-53gf-mvvw). Older releases
+  read `HTTP_PROXY` as the proxy setting when `PHP_SAPI` is `cli`, which is the
+  case for `pam artisan`, `pam start artisan` and Laravel Octane workers
+  (`PAM_CLI_MODE`).
+- **Laravel and Symfony requests no longer see a `Proxy` header**, as behind
+  nginx or Apache with the httpoxy fix. `Pam\Http\Request::getHeader('proxy')`,
+  Nimbus and PAM's PSR-7 requests still see it. The `HTTP_PROXY` environment
+  variable (`getenv()`) is unchanged.
+- **Installations under a prefix updated by 2.2.39 or earlier** did not move
+  to the new release: run the installer once with the same directories, then
+  remove the stray copies under `~/.local`:
+
+  ```bash
+  curl -fsSL https://github.com/push-in/pam/releases/download/v2.2.40/install.sh \
+    | PAM_VERSION=v2.2.40 PAM_INSTALL_DIR=/opt/pam PAM_BIN_DIR=/usr/local/bin sh
+  rm -rf ~/.local/share/pam/v*
+  rm -f ~/.local/bin/pam
+  ```
+
+  Replace `/opt/pam` and `/usr/local/bin` with the directories of your
+  installation.
+
+See [Upgrading to 2.2.40](/project/upgrade/#upgrading-to-2240-from-2239).
+
+## Fixed
+
+### Security
+
+- **A request's `Proxy` header no longer becomes `$_SERVER['HTTP_PROXY']`**
+  (httpoxy, CVE-2016-5385). Some HTTP clients and libraries read `HTTP_PROXY` as
+  the operator's proxy setting, so a client could pick where the application's
+  outgoing requests, and the credentials they carry, were sent. Guzzle before
+  7.19.1 and 8.8.1 (GHSA-jxpx-53gf-mvvw) does this when `PHP_SAPI` is `cli`,
+  which is the case for `pam artisan`, `pam start artisan` and Laravel Octane
+  workers (`PAM_CLI_MODE`); update Guzzle as well. As in Apache, nginx and Go's
+  CGI fixes, the header stays out of `$_SERVER`, in the native server and in the
+  embedder entry points. `Pam\Http\Request::getHeader('proxy')`, Nimbus and
+  PAM's PSR-7 requests still see it; Laravel and Symfony requests, built from
+  `$_SERVER`, no longer see it either. The `HTTP_PROXY` environment variable
+  (`getenv()`) is unchanged
+  ([#427](https://github.com/push-in/pam/pull/427)).
+
+### Runtime
+
+- **`pam self-update` updates the installation that runs it.** An installation
+  made with `PAM_INSTALL_DIR` and `PAM_BIN_DIR` (as in `docs/production.md`) and
+  updated from a shell that no longer exported them got a second copy under
+  `~/.local`, printed "PAM update complete", and its `pam` kept the old release,
+  so `pam self-update --check` kept offering the same version. The update now
+  passes the running release's directory and the `pam` link on `PATH` that runs
+  it to the installer; exported variables still win. It fails before
+  downloading when those directories are not writable, and fails instead of
+  printing "complete" when the `pam` that ran it still runs the old release
+  ([#414](https://github.com/push-in/pam/pull/414)).
+
+## Known Issues
+
+- **Two clustered instances started at the same instant can still share a
+  port.** Both pass the port check before either listens, and their workers then
+  join one `SO_REUSEPORT` group. Start the second instance after the first
+  prints `pam: serving <url>`. A single-process server is not affected.
+- **A header named with digits only** (`123`) in a PSR-7 response makes the
+  request fail with `500`: PHP turns the array key into an integer.
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.40` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.40/CHANGELOG.md#2240---2026-12-17)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.40).

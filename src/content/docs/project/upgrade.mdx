@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.39 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.40 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.39   # install one exact release
+pam self-update v2.2.40   # install one exact release
 pam --version
 pam doctor
 ```
@@ -46,7 +46,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.39 sh
+  | PAM_VERSION=v2.2.40 sh
 ```
 
 ### Updating Packages
@@ -69,6 +69,48 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.40 From 2.2.39
+
+The [release record](/project/release-2-2-40/) lists what changed. 2.2.40 is a
+security release: upgrade every installation, and Guzzle to 7.19.1 or 8.8.1.
+
+### The `Proxy` Header Stays Out of `$_SERVER`
+
+**Likelihood of impact: Low**
+
+A request's `Proxy` header no longer becomes `$_SERVER['HTTP_PROXY']`, in the
+native server and in the embedder entry points. Laravel and Symfony requests,
+built from `$_SERVER`, no longer see the header, as behind nginx or Apache with
+the httpoxy fix. `Pam\Http\Request::getHeader('proxy')`, Nimbus and PAM's PSR-7
+requests still see it, and the `HTTP_PROXY` environment variable (`getenv()`) is
+unchanged. Update Guzzle as well: before 7.19.1 and 8.8.1 it reads `HTTP_PROXY`
+as the proxy setting when `PHP_SAPI` is `cli`, as in `pam artisan`,
+`pam start artisan` and Laravel Octane workers.
+
+### Installations Under a Prefix Run the Installer Once
+
+**Likelihood of impact: Medium**
+
+`pam self-update` of 2.2.39 and earlier ignored the directories of an
+installation made with `PAM_INSTALL_DIR` and `PAM_BIN_DIR` when the shell no
+longer exported them: it installed a second copy under `~/.local`, printed "PAM
+update complete", and the installation's `pam` kept the old release. The fix is
+in the new `pam self-update`, so such an installation reaches 2.2.40 by running
+the installer once with its directories, then removes the stray copies:
+
+```bash
+curl -fsSL https://github.com/push-in/pam/releases/download/v2.2.40/install.sh \
+  | PAM_VERSION=v2.2.40 PAM_INSTALL_DIR=/opt/pam PAM_BIN_DIR=/usr/local/bin sh
+rm -rf ~/.local/share/pam/v*
+rm -f ~/.local/bin/pam
+```
+
+Replace `/opt/pam` and `/usr/local/bin` with your installation's directories.
+From 2.2.40 on, `pam self-update` passes the running release's directory and the
+`pam` link on `PATH` to the installer (exported variables still win), fails
+before downloading when those directories are not writable, and fails instead of
+printing "complete" when the `pam` that ran it still runs the old release.
 
 ## Upgrading to 2.2.39 From 2.2.38
 
