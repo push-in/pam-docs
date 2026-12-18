@@ -1,0 +1,137 @@
+---
+title: PAM 2.2.42
+description: Security release. PHP 8.5.14 and 8.4.29, OpenSSL 3.5.10 and libsodium 1.0.22 in the macOS engine, PCRE2 10.50 in the Linux engines, and libcurl from Ubuntu's 7.81.0-1ubuntu1.32 source package.
+---
+
+PAM 2.2.42 (released 2026-12-18) is a security release; upgrade every
+installation. It embeds PHP 8.5.14 and 8.4.29, the PHP security releases of
+2026-12-17, links OpenSSL 3.5.10 and libsodium 1.0.22 in the macOS engine, uses
+PCRE2 10.50 in the Linux engines and builds the x86_64 engine's libcurl from
+Ubuntu's `7.81.0-1ubuntu1.32` source package. There is no 2.2.41 to install: it
+was tagged, but its release build stopped on the libcurl pin, and 2.2.42 ships
+its changes.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.42/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.42
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.42`, or to the newest one with `pam self-update`. From
+2.2.40, `pam self-update` is all it takes. No Nimbus release goes with 2.2.42.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.40.
+- **`PHP_VERSION` reports 8.5.14** (8.4.29 in the 8.4 mobile and macOS
+  runtimes), where 2.2.40 reported 8.5.13 and 8.4.28.
+- **Applications that pass a pattern from user input to `preg_*`** are the ones
+  the PCRE2 fixes protect. On macOS, Android and iOS, two of those advisories
+  stay open until a later release; see Known Issues.
+
+See [Upgrading to 2.2.42](/project/upgrade/#upgrading-to-2242-from-2240).
+
+## Fixed
+
+### Security
+
+- **PHP 8.5.14 and 8.4.29** in place of 8.5.13 and 8.4.28: the static x86_64
+  engine and the mobile and macOS runtime catalog, from which the release builds
+  the Android runtimes and the macOS engine; the iOS PHP runtime workflow
+  publishes `runtime-ios-8.5.14-r1` and `runtime-ios-8.4.29-r1`. Both releases fix
+  the same advisories, two of them in OPcache, which every PHP 8.5 engine of PAM
+  turns on (the 8.4 mobile and macOS runtimes are built without OPcache):
+  - shared cache type confusion that can crash a worker (GHSA-846w-7xwm-8x7c,
+    CVE-2026-150690);
+  - in the Linux engines, the only ones built with the JIT, JIT memory corruption
+    after a process is terminated during a compilation (GHSA-72xx-jh52-448m,
+    CVE-2026-150691).
+
+  The others:
+  - `escapeshellarg()` and `escapeshellcmd()` bypass with legacy charsets
+    (GHSA-8w5p-3fr7-83xp, CVE-2026-128988);
+  - stale multibyte state that can hang ZTS requests (GHSA-m3cg-vcm6-v2vc,
+    CVE-2026-150185);
+  - `mysqli`/PDO MySQL escaping bypass with gb18030 (GHSA-2pc2-jj6q-5rph,
+    CVE-2026-151070);
+  - mysqlnd over-reads in greeting and column definition packets
+    (GHSA-588p-2r25-9crr, CVE-2026-151083);
+  - an unbounded loop in `DateTimeZone::getTransitions()` (GHSA-2cjx-4p9f-p5vq,
+    CVE-2026-150739);
+  - session files handler path disclosure in strict mode (GHSA-8mvj-9vcm-2r68,
+    CVE-2026-150728);
+  - SOAP WSDL schema references that crash PHP (GHSA-m3cq-rxj5-32q9,
+    CVE-2026-151055; GHSA-2j6r-mvv5-p6pf, CVE-2026-151056);
+  - uninitialized memory from PDO Firebird BLOBs (GHSA-jh9v-8282-q3w8,
+    CVE-2026-151112);
+  - temporary files left behind by aborted requests (GHSA-626f-5vcj-8h2p,
+    CVE-2024-8928);
+  - three in SAPIs PAM does not use (Apache module, PHP-FPM status page).
+
+  The tarballs are pinned by SHA-256 and were checked against the release
+  managers' keys in php.net's keyring. The aarch64 Linux bundle's `libphp.so`
+  comes from packages.sury.org, which published 8.5.14 the same day
+  (`8.5.14-1+debsuryorg22.04.1+1`).
+- **The macOS engine links OpenSSL 3.5.10** (was 3.5.9, the version the Linux
+  engine already ships) **and libsodium 1.0.22** (was 1.0.20). libsodium 1.0.21
+  fixed `crypto_core_ed25519_is_valid_point()`, which PHP exposes as
+  `sodium_crypto_core_ed25519_is_valid_point()`. Both sources are pinned by
+  SHA-256 and were checked against their maintainers' signatures.
+- **The Linux engines use PCRE2 10.50** (was 10.49), which fixes out-of-bounds
+  writes in the JIT (GHSA-46fg-xrp3-pq67, GHSA-xp6h-2mfg-88g9,
+  GHSA-q9x7-hgmq-fm6m), in pattern compilation (GHSA-v3wh-xwxv-7vgr,
+  GHSA-q7wc-m69v-h7mm, GHSA-x6g7-56qr-5xwv) and in the interpreter
+  (GHSA-x6q9-rrjj-fq64). They are reached through a regular expression whose
+  pattern comes from user input (`preg_*` with the default `pcre.jit=1`). The
+  x86_64 engine links PCRE2 statically; the aarch64 bundle now ships
+  `libpcre2-8.so.0` built from the same source, with the JIT on, instead of the
+  build container's packages.sury.org one, which was still 10.49. The tarball is
+  pinned by SHA-256 and was checked against Nicholas Wilson's signing key listed
+  in PCRE2's `SECURITY.md`.
+- **The x86_64 engine's libcurl is built from Ubuntu's `7.81.0-1ubuntu1.32`
+  source package** (was `1ubuntu1.30`), published to jammy-security on
+  2026-12-17. It fixes a use-after-free of MIME headers after an easy handle is
+  duplicated (CVE-2026-125700) and a netrc lookup that could return the password
+  of a different login for the same host (CVE-2026-8926). The third fix in that
+  revision (CVE-2026-111951) is in the curl command-line tool, which PAM does not
+  ship. The `.debian.tar.xz` is pinned by the SHA-256 of jammy-security's signed
+  Sources index, and the release still fails while jammy publishes a newer curl
+  revision than the pin.
+
+## Known Issues
+
+- **The macOS engine and the Android and iOS runtimes use PCRE2 10.44**, the
+  version PHP bundles, until a later release builds them against 10.50. An
+  application that passes a pattern from user input to `preg_*` is exposed to
+  GHSA-x6q9-rrjj-fq64 and GHSA-x6g7-56qr-5xwv there.
+- **Two clustered instances started at the same instant can still share a
+  port.** Both pass the port check before either listens, and their workers then
+  join one `SO_REUSEPORT` group. Start the second instance after the first
+  prints `pam: serving <url>`. A single-process server is not affected.
+- **A header named with digits only** (`123`) in a PSR-7 response makes the
+  request fail with `500`: PHP turns the array key into an integer.
+- **JSON records that the C runtime itself writes** (`php_request_timeout`,
+  `php_request_timeout_ignored`, `runtime_internal_error`,
+  `trusted_proxies_wildcard`) can still be split under heavy concurrent logging.
+  The records from PHP (`error_log()`, exceptions, Nimbus) are whole.
+- **`opcache` in a PHP extension list** (`--php-extension opcache`, or
+  `php_extensions` with `"opcache"`) prints `PHP Warning: Failed loading Zend
+  extension 'opcache'` each time a worker boots. OPcache is built into PHP 8.5
+  and stays on: leave it out of the list.
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.42` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.42/CHANGELOG.md#2242---2026-12-18)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.42).
