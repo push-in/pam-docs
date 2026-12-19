@@ -295,7 +295,24 @@ native failure to a runtime exception. `Keyboard::dismiss()` is fire-and-forget.
 
 ### SMS drafts
 
-The SMS composer ships with `pushinbr/pam-native-contacts`.
+The SMS composer ships with `pushinbr/pam-native-contacts` and is off unless the
+app turns on the plugin's `sms` option in `pam-native.json` (0.3.0 or later):
+
+```json
+{
+    "plugins": {
+        "contacts": {
+            "sms": true
+        }
+    }
+}
+```
+
+App Review rejects apps that ship messaging they do not offer (guideline
+2.5.19), even code nothing calls. So without the option the app compiles no
+MessageUI code on iOS and gets no `smsto:` query on Android; there
+`Sms::isAvailable()` answers `false` and `Sms::compose()` fails with a message
+that names the option.
 
 ```php
 use Pam\Native\Contacts\Sms;
