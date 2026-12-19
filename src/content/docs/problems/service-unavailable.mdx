@@ -1,0 +1,29 @@
+---
+title: Service Unavailable
+description: The Nimbus problem type service-unavailable (code 14, HTTP 503), what it means and what a client does with it.
+---
+
+Nimbus answers with this problem while the application is in maintenance mode: `bin/nimbus down` is active and the route is not one of the paths kept up (health, readiness, metrics and the `--allow` paths). The request did not run.
+
+| Member | Value |
+| --- | --- |
+| `type` | `https://pamphp.com/problems/service-unavailable/` |
+| `code` | `14` (`Nimbus\Http\ProblemCode::ServiceUnavailable`) |
+| `status` | `503`, or the `--status` given to `bin/nimbus down` |
+
+```http
+HTTP/1.1 503 Service Unavailable
+content-type: application/problem+json; charset=utf-8
+retry-after: 120
+cache-control: no-store
+
+{"type":"https:\/\/pamphp.com\/problems\/service-unavailable\/","title":"Service Unavailable","status":503,"code":14}
+```
+
+`retry-after` is present when the operator passed `--retry`. The `title` is the `--message` of `down`, or `Service Unavailable`.
+
+## What the client does
+
+Retry after the number of seconds in `Retry-After`, or with backoff when it is absent. The request did not reach the application, so repeating it is safe, even for a request that changes data. Do not cache the answer.
+
+Decide on `code` (or `type`), never on `title`: the title is the operator's message and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

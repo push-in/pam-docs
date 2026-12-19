@@ -20,6 +20,7 @@ Nimbus answers every error with an [RFC 9457](https://www.rfc-editor.org/rfc/rfc
 | [`payload-too-large`](/problems/payload-too-large/) | `11` | `PayloadTooLarge` | 413 |
 | [`unsupported-media-type`](/problems/unsupported-media-type/) | `12` | `UnsupportedMediaType` | 415 |
 | [`csrf-token-mismatch`](/problems/csrf-token-mismatch/) | `13` | `CsrfTokenMismatch` | 419 |
+| [`service-unavailable`](/problems/service-unavailable/) | `14` | `ServiceUnavailable` | 503 |
 
 Build a `type` in code with `ProblemCode::NotFound->type()` instead of writing the URL: `ProblemCode::TYPE_BASE` is `https://pamphp.com/problems/`, and `slug()` gives the last segment. Clients that switch on `code` keep working across versions.
 
