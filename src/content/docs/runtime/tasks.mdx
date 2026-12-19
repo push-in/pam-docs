@@ -55,7 +55,14 @@ Create the pool once at boot and reuse it; the limit is per pool instance, per w
 - `submit(array $command, string $stdin = '', float $timeout = 30.0): Future` returns a [future](/runtime/async-io/#futures) so you can start several and wait with `all()`.
 - `php(string $script, array $arguments = [], float $timeout = 30.0)` runs a PHP script with the current binary.
 
-Commands are argument lists, never shell strings. PAM starts them with `bypass_shell`, so arguments cannot be interpreted by a shell, and puts each child in its own process group so a timeout kills the whole tree.
+Commands are argument lists, never shell strings. PAM starts them with `bypass_shell`, so arguments cannot be interpreted by a shell, and puts each child in its own process group so a timeout kills the whole tree (`sh -c`, `npm run`, git hooks and whatever they started). Processes the command leaves behind in its group are killed when it exits; a daemon that must outlive the command has to start its own session.
+
+How the group is set depends on where the call runs:
+
+- `run()` from the request handler goes through the runtime's native process operation, the same one behind `Pam\Process\Command`, which creates the group before `exec`.
+- `submit()`, and any call outside a request (CLI scripts, boot code), starts the child through `setsid(1)` when it is on `PATH` (util-linux and BusyBox ship it on Linux). Without it, notably on macOS, the group is best effort and a timeout may only stop the direct child.
+
+In PAM 2.2.42 and earlier the group was never set on Linux, and a timeout left grandchildren running.
 
 ```php
 use function Pam\Async\all;
