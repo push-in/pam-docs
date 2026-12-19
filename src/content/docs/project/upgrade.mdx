@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.40 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.42 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.40   # install one exact release
+pam self-update v2.2.42   # install one exact release
 pam --version
 pam doctor
 ```
@@ -65,7 +65,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.40 sh
+  | PAM_VERSION=v2.2.42 sh
 ```
 
 ### Updating Packages
@@ -88,6 +88,22 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.42 From 2.2.40
+
+The [release record](/project/release-2-2-42/) lists what changed. 2.2.42 is a
+security release: upgrade every installation with `pam self-update`. 2.2.41 was
+tagged but not published, so this section covers both.
+
+### PHP 8.5.14 and PCRE2 10.50
+
+**Likelihood of impact: Low**
+
+`PHP_VERSION` reports 8.5.14 (8.4.29 in the 8.4 mobile and macOS runtimes). The
+Linux engines use PCRE2 10.50; the macOS engine and the Android and iOS runtimes
+keep PHP's bundled 10.44 until a later release, so an application there that
+passes a pattern from user input to `preg_*` stays exposed to
+GHSA-x6q9-rrjj-fq64 and GHSA-x6g7-56qr-5xwv. Nothing else needs to change.
 
 ## Upgrading to 2.2.40 From 2.2.39
 

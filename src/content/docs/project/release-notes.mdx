@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.40, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.42, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.40**, published on 2026-12-17. The complete, line-by-line
+release is **PAM 2.2.42**, published on 2026-12-18. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,24 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.42
+
+Released 2026-12-18. A security release: upgrade every installation. 2.2.41 was
+tagged but not published; 2.2.42 ships its changes. No Nimbus release goes with
+it.
+
+- **Security:** PHP 8.5.14 and 8.4.29, the PHP security releases of 2026-12-17,
+  in place of 8.5.13 and 8.4.28, with fixes in OPcache, mysqlnd, SOAP,
+  `escapeshellarg()` and more.
+- **Security:** the Linux engines use PCRE2 10.50, which fixes out-of-bounds
+  writes reachable through a pattern from user input. The macOS engine and the
+  Android and iOS runtimes still use PHP's bundled 10.44.
+- **Security:** the macOS engine links OpenSSL 3.5.10 and libsodium 1.0.22, and
+  the x86_64 engine's libcurl is built from Ubuntu's `7.81.0-1ubuntu1.32` source
+  package (CVE-2026-125700, CVE-2026-8926).
+
+Read the [PAM 2.2.42 release record](/project/release-2-2-42/).
 
 ## PAM 2.2.40
 
