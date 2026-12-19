@@ -63,10 +63,38 @@ failure is raised as a `RuntimeException` from the callback path.
 
 ## Contacts
 
-Install `pushinbr/pam-native-contacts` (it adds `READ_CONTACTS` and a default
-`NSContactsUsageDescription`) and request `PermissionKind::Contacts` before
-reading the address book. Contacts contain stable platform identifiers, names,
-phone numbers, and email addresses.
+Install `pushinbr/pam-native-contacts`. Most apps only need a contact the user
+chooses (invite a friend, fill a phone number): `Contacts::pick()` opens the
+system contact picker and needs no permission. It returns only the fields you
+ask for; the others stay empty, and a cancelled picker returns `[]`.
+
+```php
+use Pam\Native\Contacts\ContactField;
+use Pam\Native\Contacts\Contacts;
+
+Contacts::pick(
+    [ContactField::Name, ContactField::PhoneNumbers],
+    function (array $contacts): void {
+        foreach ($contacts as $contact) {
+            $this->invite($contact->displayName, $contact->phoneNumbers);
+        }
+    },
+    multiple: true,
+);
+```
+
+Android 17+ uses the system picker (`ACTION_PICK_CONTACTS`). Below Android 17
+the contacts app's `ACTION_PICK` returns one contact and one value: `multiple`
+has no effect, `Name` gives the display name only, and asking for both phone
+numbers and email addresses fails. iOS uses `CNContactPickerViewController`.
+
+Reading the whole address book needs the contacts permission. On Android the
+plugin does not declare it (0.2+): add `android.permission.READ_CONTACTS` to
+`android.permissions` in `pam-native.json` (Google Play asks for a declaration,
+and from Android 17 allows it only when the picker is not sufficient). On iOS
+the plugin adds a default `NSContactsUsageDescription`. Then request
+`PermissionKind::Contacts`. Contacts contain stable platform identifiers,
+names, phone numbers, and email addresses.
 
 ```php
 use Pam\Native\Contacts\Contacts;
