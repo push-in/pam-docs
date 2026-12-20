@@ -41,6 +41,8 @@ Server::create(static function (Request $request, Response $response): Response 
 })->listen(3000, '127.0.0.1');
 ```
 
+A response looks like this. The `dns` list depends on the host's resolver: on a host that maps `::1` only to `ip6-localhost` (the Ubuntu default), it is `["127.0.0.1"]`.
+
 ```json
 {"config":{"name":"demo"},"written":6,"command":["Exited",0,"ready\n"],"dns":["127.0.0.1","::1"]}
 ```
@@ -52,7 +54,7 @@ public static function read(string $path, int $maxBytes = 16 * 1024 * 1024, floa
 public static function write(string $path, string $contents, bool $atomic = true, float $timeout = 30.0): int;
 ```
 
-`read()` returns the file's contents and throws `RuntimeException` when the file is missing, unreadable or larger than `$maxBytes`. The limit must be between 1 byte and 256 MiB, which protects the worker from loading an unexpectedly huge file into memory.
+`read()` returns the file's contents and throws `RuntimeException` when the path is missing or a directory, or the file is unreadable or larger than `$maxBytes`. `write()` throws `RuntimeException` when the file cannot be written. Both throw the same exception inside a request and in the blocking fallback, and the fallback raises no PHP warning or notice first (before PAM 2.2.43, the fallback returned `""` for a directory and printed the warning before the exception). The limit must be between 1 byte and 256 MiB, which protects the worker from loading an unexpectedly huge file into memory.
 
 `write()` returns the number of bytes written. With `$atomic` (the default) inside a request, the contents are written to a temporary file next to the destination, flushed to disk and renamed into place, so readers never see a half-written file. Pass `atomic: false` to write the destination directly. In the blocking fallback, `write()` uses `file_put_contents()` with `LOCK_EX`.
 
@@ -125,7 +127,7 @@ Use it, for example, to check that a user-supplied webhook URL does not point at
 public static function wait(int $signal, float $timeout = 30.0): int;
 ```
 
-`Signal::wait()` suspends until the process receives `$signal` (1 to 64) and returns the signal number, or throws `RuntimeException('Signal wait timed out.')`. Outside a request it needs the `pcntl` extension.
+`Signal::wait()` suspends until the process receives `$signal` (1 to 64) and returns the signal number, or throws `RuntimeException` when `$timeout` expires (do not match on the message: it differs between a request and the fallback). Outside a request it needs the `pcntl` extension.
 
 ```php
 use Pam\Signal\Signal;
