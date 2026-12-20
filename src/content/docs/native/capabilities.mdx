@@ -87,8 +87,9 @@ Contacts::pick(
 
 Android 17+ uses the system picker (`ACTION_PICK_CONTACTS`, one-time access),
 older Android the contacts app's `ACTION_PICK`, and iOS
-`CNContactPickerViewController`. Below Android 17 the picker returns one
-contact and one value, so `multiple` has no effect there and asking for both
+`CNContactPickerViewController`. Below Android 17, and on an Android 17+ build
+without a system app for `ACTION_PICK_CONTACTS`, the picker returns one contact
+and one value, so `multiple` has no effect there and asking for both
 `PhoneNumbers` and `EmailAddresses` fails.
 
 `Contacts::all()` reads the whole address book in bounded native pages, so a
