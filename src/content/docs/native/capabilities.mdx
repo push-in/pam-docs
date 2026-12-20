@@ -43,7 +43,7 @@ their own. See the [plugin catalog](../plugin-catalog/) for everything else.
 | Local and push notifications | `pushinbr/pam-native-notifications` | `Notifications\Notifications`, `Notifications\PushNotifications` | [Notifications](../notifications/) |
 | Location | `pushinbr/pam-native-location` | `Location\Location` | [Location and sensors](../location-and-sensors/#location) |
 | Motion sensors | `pushinbr/pam-native-sensors` | `Sensors\Sensors` | [Location and sensors](../location-and-sensors/#motion-sensors) |
-| Contacts, SMS composer | `pushinbr/pam-native-contacts` | `Contacts\Contacts`, `Contacts\Sms` | [This page](#contacts) |
+| Contact picker, contacts, SMS composer (option) | `pushinbr/pam-native-contacts` | `Contacts\Contacts`, `Contacts\Sms` | [This page](#contacts) |
 | Voice recording, audio player | `pushinbr/pam-native-audio` | `Audio\AudioRecorder`, `Audio\AudioPlayer` | [This page](#voice-recording) |
 | Camera capture, gallery, image processing | `pushinbr/pam-native-media` | `Media\MediaCapture`, `Media\MediaLibrary` | [Files and media](../files-and-media/) |
 | Image editing | `pushinbr/pam-native-media-editor` | `MediaEditor\ImageEditor` | [Files and media](../files-and-media/#edit-and-resize-images-off-the-ui-thread) |
@@ -63,10 +63,48 @@ failure is raised as a `RuntimeException` from the callback path.
 
 ## Contacts
 
-Install `pushinbr/pam-native-contacts` (it adds `READ_CONTACTS` and a default
-`NSContactsUsageDescription`) and request `PermissionKind::Contacts` before
-reading the address book. Contacts contain stable platform identifiers, names,
-phone numbers, and email addresses.
+Install `pushinbr/pam-native-contacts` (0.2.0 or later). Most apps only need
+`Contacts::pick()`: the user chooses contacts in the system picker and the app
+gets only the requested fields of those contacts, with no contacts permission
+on either platform.
+
+```php
+use Pam\Native\Contacts\ContactField;
+use Pam\Native\Contacts\Contacts;
+
+Contacts::pick(
+    [ContactField::Name, ContactField::PhoneNumbers],
+    function (array $contacts): void {
+        // list<Contact>; [] when the user cancels
+        foreach ($contacts as $contact) {
+            $this->invite($contact->displayName, $contact->phoneNumbers);
+        }
+    },
+    multiple: true,
+    failure: fn (string $message) => $this->showError($message),
+);
+```
+
+Android 17+ uses the system picker (`ACTION_PICK_CONTACTS`, one-time access),
+older Android the contacts app's `ACTION_PICK`, and iOS
+`CNContactPickerViewController`. Below Android 17, and on an Android 17+ build
+without a system app for `ACTION_PICK_CONTACTS`, the picker returns one contact
+and one value, so `multiple` has no effect there and asking for both
+`PhoneNumbers` and `EmailAddresses` fails.
+
+`Contacts::all()` reads the whole address book in bounded native pages, so a
+large address book does not exceed the bridge payload limit. It needs the
+contacts permission: the plugin no longer declares `READ_CONTACTS`, so an app
+that reads the address book adds it to `pam-native.json` (Google Play asks for
+a declaration) and requests `PermissionKind::Contacts` first.
+
+```json
+{
+    "android": {
+        "permissions": ["android.permission.READ_CONTACTS"]
+    }
+}
+```
 
 ```php
 use Pam\Native\Contacts\Contacts;
@@ -86,10 +124,9 @@ Permissions::requestKind(PermissionKind::Contacts, function ($decision): void {
 });
 ```
 
-`Contacts::all()` reads bounded native pages internally so a large address book
-does not exceed the bridge payload limit. Keep the stable ID and reload details
-rather than persisting a second unbounded copy of the address book.
-`Contacts::openNewContactForm()` opens the system "new contact" form.
+Keep the stable ID and reload details rather than persisting a second
+unbounded copy of the address book. `Contacts::openNewContactForm()` opens the
+system "new contact" form and needs no permission.
 
 ## Voice recording
 
@@ -295,7 +332,24 @@ native failure to a runtime exception. `Keyboard::dismiss()` is fire-and-forget.
 
 ### SMS drafts
 
-The SMS composer ships with `pushinbr/pam-native-contacts`.
+The SMS composer ships with `pushinbr/pam-native-contacts` and is off by
+default. App Review rejects apps that ship messaging they do not offer
+(guideline 2.5.19), so without the option iOS compiles and links no MessageUI
+and Android merges no `SENDTO smsto:` query. Turn it on only if the app offers
+sending an SMS:
+
+```json
+{
+    "plugins": {
+        "contacts": {
+            "sms": true
+        }
+    }
+}
+```
+
+Without the option, `Sms::isAvailable()` answers `false` and `Sms::compose()`
+fails with a message that names the `pam-native.json` line.
 
 ```php
 use Pam\Native\Contacts\Sms;
