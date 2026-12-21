@@ -128,7 +128,7 @@ The source is an `https`, `http` or `file` URL, or inline HTML (a string that st
 
 ### Talking to the page
 
-A page sends text to PHP with `window.PamNative.postMessage(text)`, received by `onMessage` with the page URL. PHP talks to the page with `injectedJavaScript()`, evaluated after every load and again whenever its text changes:
+A page sends text to PHP with `window.PamNative.postMessage(text)`, received by `onMessage` with the origin of the page that posted it. PHP talks to the page with `injectedJavaScript()`, evaluated after every load and again whenever its text changes:
 
 ```php
 WebView::make(<<<'HTML'
@@ -137,12 +137,16 @@ WebView::make(<<<'HTML'
     <script>window.setCount = function (value) { document.title = value; };</script>
     HTML)
     ->injectedJavaScript("window.setCount({$this->count});")
-    ->onMessage(function (string $message, string $url): void {
+    ->onMessage(function (string $message, string $origin): void {
         $this->status = "Message: {$message}";
     });
 ```
 
-The bridge exists in the main frame only, and a message holds up to 1,048,576 characters.
+Only the main frame posts. The second argument is its origin: `https://example.com`, with the port when it is not the default one (`http://127.0.0.1:8000`), or `null` for inline HTML. It is never a URL. Compare it with the origin you expect before acting on a message. With `allowedHosts()`, only pages of those hosts post. Inline HTML still posts, with `null`; a `data:` or `about:` page that a listed site opened does not. A message longer than 1,048,576 characters is dropped and reported to `onError`. These are the same values and rules as the mobile [WebView plugin](/native/components/webview/), so one component works on every surface.
+
+:::note[Migration]
+Before this release, the second argument was the page URL. A check on a URL prefix such as `str_starts_with($url, 'https://example.com/')` no longer matches: compare the origin (`$origin === 'https://example.com'`).
+:::
 
 :::caution
 Treat every message from a page as untrusted input. Restrict navigation with `allowedHosts()` (exact host names, no wildcards); navigation elsewhere is refused and reported through `onError`. Never interpolate untrusted strings into `injectedJavaScript()`: encode them with `json_encode()` first.
