@@ -142,7 +142,9 @@ WebView::make(<<<'HTML'
     });
 ```
 
-Only the main frame posts. The second argument is its origin: `https://example.com`, with the port when it is not the default one (`http://127.0.0.1:8000`), or `null` for inline HTML. It is never a URL. Compare it with the origin you expect before acting on a message. With `allowedHosts()`, only pages of those hosts post. Inline HTML still posts, with `null`; a `data:` or `about:` page that a listed site opened does not. A message longer than 1,048,576 characters is dropped and reported to `onError`. These are the same values and rules as the mobile [WebView plugin](/native/components/webview/), so one component works on every surface.
+Only the main frame posts. The second argument is its origin: `https://example.com`, with the port when it is not the default one (`http://127.0.0.1:8000`), or `null` for inline HTML. It is never a URL. Compare it with the origin you expect before acting on a message. With `allowedHosts()`, only pages of those hosts post. Inline HTML still posts, with `null`; a `data:` or `about:` page that a listed site opened does not. These are the same values and rules as the mobile [WebView plugin](/native/components/webview/), so one component works on every surface.
+
+A message reaches PHP in one event of at most 1,048,576 bytes, which holds the message as UTF-8 and its origin: the room is 1,048,546 bytes from inline HTML and a little less from a web origin. That is about a million ASCII characters, half as many accented ones and a quarter as many emoji. A larger message is dropped by the host and reported to `onError` (`WebView dropped a page message larger than 1048576 bytes`). Send large data in pieces.
 
 :::note[Migration]
 Before this release, the second argument was the page URL. A check on a URL prefix such as `str_starts_with($url, 'https://example.com/')` no longer matches: compare the origin (`$origin === 'https://example.com'`).
