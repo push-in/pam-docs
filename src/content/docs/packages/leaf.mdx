@@ -1,0 +1,170 @@
+---
+title: PAM Leaf
+description: Serve a Leaf PHP application from PAM workers with pushinbr/pam-leaf - status, quick start, the Leaf patch it needs today, production settings and limits.
+---
+
+`pushinbr/pam-leaf` serves a [Leaf PHP](https://leafphp.dev) application from PAM workers. Each worker boots the
+application once and keeps routes, middleware, configuration and loaded classes in memory between requests, while
+Leaf's own worker mode keeps every request apart.
+
+```text
+HTTP → PAM (C runtime, multi-worker cluster) → pam-leaf worker → Leaf app (booted once per worker)
+```
+
+## Status
+
+pam-leaf 0.1.0 drives Leaf through `App::handleWorkerRequest()` and `App::finishWorkerRequest()`. The change that adds
+them has been proposed to `leafsphp/leaf`, and **no `leafs/leaf` release has them yet** (the latest is 5.2.0). Until
+one does, pam-leaf refuses to start: every worker prints why and exits with status 78, and the command stops.
+
+```text
+pam-leaf: This leafs/leaf release cannot be driven by a worker runtime other than FrankenPHP: pam-leaf needs App::handleWorkerRequest() and App::finishWorkerRequest().
+```
+
+It never falls back to a mode that could share one visitor's state with the next. Leaf 5.2.0 runs its worker mode
+only under FrankenPHP: under PAM it would decide `LEAF_WORKER` is false, modules such as `leafs/auth` would skip their
+per-request resets, and a signed-in user could carry over to the next request in the same worker.
+
+To try pam-leaf before that release, apply the proposed patch yourself ([below](#trying-it-with-the-leaf-patch)).
+
+## Requirements
+
+| Requirement | Version |
+| --- | --- |
+| PAM | 2.2.29 or newer, on Linux or macOS (CI runs 2.2.29 and 2.2.42) |
+| PHP on the host (optional) | 8.2 or newer with `pcntl`, to run `vendor/bin/pam-leaf` directly |
+| `leafs/leaf` | a release with `App::handleWorkerRequest()` (or 5.2.0 with the patch) |
+| `leafs/http` | 5.1 or newer |
+
+The workers always run PAM's own PHP; a host PHP only runs the start command, and `pam vendor/bin/pam-leaf start` needs none. On Windows, use WSL 2.
+
+## Quick Start
+
+In a Leaf project whose entry script ends with `app()->run()`:
+
+```php title="index.php"
+<?php
+
+require __DIR__ . '/vendor/autoload.php';
+
+app()->get('/', function () {
+    response()->json(['message' => 'Hello from Leaf on PAM']);
+});
+
+app()->run();
+```
+
+```bash
+pam composer require pushinbr/pam-leaf
+vendor/bin/pam-leaf start --workers 4 --port 8000
+```
+
+Without PHP on the host, `pam vendor/bin/pam-leaf start` runs the same command with PAM's PHP. In a project PAM
+recognises (one with a `pam.json`), the command is also `pam leaf:start`.
+
+The command becomes a foreground `pam start` cluster: it hands its process to PAM with `pcntl_exec()`, so `Ctrl+C`
+or a `SIGTERM` to its PID stops every worker, and `SIGHUP` to the PAM master replaces the workers without dropping
+requests. On a host PHP without `pcntl` it refuses to start (it would otherwise leave PAM serving after a
+`SIGTERM`); use `pam vendor/bin/pam-leaf start` there.
+
+| Option | Default | |
+| --- | --- | --- |
+| `--workers N` | PAM's default | Worker processes |
+| `--host HOST` | `127.0.0.1` | Listen address |
+| `--port PORT` | `8000` | Listen port |
+| `--entry FILE` | `index.php` | Entry script that ends with `app()->run()` |
+
+Any other option goes to `pam start` unchanged, for example `--max-requests 1000` or
+`--admin-address 127.0.0.1:3010`. See `pam start --help`.
+
+## Trying It With the Leaf Patch
+
+The patch that pam-leaf's CI applies to `leafs/leaf` 5.2.0 is the one proposed upstream. It adds the two entry
+points and makes Leaf work out the session cookie's `Secure` flag for each request rather than once at boot. Take it
+from the pam-leaf tag that matches your installed version and apply it to `vendor/`:
+
+```bash
+curl -fsSLo leaf-worker-runtimes.patch \
+  https://raw.githubusercontent.com/push-in/pam-leaf/v0.1.0/tests/tools/leaf-worker-runtimes.patch
+patch -p1 -d vendor/leafs/leaf < leaf-worker-runtimes.patch
+vendor/bin/pam-leaf start --workers 4 --port 8000
+```
+
+```text
+● READY Pam listening on http://127.0.0.1:8000 worker=1
+```
+
+:::caution
+The patch lives in `vendor/`: Composer drops it whenever it installs `leafs/leaf` again (an update, a fresh `vendor/`,
+a CI or container build), and pam-leaf then refuses to start again. Applying it twice fails with
+`Reversed (or previously applied) patch detected`, which is harmless. Use this to evaluate pam-leaf; for production,
+wait for a `leafs/leaf` release with the entry points.
+:::
+
+If your application uses `leafs/session` and calls `Session::close()`, apply
+[`leaf-session-worker-reset.patch`](https://github.com/push-in/pam-leaf/blob/v0.1.0/tests/tools/leaf-session-worker-reset.patch)
+to `vendor/leafs/session` the same way. Without it, a visitor whose request closes the session finds it empty on every
+later request to the same worker (this also happens under FrankenPHP); it has been proposed to `leafsphp/session`.
+
+## Production
+
+```bash
+APP_ENV=production vendor/bin/pam-leaf start --workers 4 --port 8000
+```
+
+- **Set `APP_ENV=production`.** Without it, Leaf runs in development mode with `debug` on, and its error page shows
+  visitors the exception, file paths and the stack trace.
+- **Behind a TLS proxy, make the session cookie `Secure` yourself.** Leaf marks the cookie `Secure` when the request
+  came over HTTPS, and only PAM's own TLS sets `HTTPS`: a request forwarded with `X-Forwarded-Proto: https` still
+  looks like plain HTTP to Leaf. Configure it at boot, before `app()->run()`:
+
+  ```php title="index.php"
+  app()->config('session.cookie', ['secure' => true, 'httponly' => true, 'samesite' => 'lax']);
+  ```
+
+  With `leafs/auth` session auth, set `secure` in its `session.cookie` option too.
+- Keep `--host 127.0.0.1` (the default) behind a proxy on the same machine.
+
+## How It Works
+
+`vendor/bin/pam-leaf start` sets `LEAF_WORKER=1` and starts `pam start` with pam-leaf's worker script. Leaf reads
+that variable once, while Composer loads its helpers. Each worker then:
+
+1. runs the entry script once. Its `app()->run()` finds no request, puts Leaf in worker mode and returns. Anything
+   the script prints at this point is discarded;
+2. for each request PAM hands over, calls `App::handleWorkerRequest()`. Leaf creates new request, response and
+   headers objects, runs every reset registered with `app()->onWorkerRequest()` and dispatches the route;
+3. calls `App::finishWorkerRequest()`, which closes the session and runs the releases from
+   `app()->afterWorkerRequest()` and the work queued with `app()->defer()`.
+
+`exit()` and `redirect()` end the request, not the worker, and an uncaught exception gets Leaf's error page. A worker
+serves one request at a time, because Leaf keeps the current request in static state: use `--workers` for
+concurrency.
+
+### Writing Code That Runs in a Worker
+
+The rules are the same as for Leaf under FrankenPHP:
+
+- State kept in static properties or globals outlives the request. Reset it with
+  `app()->onWorkerRequest(fn () => ...)`. Leaf's modules do this for their own state.
+- **Deferred work runs before PAM writes the response, not after.** PAM sends the response once the worker's handler
+  returns, so `app()->defer()` adds its time to the request. Keep it short, or move slow work to a queue.
+- A body echoed without a `Content-Type` gets PHP's `default_mimetype` and `default_charset`
+  (`text/html; charset=UTF-8`), as under PHP-FPM.
+
+## Known Limitations
+
+- **A route cannot wait on a PAM async API yet** (`Pam\Async\delay()`, `Pam\Http\Client`, anything that suspends the
+  request). While the request is suspended, PAM takes away the output buffers opened by PHP code, and Leaf's `send()`
+  then writes the body past PAM. pam-leaf answers `500 Internal Server Error` and logs
+  `pam-leaf: the response of GET /… was written past PAM's output buffers`; it never answers an empty `200`. Blocking
+  calls work: `curl_exec()`, `file_get_contents()`, PDO, `usleep()`. A route that ends every output buffer itself
+  before writing (`while (ob_get_level() > 0) ob_end_clean();`, as some download code does) gets the same `500`. A
+  fix in PAM is planned; pam-leaf detects a PAM with it and then sends the body as written.
+- `HEAD` requests only match routes registered for `HEAD`, as with Leaf under PHP-FPM.
+
+## Next Steps
+
+- [pam-leaf on GitHub](https://github.com/push-in/pam-leaf): README, changelog and the patches.
+- [Memory & State](/runtime/memory-and-state/): what a long-lived worker keeps between requests.
+- [Production](/runtime/production/) and the [`pam start` reference](/reference/cli/#runtime) for the options the command passes through.

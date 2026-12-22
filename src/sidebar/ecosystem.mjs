@@ -95,6 +95,7 @@ export default [
         item('Contracts', 'packages/contracts'),
         item('PAM HTTP Starter (retired)', 'packages/skeleton'),
         item('PAM Octane', 'packages/octane'),
+        item('PAM Leaf', 'packages/leaf'),
       ]),
       group('Native & Mobile', [
         item('Native Plugin Catalog', 'packages/native-plugins'),
