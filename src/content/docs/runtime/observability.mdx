@@ -80,14 +80,35 @@ pam start index.php --workers 8 --admin-address 127.0.0.1:3010
 
 | Endpoint | Purpose |
 | --- | --- |
-| `/live` | The master is running |
+| `/live` | The master is running (`200`) or not (`503`) |
+| `/startup` | Startup finished (`200`) or not yet (`503`) |
 | `/ready` | The cluster can take traffic (`200`) or not (`503`) |
-| `/startup` | Startup finished, with a JSON body |
-| `/health` | Versioned JSON with every worker's ID, generation, PID, pool and state |
 | `/metrics` | Cluster, pool and worker series in Prometheus format |
 | `/diagnostics` | Versioned JSON used by `pam top --json` |
 
-Worker states are integers: `1` starting, `2` ready, `3` busy, `4` draining. Point your orchestrator's probes at `/live` and `/ready` directly; never route them through the public virtual host.
+Any other path answers `404`. `/live`, `/startup` and `/ready` share one versioned JSON body with every worker's ID, generation, PID, pool and state; only the status code, `healthy` and `resultCode` (`1` healthy, `2` not) differ:
+
+```bash
+curl -s http://127.0.0.1:3010/live | jq    # /health here answers 404
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "surfaceCode": 1,
+  "resultCode": 1,
+  "healthy": true,
+  "generation": 1,
+  "desiredWorkers": 2,
+  "readyWorkers": 2,
+  "workers": [
+    { "id": 1, "generation": 1, "pid": 48211, "pool": null, "state": 2 },
+    { "id": 2, "generation": 1, "pid": 48212, "pool": null, "state": 2 }
+  ]
+}
+```
+
+Worker states are integers: `1` starting, `2` ready, `3` busy, `4` draining. Point your orchestrator's probes at `/live`, `/startup` and `/ready` directly; never route them through the public virtual host. A `/health` route belongs to your application (for example the one a Nimbus app serves on its own port), not to the control plane.
 
 On loopback the token is optional. On any other address the master refuses to start unless `PAM_ADMIN_TOKEN` or `PAM_ADMIN_TOKEN_FILE` provides a token of 32 to 256 printable characters; every endpoint then requires `Authorization: Bearer <token>`. The control plane speaks plain HTTP, so keep it on a private network or behind a TLS sidecar. See [Clustering](/operations/clustering/) for the full option list.
 
