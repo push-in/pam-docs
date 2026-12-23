@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.42 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.43 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.42   # install one exact release
+pam self-update v2.2.43   # install one exact release
 pam --version
 pam doctor
 ```
@@ -65,7 +65,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.42 sh
+  | PAM_VERSION=v2.2.43 sh
 ```
 
 ### Updating Packages
@@ -88,6 +88,65 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.43 From 2.2.42
+
+The [release record](/project/release-2-2-43/) lists what changed. 2.2.43 is a
+security release: upgrade every installation with `pam self-update`. The
+Android, iOS and macOS runtimes now link PCRE2 10.50, which closes the
+GHSA-x6q9-rrjj-fq64 and GHSA-x6g7-56qr-5xwv exposure noted for 2.2.42.
+
+### `pam start` Script Arguments
+
+**Likelihood of impact: Medium**
+
+`pam start` takes the first argument that is not an option as the script,
+wherever it comes, so `pam start --workers 2 app.php` serves `app.php`. Before,
+a script after an option was silently passed to `index.php` as `$argv[1]` (or
+failed with `PAM-E001` when there was no `index.php`). A second script-like
+argument before `--` now stops with `PAM-E004`:
+
+```bash
+pam start a.php --workers 2 b.php       # 2.2.43: PAM-E004
+pam start a.php --workers 2 -- b.php    # b.php is an argument for a.php
+```
+
+Put arguments for the script after `--`, as `pam start --help` shows.
+
+### `Host` Validation
+
+**Likelihood of impact: Low**
+
+A request with more than one `Host`, an HTTP/1.1 request without `Host` and a
+`Host` that is not `host[:port]` are answered with 400, as nginx and Apache do;
+HTTP/1.0 may still omit it. The same rule applies to `:authority` and `host`
+over HTTP/2 and HTTP/3. A host is a name of letters, digits, `-._~!$&'()*+;=`
+and `%XX` escapes, an IPv4 address or a bracketed IPv6 address; the port has at
+most 5 digits.
+
+### `Response::json()` Keeps the Status
+
+**Likelihood of impact: Low**
+
+`Pam\Http\Response::json()` no longer resets a status set before it:
+`->status(201)->json($data)` answers 201. `->json($data)` alone still answers
+200, and `->json($data, 201)` still wins. Code that called `status()` and then
+relied on `json()` resetting it to 200 must pass `200` explicitly.
+
+### Stricter Inputs
+
+**Likelihood of impact: Low**
+
+- A Composer of the 2.2 LTS line is below the 2.11.4 floor and gets `PAM-W003`;
+  see [Composer](/runtime/composer/#release-floor).
+- A command `description` with a control character or longer than 240
+  characters stops discovery with `PAM-E005`.
+- `Pam\Http\Client` refuses a header array with an int key before it connects.
+  Pass headers keyed by name.
+- `pam init --starter` fails with `PAM-E005` outside the `native-ui` and
+  `product` templates.
+- The HTTP access log writes `[FILTERED]` in place of sensitive query parameter
+  values. Set `accessLogRedactQuery` to `false` to log the query as received.
 
 ## Upgrading to 2.2.42 From 2.2.40
 

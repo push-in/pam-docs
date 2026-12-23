@@ -22,7 +22,7 @@ pam composer --version
 
 ```text
 Composer version 2.11.4 2026-12-09 16:36:26
-PHP version 8.5.14 (~/.local/share/pam/v2.2.42-linux-x86_64/bin/pam)
+PHP version 8.5.14 (~/.local/share/pam/v2.2.43-linux-x86_64/bin/pam)
 ```
 
 The PHP version Composer reports is PAM's embedded PHP. You do not need a `php` binary on your `PATH`, and you should not use one: a system PHP with a different version or extension set would resolve different packages than the runtime that executes them.
@@ -42,11 +42,11 @@ PAM_COMPOSER=/opt/tools/composer.phar pam composer install
 
 ### Release Floor
 
-Since 2.2.32, PAM does not run a Composer older than **2.11.4** (or **2.2.34** on Composer's 2.2 LTS line) without telling you. Those are the current Composer releases, and they fix security advisories that older ones do not. What happens below the floor depends on where that Composer came from:
+Since 2.2.32, PAM does not run a Composer older than **2.11.4** without telling you. That is the current Composer release, and it fixes security advisories that older ones do not. From 2.2.43, a Composer of the 2.2 LTS line is below the floor too (2.2.32 to 2.2.42 accepted 2.2.34 or later there): that line only exists for PHP older than 7.2.5, and its support ends on 2026-12-31. What happens below the floor depends on where that Composer came from:
 
 | Source | Below the floor |
 | --- | --- |
-| Cached copy | PAM updates it with `composer self-update`, which checks the signature, then runs it. |
+| Cached copy | PAM updates it with `composer self-update`, which checks the signature, then runs it. A cached 2.2.x copy updates with `composer self-update --2`, since a plain self-update keeps its stored `2.2` channel. |
 | `composer` on `PATH` | PAM passes it over, downloads a verified copy and runs that one. |
 | `PAM_COMPOSER` | It is your explicit choice: it runs, with a warning. |
 
