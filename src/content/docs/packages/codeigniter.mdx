@@ -130,21 +130,24 @@ The rules are the same as for CodeIgniter's worker mode under FrankenPHP; see
 
 ## Performance
 
-The same CodeIgniter application and `vendor/` served with 4 workers by pam-codeigniter and by nginx + PHP-FPM on one
-machine (medians of 3 rounds, `wrk -t2 -c64 -d20s`):
+The same CodeIgniter application and `vendor/` served with 4 workers by pam-codeigniter, FrankenPHP's worker mode
+(CodeIgniter's own `frankenphp-worker.php`) and nginx + PHP-FPM on one machine, all three with the OPcache and JIT
+settings of a `pam start` worker (medians of 5 rounds, `wrk -t2 -c64 -d20s`):
 
-| Route | pam-codeigniter req/s | nginx + PHP-FPM req/s | pam-codeigniter p99 | PHP-FPM p99 |
-| --- | ---: | ---: | ---: | ---: |
-| JSON | 1,999 | 957 | 80.7 ms | 97.4 ms |
-| Route and query parameters | 1,817 | 835 | 75.2 ms | 118.8 ms |
-| 50 records per request | 1,385 | 778 | 95.1 ms | 118.7 ms |
+| Route | pam-codeigniter | FrankenPHP | nginx + PHP-FPM |
+| --- | ---: | ---: | ---: |
+| JSON | 2,283 req/s, p99 63.1 ms | 1,695 req/s, p99 57.3 ms | 1,144 req/s, p99 79.8 ms |
+| Route and query parameters | 1,843 req/s, p99 66.8 ms | 1,807 req/s, p99 51.1 ms | 983 req/s, p99 88.0 ms |
+| 50 records per request | 2,039 req/s, p99 66.0 ms | 1,650 req/s, p99 57.3 ms | 1,030 req/s, p99 94.7 ms |
 
-pam-codeigniter served about twice the requests per second (1.8× to 2.2×) and used more memory (about 44 MiB against
-28 MiB). CodeIgniter's worker mode keeps the application booted but still builds the request, response, router,
-filters and most services again for every request (1 to 2.5 ms per request on this machine), so the gain is smaller
-than with lighter frameworks. The machine was a laptop chip (Intel i7-1255U) running other jobs, so read the figures
-as ratios. The [benchmark](https://github.com/push-in/pam-codeigniter/tree/main/benchmarks) has the method, the raw
-data and the script to rerun it; a FrankenPHP worker-mode column will follow.
+pam-codeigniter served 1.9× to 2.0× the requests per second of PHP-FPM and 1.06× to 1.26× those of FrankenPHP;
+FrankenPHP won 3 of the 15 route-rounds and had the lower p99 latency on every route. Memory was about 47 MiB for
+pam-codeigniter, 31 MiB for PHP-FPM and nginx, and 128 MiB for FrankenPHP. CodeIgniter's worker mode keeps the
+application booted but still builds the request, response, router, filters and most services again for every request
+(1 to 2.5 ms per request on this machine), so the gain is smaller than with lighter frameworks. The machine was a
+laptop chip (Intel i7-1255U) running other jobs, so read the figures as ratios. The
+[benchmark](https://github.com/push-in/pam-codeigniter/tree/main/benchmarks) has the method, the raw data, each
+round's ratios and the script to rerun it.
 
 ## Next Steps
 
