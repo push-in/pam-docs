@@ -133,6 +133,24 @@ The kernel resets every `kernel.reset` service when the next request starts, as 
   `getManager()`, or a worker whose code only injects `EntityManagerInterface` keeps a closed entity manager. This
   happens with every worker runtime.
 
+## Performance
+
+The same Symfony 8.2 application and `vendor/` served with 4 workers by pam-symfony-runtime, FrankenPHP's worker mode
+(`symfony/runtime`'s own runner, with its defaults) and nginx + PHP-FPM on one machine, all three with the OPcache and
+JIT settings of a `pam start` worker (medians of 5 rounds, `wrk -t2 -c64 -d20s`):
+
+| Route | pam-symfony-runtime | FrankenPHP | nginx + PHP-FPM |
+| --- | ---: | ---: | ---: |
+| JSON | 22,639 req/s, p99 9.4 ms | 9,351 req/s, p99 20.6 ms | 2,800 req/s, p99 40.4 ms |
+| Route and query parameters | 18,806 req/s, p99 11.3 ms | 9,350 req/s, p99 19.4 ms | 2,495 req/s, p99 44.4 ms |
+| 50 records per request | 13,372 req/s, p99 13.9 ms | 7,176 req/s, p99 22.7 ms | 2,132 req/s, p99 48.7 ms |
+
+Round by round, pam-symfony-runtime served 1.5× to 2.9× the requests per second of FrankenPHP and 5.2× to 9.2× those
+of PHP-FPM, with the lowest p99 latency in every round. Memory was about 62 MiB for pam-symfony-runtime, 27 MiB for
+PHP-FPM and nginx, and 143 MiB for FrankenPHP. The machine was a laptop chip (Intel i7-1255U) running other jobs, so
+read the figures as ratios. The [benchmark](https://github.com/push-in/pam-symfony-runtime/tree/main/benchmarks) has
+the method, the raw data, each round's ratios and the script to rerun it.
+
 ## Known Limitations
 
 - One request at a time per worker: add workers to add concurrency.
