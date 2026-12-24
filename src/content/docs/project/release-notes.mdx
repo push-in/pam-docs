@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.42, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.43, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.42**, published on 2026-12-18. The complete, line-by-line
+release is **PAM 2.2.43**, published on 2026-12-23. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,28 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.43
+
+Released 2026-12-23. A security release: upgrade every installation.
+
+- **Security:** the Android, iOS and tvOS runtimes and the macOS engine link
+  PCRE2 10.50 instead of PHP's bundled 10.44 (iOS runtime revision
+  `8.5.14-r2` and `8.4.29-r2`).
+- **Security:** a missing, repeated or malformed `Host` is answered with 400,
+  `File::write()` keeps the permission bits of the file it replaces, and a
+  command `description` can no longer send escape sequences to the terminal.
+- **Security:** `Pam\Http\Client` takes `connectTo:` for DNS pinning and drops
+  credentials on a redirect to another origin; the macOS `pam` builds nghttp2
+  from Ubuntu's patched source; the Linux x86_64 engine is built as PIE with
+  full RELRO; a Composer of the 2.2 LTS line now gets `PAM-W003`.
+- An HTTP handler's output buffers survive async waits, are isolated between
+  concurrent requests and reach the response body as under PHP-FPM.
+- `pam start --workers 2 app.php` serves `app.php`; a second script before `--`
+  stops with `PAM-E004`.
+- The macOS release archives no longer ship `share/pam/native/.git`.
+
+Read the [PAM 2.2.43 release record](/project/release-2-2-43/).
 
 ## PAM 2.2.42
 

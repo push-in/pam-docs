@@ -1,0 +1,204 @@
+---
+title: PAM 2.2.43
+description: Security release. PCRE2 10.50 in the Android, iOS and macOS runtimes, Host header validation, File::write() keeps file modes, and HTTP handler output buffers that behave as under PHP-FPM.
+---
+
+PAM 2.2.43 (released 2026-12-23) is a security release; upgrade every
+installation. The Android, iOS and tvOS runtimes and the macOS engine now link
+PCRE2 10.50, as the Linux engines have since 2.2.42. The server answers a
+missing, repeated or malformed `Host` with 400, `File::write()` keeps the
+permission bits of the file it replaces, and an HTTP handler's output buffers
+survive async waits and reach the response body as under PHP-FPM.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.43/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.43
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.43`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **PAM Desktop needs `pushinbr/pam-desktop` 2.4.1 or later**, as with 2.2.29 to
+  2.2.42.
+- **`pam start` takes the first non-option argument as the script.**
+  `pam start --workers 2 app.php` now serves `app.php`; before, `app.php` went
+  to `index.php` as `$argv[1]`. A second script-like argument before `--`, as in
+  `pam start a.php --workers 2 b.php`, stops with `PAM-E004`: arguments for the
+  script go after `--`.
+- **Requests with a bad `Host` get 400.** More than one `Host`, an HTTP/1.1
+  request without `Host`, or a `Host` that is not `host[:port]` is refused
+  before PHP sees it, as nginx and Apache do. HTTP/1.0 may still omit it. The
+  same rule applies to `:authority` and `host` over HTTP/2 and HTTP/3.
+- **`Pam\Http\Response::json()` keeps a status set before it.**
+  `->status(201)->json($data)` answers 201. Code that set a status and relied on
+  `json()` resetting it to 200 must pass `200`.
+- **A Composer of the 2.2 LTS line gets `PAM-W003`**, like any Composer below
+  2.11.4. A cached 2.2.x copy is updated with `composer self-update --2`.
+- **A command `description` with a control character or longer than 240
+  characters** (`pam.json` `commands`, a package's `extra.pam.commands`) is
+  refused with `PAM-E005`.
+- **The HTTP access log writes `[FILTERED]`** for the values of query parameters
+  such as `token`, `code`, `password` and `signature`. The new
+  `accessLogRedactQuery` server option replaces the list, logs the path only
+  (`true`) or logs the query as received (`false`).
+- **`Pam\Http\Client` refuses a header array with an int key** (curl-style
+  `'Name: value'` lines, numeric names) before it connects.
+- **`pam init --starter`** fails with `PAM-E005` outside the `native-ui` and
+  `product` templates; it used to be dropped silently.
+
+See [Upgrading to 2.2.43](/project/upgrade/#upgrading-to-2243-from-2242).
+
+## Security
+
+- **PCRE2 10.50 in the Android, iOS, tvOS and macOS runtimes.** The Android PHP
+  runtimes (PHP 8.5 and 8.4, every ABI), the iOS and tvOS PHP runtimes and the
+  PHP of the macOS engine link PCRE2 10.50 instead of the 10.44 copy bundled in
+  php-src. 10.45 to 10.50 fix out-of-bounds writes in pattern compilation and
+  matching (among them GHSA-x6q9-rrjj-fq64 and GHSA-x6g7-56qr-5xwv) that
+  `preg_*` reaches when an app builds a pattern from user input. The library is
+  built without JIT from the same pinned, SHA-256-checked source as the Linux
+  engines, and each build runs a regex contract in the runtime it produced. The
+  iOS runtime revision moves to `8.5.14-r2` and `8.4.29-r2`
+  (`runtime-ios-8.5.14-r2`, `runtime-ios-8.4.29-r2`).
+- **`Pam\Filesystem\File::write()` keeps the permission bits** of the file it
+  replaces. The atomic write's temporary file was created with `0666` minus the
+  umask, so rewriting a `0600` secret left it `0644` (CWE-732). Setuid, setgid
+  and sticky are dropped; the group bits are removed when the writer does not
+  belong to the file's group. A new file still gets `0666` minus the umask.
+- **Command descriptions can no longer write to the terminal.** `pam commands`
+  printed a registered command's `description` as it came, so an installed
+  package could clear the screen or forge output with ANSI/OSC escapes
+  (CWE-150).
+- **`Host` validation** (RFC 9112 section 3.2, RFC 3986). Until now PHP received
+  any value: `Host: app.test@evil.example` passed a check such as
+  `str_starts_with($host, 'app.test')` while the URL built from it named
+  `evil.example`.
+- **`Pam\Http\Client` takes `connectTo:`**, a list of IP addresses to connect to
+  instead of resolving the URL host, as curl's `CURLOPT_RESOLVE`. A caller that
+  checked a destination connects to what it checked, so DNS rebinding cannot
+  move the request. TLS still verifies the certificate against the URL host, and
+  a redirect to another host is not followed.
+- **`Pam\Http\Client` no longer sends credentials to another origin on a
+  redirect.** It compares scheme, host and port, and drops `Authorization`,
+  `Proxy-Authorization`, `Cookie` and a caller-set `Host` when the origin
+  changes. This covers Nimbus' `Http` client on PAM.
+- **The macOS `pam` builds nghttp2 1.43.0 from Ubuntu's `1.43.0-1ubuntu0.5`
+  source package** with its security patches, as the Linux builds already do
+  (CVE-2026-27135, CVE-2023-44487, CVE-2024-28182).
+- **The Linux x86_64 engine is a position-independent executable with full
+  RELRO**, so ASLR moves its code and its GOT is read-only once it runs. The
+  aarch64 `lib/libgd.so.3` is linked with `-z now` too, and packaging refuses an
+  engine or library without this hardening.
+- **`pam start` keeps the loopback ports of `--task-workers` and `--pool`** for
+  the whole life of the server. In the windows where the master released them,
+  another local user could bind the port and receive the task token or the
+  pool's requests.
+- **On macOS, an inherited TCP or UDP socket is no longer confused with a
+  connection the boot opened on the same fd number**, so cluster workers no
+  longer share that connection, as Linux already prevented.
+- **Request data stays out of exception traces.** `#[\SensitiveParameter]` now
+  covers the URL, headers and body of `Pam\Http\Client` calls, the incoming
+  request in the runtime frames that dispatch a handler, Redis, NATS and
+  database pool credentials, and the data given to `Pam\Http\Request` and
+  `Pam\Http\Response`. Error reporters that export frame arguments sent them
+  out.
+- **`pam init --template web` sends a strict `Content-Security-Policy`** on its
+  login, registration and password reset pages; the layout's styles moved to
+  `resources/css/app.css`.
+- **ext/session's `SID` no longer carries over between requests** of a worker
+  (with `session.use_only_cookies=0`).
+- **Without OPcache, parsing query strings and form bodies no longer grows a
+  worker's memory for good.** OPcache is on by default and was not affected.
+- **A release fails when the PHP of a Linux runtime is behind the pinned PHP**,
+  so the linux-aarch64 runtime can no longer publish an older PHP than its notes
+  name.
+
+## New
+
+- **`pam init` writes an `AGENTS.md`** and a one-line `CLAUDE.md` that imports
+  it in every new project, describing the template's `pam` commands, where code
+  lives and the runtime rules.
+- **OpenTelemetry head sampling** with `OTEL_TRACES_SAMPLER` and
+  `OTEL_TRACES_SAMPLER_ARG` (`always_on`, `always_off`, `traceidratio` and their
+  `parentbased_` forms; `parentbased_always_on` by default). Trace and span ids
+  now come from `getrandom(2)`.
+- **The install's `bin/php` answers `-v`, `-m`, `-i`, `--ini` and `-l`** as the
+  PHP CLI does, so PhpStorm's CLI interpreter and VS Code's `php.validate` work
+  with it.
+- **`accessLogRedactQuery`** server option for the access log redaction.
+- **`pam make:migration` takes a snake_case name** (`create_users_table`).
+- **A Nimbus application without `pam.json`** is recognised as a PAM API
+  project by `pam make:*`, `pam lint`, `pam format`, `pam test` and the other
+  project commands.
+
+## Fixes
+
+- **HTTP handler output buffers behave as under PHP-FPM.** An `ob_start()`
+  opened before an async wait is still open afterwards, at the same level and
+  with its callback, and concurrent requests on a worker neither see nor close
+  each other's buffers. Output sent below the last buffer (Symfony's and Leaf's
+  `Response::send()`) and buffers left open when the handler returns reach the
+  response body; they used to give an empty `200`.
+- **Two `pam` started at the same instant on one port**: one serves and the
+  other stops with `PAM-E008`.
+- **A boot that fails once stops `pam start --workers N`** with exit code 70,
+  instead of booting the application again in every worker.
+- **A header with a numeric name** such as `123` no longer turns the response
+  into a 500.
+- **JSON records the C runtime writes itself** are written in one `write(2)`, so
+  they are no longer split under load.
+- **`--php-extension opcache`** no longer logs a warning at every worker boot.
+- **`pam -r`** reports uncaught exceptions, errors and parse errors like
+  `php -r`, with exit status 255, and passes script arguments as `php -r` does.
+- **`File::read()` and `File::write()` outside a request** throw a
+  `RuntimeException` like the native operation, without a PHP notice or warning.
+- **A `Pam\Task\ProcessPool` timeout kills the whole process tree**, not only
+  the direct child.
+- **`/ready` no longer answers 503** for about 100 ms when `--max-requests`
+  recycles a worker.
+- **`pam self-update` without a version** no longer fails when the anonymous
+  GitHub API rate limit is used up; it falls back to the `releases/latest`
+  redirect.
+- **A failed stream read or write** throws the `RuntimeException` without a PHP
+  notice, so `catch (\RuntimeException)` around `Pam\Http\Client` works under
+  Laravel and Symfony error handlers.
+- **`HEAD` responses** whose body the application emptied no longer carry
+  `content-length: 0`.
+- **A package's `bin` command** (`pam mobile`, `pam desktop`) gets the host's
+  `PHPRC` and `PHP_INI_SCAN_DIR` back.
+- **`--php-extension NAME`** on the Linux x86_64 build no longer loads a module
+  from the system's PHP extension directory.
+- **`fclose(STDOUT)`** and the other standard streams close the descriptor in a
+  script, as php-cli does.
+- **`pam init --template web`** turns Composer package discovery on, and the
+  `native` templates write the correct `$schema` path and a test that mounts the
+  first screen.
+
+## Performance
+
+- **The macOS release archives no longer carry `share/pam/native/.git`**, about
+  25 MB of every v2.2.38 macOS archive, downloaded by each install and
+  self-update.
+- **Each command starts about 1 ms later** on the Linux x86_64 engine, the cost
+  of the PIE and full RELRO hardening.
+
+## Known Issues
+
+- **Scripts of projects created before 2.2.31** keep `#!/usr/bin/env php` in
+  `bin/nimbus` and `bin/migrate`. Run them through PAM (`pam bin/nimbus list`),
+  or change their first line to `#!/usr/bin/env pam`
+  ([#298](https://github.com/push-in/pam/pull/298)).
+
+The complete list of changes is the
+[`2.2.43` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.43/CHANGELOG.md#2243---2026-12-23)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.43).
