@@ -136,20 +136,26 @@ The kernel resets every `kernel.reset` service when the next request starts, as 
 ## Performance
 
 The same Symfony 8.2 application and `vendor/` served with 4 workers by pam-symfony-runtime, FrankenPHP's worker mode
-(`symfony/runtime`'s own runner, with its defaults) and nginx + PHP-FPM on one machine, all three with the OPcache and
-JIT settings of a `pam start` worker (medians of 5 rounds, `wrk -t2 -c64 -d20s`):
+(`symfony/runtime`'s own runner, with its defaults, and Caddy's file server off) and nginx + PHP-FPM on one machine,
+all three with the OPcache and JIT settings of a `pam start` worker, read back from a live worker of each server before
+timing (medians of 5 rounds, `wrk -t2 -c64 -d20s`):
 
 | Route | pam-symfony-runtime | FrankenPHP | nginx + PHP-FPM |
 | --- | ---: | ---: | ---: |
-| JSON | 22,639 req/s, p99 9.4 ms | 9,351 req/s, p99 20.6 ms | 2,800 req/s, p99 40.4 ms |
-| Route and query parameters | 18,806 req/s, p99 11.3 ms | 9,350 req/s, p99 19.4 ms | 2,495 req/s, p99 44.4 ms |
-| 50 records per request | 13,372 req/s, p99 13.9 ms | 7,176 req/s, p99 22.7 ms | 2,132 req/s, p99 48.7 ms |
+| JSON | 18,939 req/s, p99 12.7 ms | 9,859 req/s, p99 21.7 ms | 2,084 req/s, p99 51.0 ms |
+| Route and query parameters | 14,749 req/s, p99 12.8 ms | 8,250 req/s, p99 23.4 ms | 2,106 req/s, p99 50.8 ms |
+| 50 records per request | 11,024 req/s, p99 17.6 ms | 5,239 req/s, p99 30.1 ms | 1,798 req/s, p99 62.8 ms |
 
-Round by round, pam-symfony-runtime served 1.5× to 2.9× the requests per second of FrankenPHP and 5.2× to 9.2× those
-of PHP-FPM, with the lowest p99 latency in every round. Memory was about 62 MiB for pam-symfony-runtime, 27 MiB for
-PHP-FPM and nginx, and 143 MiB for FrankenPHP. The machine was a laptop chip (Intel i7-1255U) running other jobs, so
-read the figures as ratios. The [benchmark](https://github.com/push-in/pam-symfony-runtime/tree/main/benchmarks) has
-the method, the raw data, each round's ratios and the script to rerun it.
+Round by round, pam-symfony-runtime served 1.5× to 2.5× the requests per second of FrankenPHP and 5.3× to 13.2× those
+of PHP-FPM, with a lower p99 latency than FrankenPHP in 14 of the 15 route-rounds. Memory was about 63 MiB for
+pam-symfony-runtime, 27 MiB for PHP-FPM and nginx, and 144 MiB for FrankenPHP. FrankenPHP runs PHP 8.6.1 from its
+official static build, which is linked against musl (FrankenPHP's guide says PHP is slower with musl); the other two run
+PHP 8.5. The gap is wider than with [CodeIgniter](https://github.com/push-in/pam-codeigniter/tree/main/benchmarks), where the two worker modes are within noise,
+because a warm Symfony kernel does little per request, so the server's own per-request work weighs more; FrankenPHP's
+500-request worker restart was measured and does not explain it. The machine was a laptop chip (Intel i7-1255U) running
+other jobs, so read the figures as ratios. The
+[benchmark](https://github.com/push-in/pam-symfony-runtime/tree/main/benchmarks) has the method, the raw data, the
+settings of each server, each round's ratios and the script to rerun it.
 
 ## Known Limitations
 
