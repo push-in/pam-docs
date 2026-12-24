@@ -154,18 +154,20 @@ The rules are the same as for Leaf under FrankenPHP:
 
 ## Performance
 
-The same Leaf application served with 4 workers by pam-leaf and by nginx + PHP-FPM on one machine (medians of 3
-rounds, `wrk -t2 -c64 -d20s`):
+The same Leaf application served with 4 workers by pam-leaf and by nginx + PHP-FPM on one machine (medians of 5
+rounds, `wrk -t2 -c64 -d20s`, pam 2.2.43):
 
 | Route | pam-leaf req/s | nginx + PHP-FPM req/s | pam-leaf p99 | PHP-FPM p99 |
 | --- | ---: | ---: | ---: | ---: |
-| JSON `{"hello":"world"}` | 56,422 | 7,846 | 5.9 ms | 20.5 ms |
-| Route and query parameters | 37,155 | 7,246 | 7.2 ms | 20.0 ms |
-| 50 records per request | 18,389 | 6,299 | 10.1 ms | 22.8 ms |
+| JSON `{"hello":"world"}` | 61,779 | 9,072 | 4.8 ms | 18.1 ms |
+| Route and query parameters | 39,931 | 7,929 | 7.0 ms | 19.8 ms |
+| 50 records per request | 21,953 | 6,718 | 8.4 ms | 20.3 ms |
 
-pam-leaf boots Leaf once per worker instead of once per request, so the gap shrinks as a route does more work of its
-own. PAM uses more memory: about 41 MiB against 20 MiB for nginx and PHP-FPM, partly because PAM's PHP loads more
-extensions. The machine was a busy laptop chip (Intel i7-1255U), so read the figures as ratios. The
+Round by round, pam-leaf served 4.8× to 7.4× the requests per second of PHP-FPM on the JSON route, 3.5× to 7.1× with
+route and query parameters, and 2.8× to 3.6× with 50 records. pam-leaf boots Leaf once per worker instead of once per
+request, so the gap shrinks as a route does more work of its own. PAM uses more memory: about 45 MiB against 20 MiB for
+nginx and PHP-FPM, partly because PAM's PHP loads more extensions. The machine was a laptop chip (Intel i7-1255U)
+running other jobs, and the ratio moves with its load, so read the figures as ratios on one machine. The
 [benchmark](https://github.com/push-in/pam-leaf/tree/main/benchmarks) has the method, the raw data and the script to
 rerun it; a FrankenPHP worker-mode column will follow.
 
