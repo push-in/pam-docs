@@ -3,7 +3,7 @@ title: Service Unavailable
 description: The Nimbus problem type service-unavailable (code 14, HTTP 503), what it means and what a client does with it.
 ---
 
-Nimbus answers with this problem while the application is in maintenance mode: `bin/nimbus down` is active and the route is not one of the paths kept up (health, readiness, metrics and the `--allow` paths). The request did not run.
+Nimbus answers with this problem while the application is in maintenance mode: `bin/nimbus down` is active, `MaintenanceMiddleware` is registered, and the request is neither to one of the paths kept up (health, readiness, metrics and the `--allow` paths) nor carries the `--secret` bypass. The request did not run. Since Nimbus 0.8.21.
 
 | Member | Value |
 | --- | --- |
