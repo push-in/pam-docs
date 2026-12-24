@@ -173,13 +173,14 @@ rerun it; a FrankenPHP worker-mode column will follow.
 
 ## Known Limitations
 
-- **A route cannot wait on a PAM async API yet** (`Pam\Async\delay()`, `Pam\Http\Client`, anything that suspends the
-  request). While the request is suspended, PAM takes away the output buffers opened by PHP code, and Leaf's `send()`
-  then writes the body past PAM. pam-leaf answers `500 Internal Server Error` and logs
+- **With PAM before 2.2.43, a route cannot wait on a PAM async API** (`Pam\Async\delay()`, `Pam\Http\Client`, anything
+  that suspends the request). While the request is suspended, those PAM releases take away the output buffers opened by
+  PHP code, and Leaf's `send()` then writes the body past PAM. pam-leaf answers `500 Internal Server Error` and logs
   `pam-leaf: the response of GET /… was written past PAM's output buffers`; it never answers an empty `200`. Blocking
   calls work: `curl_exec()`, `file_get_contents()`, PDO, `usleep()`. A route that ends every output buffer itself
-  before writing (`while (ob_get_level() > 0) ob_end_clean();`, as some download code does) gets the same `500`. A
-  fix in PAM is planned; pam-leaf detects a PAM with it and then sends the body as written.
+  before writing (`while (ob_get_level() > 0) ob_end_clean();`, as some download code does) gets the same `500`. PAM
+  2.2.43 keeps those buffers across the suspension and takes output written past them into the body; pam-leaf detects
+  it and sends the body as written, so both cases work there.
 - `HEAD` requests only match routes registered for `HEAD`, as with Leaf under PHP-FPM.
 
 ## Next Steps
