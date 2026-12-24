@@ -13,10 +13,12 @@ WebView. To build those apps, your machine needs three things:
 - the **Android toolchain** (Java and the Android SDK) to build Android apps on Linux, macOS or Windows;
 - **Xcode** on a Mac to build iOS apps.
 
-You do not install PHP, Composer, Gradle or Rust yourself. PAM ships a private PHP
-runtime and Composer, the Android build uses the Gradle wrapper of the generated
-host, and the native engine comes prebuilt. `pam doctor --fix` downloads the
-verified PHP runtimes and the renderer the first time you need them.
+You do not install PHP, Composer or Gradle yourself. PAM ships a private PHP
+runtime and Composer, and the Android build uses the Gradle wrapper of the
+generated host. The native engine is written in C: Android builds compile it with
+the app through the NDK, and iOS builds download the prebuilt engine of your
+`pushinbr/pam-native` version. `pam doctor --fix` downloads the verified PHP
+runtimes the first time you need them.
 
 ## Install the PAM CLI
 
@@ -95,11 +97,9 @@ The repair step is idempotent. It:
 
 1. downloads the PHP runtime for every Android ABI (`arm64-v8a`, `armeabi-v7a`,
    `x86` and `x86_64`) and verifies each archive's SHA-256;
-2. downloads the prebuilt native renderer that matches your `pushinbr/pam-native`
-   version, so you never need Rust to build an app;
-3. asks you to accept the Android SDK licenses and installs the platform, NDK,
+2. asks you to accept the Android SDK licenses and installs the platform, NDK,
    CMake and platform tools listed above;
-4. records the selected runtime in `.pam-native/runtime.lock.json`.
+3. records the selected runtime in `.pam-native/runtime.lock.json`.
 
 Then `pam doctor` (without `--fix`) checks everything and exits non-zero if
 something is still missing:
@@ -131,8 +131,7 @@ line names the missing piece, and most of them are fixed by `pam doctor --fix`.
 
 iOS apps build only on macOS. You need:
 
-- **Xcode** with its command-line tools selected (`xcode-select`), including the iOS Simulator;
-- the Rust targets that `pam ios:doctor` checks: `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`.
+- **Xcode** with its command-line tools selected (`xcode-select`), including the iOS Simulator.
 
 Check the Mac from inside a project:
 
@@ -140,11 +139,11 @@ Check the Mac from inside a project:
 pam ios:doctor
 ```
 
-The doctor validates the macOS host, Xcode, `simctl`, the iOS PHP runtime and the
-Rust targets. Every missing target line prints the exact fix, for example
-`run: rustup target add aarch64-apple-ios-sim`. The iOS PHP runtime is downloaded
-on the first `pam ios:prepare`, which also generates the self-contained Xcode host
-in `.pam-native/ios/App`. The host uses Swift Package Manager; CocoaPods is not
+The doctor validates the macOS host, Xcode, `simctl`, the iOS PHP runtime, the C
+engine sources of the installed `pushinbr/pam-native` and the iOS minimum version
+your plugins need; a failing line says how to fix it. The iOS PHP runtime and the
+prebuilt engine are downloaded on the first `pam ios:prepare`, which also
+generates the self-contained Xcode host in `.pam-native/ios/App`. The host uses Swift Package Manager; CocoaPods is not
 needed.
 
 :::note

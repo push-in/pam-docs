@@ -3,7 +3,7 @@ title: Layout and Views
 description: Compose native screens with Screen, View, flex rows and columns, responsive grids, safe areas, and spacers.
 ---
 
-PAM Native layout is reconciled by Rust and committed as native platform
+PAM Native layout is reconciled by the C engine and committed as native platform
 frames. `View`, `Column`, and `Row` do not introduce a browser layout engine;
 they become retained native containers.
 
@@ -71,7 +71,7 @@ $screen = Screen::make(
 
 ## Native flex wrapping
 
-PAM Native 0.5.63 implements `flex-wrap` inside the retained Rust layout
+PAM Native 0.5.63 implements `flex-wrap` inside the retained C layout
 engine. Wrapped rows and columns calculate their line breaks, gap,
 justification, alignment, and intrinsic cross-axis size before platform views
 receive final frames. PHP does not receive a callback per item or per frame.

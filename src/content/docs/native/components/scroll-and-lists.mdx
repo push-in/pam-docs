@@ -211,7 +211,7 @@ margin box sets the row), `fullSpan` cells and horizontal lists. An authored
 added around it. Earlier versions dropped root margins from the row, so
 margins had to be written as padding.
 
-PAM computes these extents in Rust and gives each recycled Android holder its
+PAM computes these extents in the C engine and gives each recycled Android holder its
 exact native size. Scrolling does not synchronously measure PHP components on
 the UI thread. Horizontal rich lists use an explicit cell `width` the same
 way, while `rowHeight` remains a compatibility alias.

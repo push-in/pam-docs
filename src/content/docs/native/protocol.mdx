@@ -3,7 +3,7 @@ title: Protocol and Limits
 description: PAM Native protocol versioning, frame types, compatibility gates, and hard resource bounds.
 ---
 
-PAM Native uses a versioned, bounded, little-endian binary protocol between persistent PHP, the Rust engine, Android, and iOS.
+PAM Native uses a versioned, bounded, little-endian binary protocol between persistent PHP, the C engine, Android, and iOS.
 
 ## Compatibility
 
@@ -26,9 +26,9 @@ Protocol version 1 currently defines properties through ID `523` and events thro
 
 | Frame | Magic | Producer | Consumer |
 | --- | --- | --- | --- |
-| Complete tree | `PNT1` | PHP | Rust |
-| Incremental patch | `PNP1` | PHP | Rust |
-| UI mutation batch | `PNB1` | Rust | Android or iOS |
+| Complete tree | `PNT1` | PHP | C engine |
+| Incremental patch | `PNP1` | PHP | C engine |
+| UI mutation batch | `PNB1` | C engine | Android or iOS |
 
 Each frame starts with a four-byte magic value, a `u16` protocol version, and bounded payload counts. Strings and opaque values use a `u32` byte length. Node IDs are non-zero `u64` values.
 
@@ -51,7 +51,7 @@ payload hashes are insertion-order independent.
 
 ## Transactional recovery
 
-Patch application is transactional. If the Rust engine rejects a `PNP1`
+Patch application is transactional. If the C engine rejects a `PNP1`
 incremental patch, the retained tree is rolled back to its last committed
 state. The PHP encoder keeps component and element identities, discards only
 its previous wire snapshot, and immediately retries with one complete `PNT1`
@@ -93,7 +93,7 @@ These are part of protocol version 1. They protect memory use and decoder comple
 
 ## Golden gates
 
-Rust tests pin byte-for-byte tree, patch, and mutation frames. PHP tests pin sequential enums and deterministic encoding. Android and iOS check the protocol version before decoding.
+C engine golden tests pin byte-for-byte tree, patch, and mutation frames. PHP tests pin sequential enums and deterministic encoding. Android and iOS check the protocol version before decoding.
 
 Changing a golden frame under protocol version 1 is a release blocker, not a routine snapshot update.
 
@@ -102,7 +102,7 @@ Changing a golden frame under protocol version 1 is a release blocker, not a rou
 The canonical tables live in:
 
 - PHP: `NodeKind`, `PropKey`, `EventKind`, and `NativeOperation`;
-- Rust: `pam-native-protocol/src/lib.rs`; and
+- C engine: `engine/include/pam_native_keys.h` and `engine/include/pam_native_protocol.h`;
 - Android: `PamProtocol.kt`, `PamRenderer.kt`, and `NativeModuleRegistry.kt`; and
 - iOS: `PamProtocol.swift`, `PamRenderer.swift`, and `NativeModuleRegistry.swift`.
 

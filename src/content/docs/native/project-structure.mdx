@@ -119,7 +119,7 @@ excluded directories, so they do not grow the app.
 | `src/Navigation/Generated/` | The route compiler | Yes | `RouteName` and `Routes`, typed helpers generated from `routes.php`. |
 
 Builds follow the [build hygiene](../build-hygiene/) contract: deliverables in
-`dist/` are kept, while regenerable Gradle, Cargo and Xcode intermediates are
+`dist/` are kept, while regenerable Gradle and Xcode intermediates are
 removed when the command exits, even when it fails.
 
 :::caution

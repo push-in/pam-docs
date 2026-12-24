@@ -1,6 +1,6 @@
 ---
 title: Architecture
-description: How a PAM Native app works inside the device, from the embedded PHP runtime through the Rust engine to real Android Views and UIKit controls.
+description: How a PAM Native app works inside the device, from the embedded PHP runtime through the C engine to real Android Views and UIKit controls.
 ---
 
 Knowing how PAM Native is put together makes everything else easier: why a
@@ -10,7 +10,7 @@ one tap through the whole system. You do not need any of it to build your first
 app, but it explains the rules the rest of the documentation relies on.
 
 In short: **your PHP code runs inside the app, describes the interface as a tree,
-and reacts to events.** A Rust engine turns that tree into precise mutations, and a
+and reacts to events.** A C engine turns that tree into precise mutations, and a
 thin Kotlin or Swift renderer applies them to real platform views. There is no
 JavaScript runtime, no WebView and no browser CSS engine.
 
@@ -23,7 +23,7 @@ JavaScript runtime, no WebView and no browser CSS engine.
 └──────────────┬───────────────┘
                │  PNT1 complete tree / PNP1 patch   ▲ events, module results
 ┌──────────────▼───────────────┐                    │
-│ Rust engine                  │  validate, reconcile, layout, diff
+│ C engine                     │  validate, reconcile, layout, diff
 └──────────────┬───────────────┘                    │
                │  PNB1 mutation batch               │
 ┌──────────────▼───────────────┐                    │
@@ -36,7 +36,7 @@ JavaScript runtime, no WebView and no browser CSS engine.
 | --- | --- | --- |
 | **PHP** | Application logic, state, navigation decisions, what the UI should be. | Pixels, layout math, per-frame animation. |
 | **Encoder** | Turning elements into compact binary frames with stable node ids. A C++ port runs on device; the PHP encoder is the reference. | Deciding what changed in the views. |
-| **Rust engine** | Validating frames, keeping the retained tree, computing layout, diffing and producing mutation batches. | Platform APIs. |
+| **C engine** | Validating frames, keeping the retained tree, computing layout, diffing and producing mutation batches. | Platform APIs. |
 | **Renderer and modules** | Creating and updating native views, input, scrolling, gestures, media and platform capabilities. | Application decisions. |
 
 ## PHP on the device
@@ -75,7 +75,7 @@ A component's `render()` returns a tree of elements such as `Screen`, `Column`,
 2. The encoder compares the new tree with the previous one and sends only the
    property and structure changes (`PNP1`). The first frame, or a resynchronization,
    sends the complete tree (`PNT1`).
-3. The Rust engine applies the patch to its retained tree, recomputes layout only
+3. The C engine applies the patch to its retained tree, recomputes layout only
    for dirty nodes and their ancestors, and emits a mutation batch (`PNB1`).
 4. The renderer creates, updates, moves or removes only the affected views.
 

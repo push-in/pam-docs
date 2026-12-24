@@ -52,7 +52,7 @@ objects, access global state, or perform I/O.
 
 ## Virtualization
 
-`VirtualizedList`, `VirtualGrid`, and `SectionList` use Rust layout and native
+`VirtualizedList`, `VirtualGrid`, and `SectionList` use engine layout and native
 recycling. Heterogeneous cells, grids, inverted/horizontal layouts, stable
 keys, authored or estimated sizes, bounded prefetch, initial index, and
 end-reached events are supported without per-frame PHP traffic.
@@ -268,7 +268,7 @@ use untracked mutable public fields retain full-render behavior for
 compatibility.
 
 Incremental layout marks changed node IDs and their ancestor paths dirty. The
-Rust engine recalculates the affected container, prunes clean subtrees with the
+C engine recalculates the affected container, prunes clean subtrees with the
 same retained frame, and removes stale geometry when visibility changes.
 Fixed-size text boxes can skip intrinsic measurement when their resolved
 geometry cannot change.
@@ -295,7 +295,7 @@ Android adds decode/mount trace sections, frame metrics, startup
 macrobenchmarks, and Baseline Profile journeys; iOS exposes renderer metrics to
 the runtime callback and Instruments.
 
-The Rust observatory reports frame deadline misses, retained bytes, buffer
+The engine observatory reports frame deadline misses, retained bytes, buffer
 reuse, node counts, coalesced commands, and P95 decode, reconcile, layout, and
 encode latency through the stable C ABI. Both DevTools overlays consume those
 same counters.
@@ -317,7 +317,7 @@ and the checkpoint does not advance.
 ## Release gates
 
 The Native CI contract covers PHP SDK and lifecycle tests, deterministic
-1,000-frame tree fuzzing, a 1,001-node encoder budget, Rust release-mode gates,
+1,000-frame tree fuzzing, a 1,001-node encoder budget, C engine unit and golden tests (also under ASan/UBSan), a release-mode engine gate,
 Android API 26/36 instrumentation and macrobenchmarks, iOS simulator coverage
 for a bounded 100,000-item window, and optimized release builds.
 
@@ -325,9 +325,9 @@ Local thresholds can be overridden with `PAM_PERF_FIRST_FRAME_MS` and
 `PAM_PERF_STEADY_FRAME_MS`. Reproduce the native engine gate with:
 
 ```bash
-cargo run --release -p pam-native-engine --example benchmark -- --check
+scripts/build-performance.sh release --check
 ```
 
 Its full-tree and patch ceilings use `PAM_PERF_ENGINE_FULL_TREE_NS` and
-`PAM_PERF_ENGINE_PATCH_NS`. Device macrobenchmarks remain the source of truth
+`PAM_PERF_ENGINE_PATCH_NS`, and their `_P99_NS` variants. Device macrobenchmarks remain the source of truth
 for startup, frame timing, and memory.
