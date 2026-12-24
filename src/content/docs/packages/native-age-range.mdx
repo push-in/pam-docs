@@ -59,6 +59,12 @@ it through Declared Age Range. Whether the law applies to your app is your
 decision; the [package README](https://github.com/push-in/pam-native-age-range#brazil-digital-eca)
 links the stores' own pages.
 
+On iOS, Apple shares the age category in Brazil, California and Texas only on recent releases
+([Age assurance frameworks and updates](https://developer.apple.com/support/age-assurance/)):
+Brazil needs iOS or iPadOS 27.1 or later, California 27.3 or later and Texas 27.4
+or later. The plugin answers from iOS 26; Apple does not say what the API returns
+in those regions on older releases, so do not build a regional age check on them.
+
 ## Privacy
 
 The plugin does not log, store or send the answer. Google Play's terms allow the
