@@ -5,7 +5,7 @@ description: Install the PAM CLI, the system libraries PAM Desktop needs on Linu
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
 
-A PAM Desktop project has two halves: the Composer package `pushinbr/pam-desktop`, which holds the PHP framework, and the native host `pam-desktop`, a Rust binary that opens windows and runs your PHP in a worker process. You install the package with Composer; the package downloads the matching host the first time you run it. This page covers what each system needs before that first run.
+A PAM Desktop project has two halves: the Composer package `pushinbr/pam-desktop`, which holds the PHP framework, and the native host `pam-desktop`, a C binary that opens windows and runs your PHP in a worker process. You install the package with Composer; the package downloads the matching host the first time you run it. This page covers what each system needs before that first run.
 
 ## Requirements
 
@@ -15,7 +15,7 @@ A PAM Desktop project has two halves: the Composer package `pushinbr/pam-desktop
 | Linux | glibc 2.35 or newer and GTK 4.6 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and later). GStreamer plugins for media. WebKitGTK 6 only for applications that show a `WebView`. |
 | macOS | Nothing beyond PHP; the host uses AppKit, the system TLS stack and the Keychain. |
 | Windows | Windows 10 version 1809 or later. The official PHP build needs the Visual C++ Redistributable 2015-2022 (x64). |
-| Rust 1.92 or newer | Only to build the host from a checkout of the repository. |
+| A C11 compiler and `make` | Only to build the host from a checkout of the repository: `make` builds `build/pam-desktop`. No Rust toolchain. |
 
 ## Install the PAM CLI
 
@@ -102,7 +102,7 @@ When none exists, the host offers to install PHP for you. Nothing is installed w
 
 <Tabs>
   <TabItem label="Linux and macOS">
-    The host installs the PAM runtime, which embeds PHP 8.5. It downloads the signed PAM release manifest, verifies its Ed25519 signature against the pinned PAM release key, checks the archive's size and SHA-256, and unpacks it in Rust. No `curl | sh` is involved. `PAM_DESKTOP_PAM_VERSION=v2.2.9` pins a specific release.
+    The host installs the PAM runtime, which embeds PHP 8.5. It downloads the signed PAM release manifest, verifies its Ed25519 signature against the pinned PAM release key, checks the archive's size and SHA-256, and unpacks it itself. No `curl | sh` is involved. `PAM_DESKTOP_PAM_VERSION=v2.2.9` pins a specific release.
   </TabItem>
   <TabItem label="Windows">
     PAM has no Windows release. The host downloads the newest official PHP 8.5 build (non thread safe, x64) from windows.php.net into `%LOCALAPPDATA%\PAM Desktop\php\<version>`. The archive must match both the SHA-256 that windows.php.net publishes and the one PAM Desktop pins for that build. `PAM_DESKTOP_PHP_ALLOW_UNPINNED=1` accepts a newer, unpinned build with only the published checksum. This path has not been run on Windows yet.

@@ -9,7 +9,7 @@ A PAM Desktop 2 application is a native program: its PHP worker runs with the ri
 
 | Process | Runs | Trust |
 | --- | --- | --- |
-| `pam-desktop` host | Rust: windows, layout, rendering, modules | Trusted; verified against its published SHA-256 when downloaded |
+| `pam-desktop` host | C: windows, layout, rendering, modules | Trusted; verified against its published SHA-256 when downloaded |
 | PHP worker | Your entry script and Composer packages | Trusted: it is your application, with the user's rights |
 | Web pages in a `WebView` | The system web engine | **Untrusted** |
 | Data from the network, files, links and the clipboard | Anywhere | **Untrusted** |
@@ -50,7 +50,7 @@ Deep links (`Linking::initial()`, `Linking::listen()`), dropped files (`onFilesD
 | What | Verification |
 | --- | --- |
 | The native host | `vendor/bin/pam-desktop` downloads the host of the installed package version from the GitHub release and verifies its published SHA-256. |
-| The PAM runtime (Linux, macOS) | Installed only with consent. The release manifest's Ed25519 signature is checked against the pinned PAM release key, the archive against the signed size and SHA-256, and it is unpacked in Rust with bounded, ownerless entries. |
+| The PAM runtime (Linux, macOS) | Installed only with consent. The release manifest's Ed25519 signature is checked against the pinned PAM release key, the archive against the signed size and SHA-256, and the host unpacks it itself, with a bounded number of entries, every entry under the runtime folder and no owners. |
 | PHP on Windows | Installed only with consent. The archive must match both the SHA-256 windows.php.net publishes and the one PAM Desktop pins. |
 | Application updates | An Ed25519-signed feed, signed size and SHA-256, per-file verification against the bundle manifest, atomic swap with rollback. See [Signed Updates](/desktop/signed-updates/). |
 
