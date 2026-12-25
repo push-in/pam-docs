@@ -91,6 +91,7 @@ export default [
         item('Nimbus', 'packages/nimbus'),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),
+        item('Slim and Mezzio', 'packages/psr-frameworks'),
         item('HTTP Testing', 'packages/testing'),
         item('Contracts', 'packages/contracts'),
         item('PAM HTTP Starter (retired)', 'packages/skeleton'),
