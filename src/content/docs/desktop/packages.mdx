@@ -181,7 +181,7 @@ List the scheme in `pam-desktop.json` (`"urlSchemes": ["acme"]`). `accessToken()
 
 ## SSH
 
-`Pam\DesktopSsh` keeps SSH sessions in the host: remote commands, SFTP with progress, local port forwarding and interactive shells. It runs on pure Rust crypto (no OpenSSL), on threads that exist only while a session is open.
+`Pam\DesktopSsh` keeps SSH sessions in the host: remote commands, SFTP with progress, local port forwarding and interactive shells. It runs on libssh2 and Mbed TLS built into the host (no OpenSSL), on threads that exist only while a session is open.
 
 ```php
 use Pam\DesktopSsh\{ExecResult, HostKeyMismatch, Ssh, SshException, SshOptions, SshSession};

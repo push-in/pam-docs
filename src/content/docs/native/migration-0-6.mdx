@@ -9,7 +9,7 @@ should start with named routes.
 
 ## Upgrade the artifacts together
 
-PHP, Rust, Android, and iOS artifacts share an append-only protocol and must be
+PHP, engine, Android, and iOS artifacts share an append-only protocol and must be
 updated as one compatible set. Protocol version remains `1`, but 0.6 adds node
 and property IDs used by Canvas, press scaling, and shared transitions. An old
 host can decode existing frames; it cannot execute a new capability it does not
@@ -106,7 +106,7 @@ calls remain available, but new code should use the integer-backed
 
 Before shipping, verify:
 
-1. The application uses one compatible PHP/Rust/Android/iOS artifact set.
+1. The application uses one compatible PHP/engine/Android/iOS artifact set.
 2. Every named screen can be constructed from its declared parameters.
 3. Back, replace, reset, auth guards, and restored navigation state behave as
    they did before the migration.

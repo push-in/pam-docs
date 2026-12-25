@@ -10,7 +10,7 @@ Android and iOS view tree. It is a retained-tree facade—not a browser, WebView
 JavaScript runtime, second renderer, or replacement for components and signals.
 
 - **Indexed, not scanned.** Right-most ids, classes, element kinds, and data values use bounded document indexes.
-- **One native pipeline.** Every edit still crosses the existing binary patch protocol, Rust engine, and Android/UIKit renderer.
+- **One native pipeline.** Every edit still crosses the existing binary patch protocol, C engine, and Android/UIKit renderer.
 - **Atomic by default.** Transactions coalesce rendering and observation, and restore the exact immutable tree after an exception.
 - **No work per frame.** Motion, resize, intersection, and platform mounting remain UI-thread/native driven.
 
@@ -270,7 +270,7 @@ CI enforces generous regression ceilings of 500 ms, 500 ms, and 5,000 ms.
 <Steps>
   1. DOM identities become `TreeEncoder` identities, so sibling insertion does not remount unaffected platform views.
   2. PHP emits the ordinary compact incremental patch; there is no Visual DOM-specific bridge.
-  3. Rust validates, diffs, and lays out the retained tree transactionally.
+  3. The C engine validates, diffs, and lays out the retained tree transactionally.
   4. Android and iOS consume the existing bounded UI-thread mutation batch.
 </Steps>
 

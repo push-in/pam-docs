@@ -11,7 +11,7 @@ bar constants or keyboard offsets.
 
 ## Safe areas are laid out by the engine
 
-The host passes the window safe area to the Rust layout engine before the
+The host passes the window safe area to the C layout engine before the
 first PHP frame. Every `SafeAreaView` gets padding for exactly the window
 edges its own frame overlaps, at any nesting level, as part of flex layout
 (like `react-native-safe-area-context`). Insets are never applied twice and a

@@ -10,7 +10,7 @@ PAM Native gives you two ways to style a screen, and both end up as the same typ
 - the **`Style` object**, a readonly PHP value with named arguments, for typed PHP trees; and
 - **CSS** in `<style>` blocks of single-file components (and a project-wide `src/app.css`), for templates.
 
-CSS in PAM Native is not a browser engine. The style compiler reads your CSS **when the component is compiled**, validates every declaration, and lowers it to integer property keys and numbers. Nothing parses CSS while the app renders, there is no DOM and no cascade work per frame. Layout runs in the shared Rust engine (the same flexbox for Android and iOS); paint runs in the platform renderer.
+CSS in PAM Native is not a browser engine. The style compiler reads your CSS **when the component is compiled**, validates every declaration, and lowers it to integer property keys and numbers. Nothing parses CSS while the app renders, there is no DOM and no cascade work per frame. Layout runs in the shared C engine (the same flexbox for Android and iOS); paint runs in the platform renderer.
 
 :::note
 Valid CSS that has no native equivalent never disappears silently. The compiler fails with the file, line and property (for example `Unsupported native CSS property float`) so you find the problem at build time, not on a device.
@@ -339,7 +339,7 @@ pam style inspect src/app.css      # validate a sheet and print rules, queries, 
 pam style tokens src/app.css generated/style   # generate typed PHP, Kotlin and Swift token files
 ```
 
-Every property in the manifest declares a render cost: `Composite` (opacity, transforms), `Paint` (colors, borders, shadows) or `Layout`. Only layout properties dirty the Rust layout tree; animating opacity or a transform never triggers a relayout.
+Every property in the manifest declares a render cost: `Composite` (opacity, transforms), `Paint` (colors, borders, shadows) or `Layout`. Only layout properties dirty the engine's layout tree; animating opacity or a transform never triggers a relayout.
 
 ## Next Steps
 

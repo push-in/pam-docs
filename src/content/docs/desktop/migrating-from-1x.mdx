@@ -24,7 +24,7 @@ Class names are not a guide: `Pam\Desktop\App`, for instance, exists in both ver
 
 ## What stays
 
-- **PHP runs in a worker process** started by a Rust host. They now exchange binary frames over the worker's standard input and output: [Architecture](/desktop/architecture/).
+- **PHP runs in a worker process** started by a native host (written in C since 2.4.0). They now exchange binary frames over the worker's standard input and output: [Architecture](/desktop/architecture/).
 - **PHP 8.5.**
 - **The package name** `pushinbr/pam-desktop` and the `Pam\Desktop` namespace.
 - **The host binary** `pam-desktop` and the launcher `vendor/bin/pam-desktop`. The launcher still reads `PAM_DESKTOP_HOST_BINARY`, the 1.x name of `PAM_DESKTOP_HOST`.

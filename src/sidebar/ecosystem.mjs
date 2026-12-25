@@ -97,6 +97,7 @@ export default [
         item('PAM Octane', 'packages/octane'),
         item('PAM Leaf', 'packages/leaf'),
         item('PAM CodeIgniter', 'packages/codeigniter'),
+        item('PAM Symfony Runtime', 'packages/symfony'),
       ]),
       group('Native & Mobile', [
         item('Native Plugin Catalog', 'packages/native-plugins'),
