@@ -5,7 +5,7 @@ description: Choose local state, global stores, scoped context, and native-owned
 
 PAM Native has a complete application-state model, not just mutable values
 attached to views. Components stay alive, reads are dependency-tracked, writes
-schedule retained renders, Rust computes minimal mutations, and Android/iOS
+schedule retained renders, the C engine computes minimal mutations, and Android/iOS
 commit them on the native frame boundary.
 
 ## Choose the right owner
@@ -156,7 +156,7 @@ and error boundaries, including the older `attached()` and `cleanup()` methods.
 PHP component/store write
   → dependency invalidation
   → retained Element tree
-  → Rust reconcile + layout
+  → C engine reconcile + layout
   → bounded PNB1 mutation batch
   → one Kotlin/Swift UI commit per frame
 ```

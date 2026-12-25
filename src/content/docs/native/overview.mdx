@@ -5,7 +5,7 @@ description: "The complete PAM Native capability map: PHP 8.5, Android and iOS, 
 
 import { Aside, Card, CardGrid, Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
-PAM Native turns typed PHP components into real Android Views and UIKit controls. Rust owns validation, reconciliation, diffing, and layout; Kotlin and Swift apply compact mutation batches. There is no WebView, JavaScript runtime, or browser CSS engine.
+PAM Native turns typed PHP components into real Android Views and UIKit controls. A C engine owns validation, reconciliation, diffing, and layout; Kotlin and Swift apply compact mutation batches. There is no WebView, JavaScript runtime, or browser CSS engine.
 
 This overview is the canonical map of the PAM Native platform. Core features ship
 with `pushinbr/pam-native`; optional capabilities are small, independent Composer
@@ -24,7 +24,7 @@ New to PAM Native? Follow the getting-started guides in order:
 1. [Installation](../installation/): the PAM CLI, Java and the Android SDK, Xcode for iOS, and `pam doctor --fix`.
 2. [Your First App](../your-first-app/): create a project, run it on a device, emulator or iOS Simulator, and edit it live.
 3. [Project Structure](../project-structure/): every generated file and the complete `pam-native.json` reference.
-4. [Architecture](../architecture/): how PHP, the Rust engine and the native views work together.
+4. [Architecture](../architecture/): how PHP, the C engine and the native views work together.
 
 The short version:
 
@@ -55,13 +55,14 @@ The short version:
 </Steps>
 
 Builds are project-clean by contract: PAM preserves declared APK/AAB/IPA/app
-outputs and evidence, then removes regenerable Gradle, Xcode, SwiftPM, Rust, and
+outputs and evidence, then removes regenerable Gradle, Xcode, and
 generated-host intermediates even when the command fails. Read the mandatory
 [build hygiene contract](../build-hygiene/) for the exact retention boundary.
 
 `pam doctor --fix` accepts the Android SDK licenses, installs the required SDK
-components, and downloads the checksum-verified PHP runtimes and the prebuilt
-renderer. Building an app does not require a local Rust toolchain.
+components, and downloads the checksum-verified PHP runtimes. Android builds
+compile the C engine with the app; iOS builds download the prebuilt engine of
+your `pushinbr/pam-native` version. You do not install a C toolchain yourself.
 
 ## The first run is a release contract
 
@@ -130,7 +131,7 @@ Use `{{ }}` for text, `:property="$path"` for native properties, and `p-model` f
 ## Everything PAM Native gives you
 
 PAM Native is more than a renderer. It is a retained-native application platform:
-PHP describes typed intent, Rust validates and reconciles it, and Kotlin/Swift keep
+PHP describes typed intent, the C engine validates and reconciles it, and Kotlin/Swift keep
 interaction, scrolling, media, animation, and platform work on the native side.
 The following catalog covers the complete supported surface.
 
@@ -580,8 +581,8 @@ pam composer require pushinbr/pam-native-camera
 | Editor intelligence | Formatting, completion, hover, diagnostics, go-to-definition, and navigation for `.pam` in LSP editors | [Editor setup](../editor-tooling/) |
 | Runtime DevTools | FPS, render/commit cost, native nodes, batches, heap, and device profiling | [DevTools](../devtools/) |
 | Style diagnostics | Strict compiler, source maps, compatibility/render-cost reports, token generation, and machine-readable manifests | [Inspect and explain](#inspect-and-explain) |
-| Production certification | Tests source/protocol, PHP 8.5, Rust, UIKit, Android API 26/36, official packages, clean starters, artifacts, and checksums | [Platform and verification](#platform-and-verification-boundary) |
-| Automatic cleanup | Preserves declared products/evidence and removes regenerable Gradle, Xcode, SwiftPM, Rust, and host intermediates | [Build hygiene](../build-hygiene/) |
+| Production certification | Tests source/protocol, PHP 8.5, the C engine, UIKit, Android API 26/36, official packages, clean starters, artifacts, and checksums | [Platform and verification](#platform-and-verification-boundary) |
+| Automatic cleanup | Preserves declared products/evidence and removes regenerable Gradle, Xcode, and host intermediates | [Build hygiene](../build-hygiene/) |
 
 ### Extension and compatibility boundaries
 

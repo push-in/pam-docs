@@ -60,7 +60,7 @@ Paths with traversal, empty segments, or unsupported extensions are rejected.
 A normal family name such as `sans-serif` continues to resolve through
 Android.
 
-Since 0.5.84, the Rust layout engine reads each selected TTF/OTF once and
+Since 0.5.84, the C layout engine reads each selected TTF/OTF once and
 caches normalized glyph advances shared by every text node using that face.
 Intrinsic width, wrapping, accessibility font scaling, and flex centering use
 the same packaged font the platform renders before the first mount. This avoids

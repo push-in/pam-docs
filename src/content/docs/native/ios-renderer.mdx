@@ -5,7 +5,7 @@ description: The Swift/UIKit runtime, generated Xcode host, extensions, packagin
 
 PAM Native includes a protocol-v1 Swift peer, UIKit renderer, generated Xcode
 host, local Swift package graph, app-extension targets, and archive/export
-tooling. It consumes the same Rust mutation batches as Android and keeps
+tooling. It consumes the same engine mutation batches as Android and keeps
 frame-sensitive interaction in native code.
 
 CI generates an isolated application, compiles it, installs it, launches it,
@@ -19,7 +19,7 @@ matrix.
 Persistent PHP
   │ PNT1 / PNP1
   ▼
-Rust reconciliation and layout
+C engine reconciliation and layout
   │ owned PNB1 batches
   ▼
 PamRuntime
@@ -31,7 +31,7 @@ PamRenderer
 UIKit controls
 ```
 
-`PamRuntime` owns accepted native batch handles until commit or shutdown. It releases queued and accepted handles during close, stops the Rust runtime, closes native modules, and tears down the renderer.
+`PamRuntime` owns accepted native batch handles until commit or shutdown. It releases queued and accepted handles during close, stops the engine, closes native modules, and tears down the renderer.
 
 `CADisplayLink` drives commits on the main run loop. On iOS 15 and newer, the runtime requests 120 fps and pauses the link when no frame is pending.
 

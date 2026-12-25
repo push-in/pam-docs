@@ -346,7 +346,7 @@ inset shadows fail compilation because they have no equivalent lightweight
 native contract.
 
 Since PAM Native `0.5.84`, auto-width text declared with `@font-face` is
-measured from the selected TTF/OTF face's real glyph advances. Rust reads and
+measured from the selected TTF/OTF face's real glyph advances. The engine reads and
 caches those normalized metrics from the extracted application assets before
 the first native mount; there is no UI-thread measurement, second render, or
 visible correction. The platform renderer aligns visible glyphs from the
