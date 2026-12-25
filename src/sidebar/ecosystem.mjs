@@ -96,6 +96,7 @@ export default [
         item('PAM HTTP Starter (retired)', 'packages/skeleton'),
         item('PAM Octane', 'packages/octane'),
         item('PAM Leaf', 'packages/leaf'),
+        item('PAM CodeIgniter', 'packages/codeigniter'),
         item('PAM Symfony Runtime', 'packages/symfony'),
       ]),
       group('Native & Mobile', [
