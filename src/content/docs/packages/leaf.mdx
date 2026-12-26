@@ -59,8 +59,7 @@ pam composer require pushinbr/pam-leaf
 vendor/bin/pam-leaf start --workers 4 --port 8000
 ```
 
-Without PHP on the host, `pam vendor/bin/pam-leaf start` runs the same command with PAM's PHP. In a project PAM
-recognises (one with a `pam.json`), the command is also `pam leaf:start`.
+Without PHP on the host, `pam vendor/bin/pam-leaf start` runs the same command with PAM's PHP.
 
 The command becomes a foreground `pam start` cluster: it hands its process to PAM with `pcntl_exec()`, so `Ctrl+C`
 or a `SIGTERM` to its PID stops every worker, and `SIGHUP` to the PAM master replaces the workers without dropping
@@ -76,6 +75,22 @@ requests. On a host PHP without `pcntl` it refuses to start (it would otherwise 
 
 Any other option goes to `pam start` unchanged, for example `--max-requests 1000` or
 `--admin-address 127.0.0.1:3010`. See `pam start --help`.
+
+The package also registers the command as `pam leaf:start`. PAM lists package commands only inside a PAM project, and
+it does not recognise a Leaf project on its own yet, so add a `pam.json` with `type` 5 (a plain
+[PAM Runtime project](/reference/configuration/#pamjson)) next to `composer.json`:
+
+```json title="pam.json"
+{
+  "$schema": "https://pamphp.com/schemas/pam.schema.json",
+  "name": "my-leaf-app",
+  "schema": 1,
+  "type": 5,
+  "version": "0.1.0"
+}
+```
+
+`pam leaf:start --workers 4 --port 8000` then runs `vendor/bin/pam-leaf start --workers 4 --port 8000`.
 
 ## Trying It With the Leaf Patch
 
