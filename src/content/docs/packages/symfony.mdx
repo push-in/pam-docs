@@ -136,19 +136,20 @@ The kernel resets every `kernel.reset` service when the next request starts, as 
 ## Performance
 
 The same Symfony 8.2 application and `vendor/` served with 4 workers by pam-symfony-runtime, FrankenPHP's worker mode
-(`symfony/runtime`'s own runner, with its defaults, and Caddy's file server off) and nginx + PHP-FPM on one machine,
+(`symfony/runtime`'s own runner, with its defaults, inside `php_server` with `match *` and no file server, as FrankenPHP's
+performance docs advise for a worker-only app) and nginx + PHP-FPM on one machine,
 all three with the OPcache and JIT settings of a `pam start` worker, read back from a live worker of each server before
 timing (medians of 5 rounds, `wrk -t2 -c64 -d20s`):
 
 | Route | pam-symfony-runtime | FrankenPHP | nginx + PHP-FPM |
 | --- | ---: | ---: | ---: |
-| JSON | 18,939 req/s, p99 12.7 ms | 9,859 req/s, p99 21.7 ms | 2,084 req/s, p99 51.0 ms |
-| Route and query parameters | 14,749 req/s, p99 12.8 ms | 8,250 req/s, p99 23.4 ms | 2,106 req/s, p99 50.8 ms |
-| 50 records per request | 11,024 req/s, p99 17.6 ms | 5,239 req/s, p99 30.1 ms | 1,798 req/s, p99 62.8 ms |
+| JSON | 23,667 req/s, p99 9.5 ms | 12,876 req/s, p99 15.5 ms | 2,431 req/s, p99 46.0 ms |
+| Route and query parameters | 18,905 req/s, p99 9.9 ms | 10,744 req/s, p99 19.3 ms | 2,209 req/s, p99 44.5 ms |
+| 50 records per request | 13,849 req/s, p99 11.6 ms | 8,138 req/s, p99 19.2 ms | 2,262 req/s, p99 45.5 ms |
 
-Round by round, pam-symfony-runtime served 1.5× to 2.5× the requests per second of FrankenPHP and 5.3× to 13.2× those
-of PHP-FPM, with a lower p99 latency than FrankenPHP in 14 of the 15 route-rounds. Memory was about 63 MiB for
-pam-symfony-runtime, 27 MiB for PHP-FPM and nginx, and 144 MiB for FrankenPHP. FrankenPHP runs PHP 8.6.1 from its
+Round by round, pam-symfony-runtime served 1.4× to 2.2× the requests per second of FrankenPHP and 5.7× to 13.4× those
+of PHP-FPM, with a lower p99 latency than FrankenPHP in all 15 route-rounds. Memory was about 63 MiB for
+pam-symfony-runtime, 27 MiB for PHP-FPM and nginx, and 150 MiB for FrankenPHP. FrankenPHP runs PHP 8.6.1 from its
 official static build, which is linked against musl (FrankenPHP's guide says PHP is slower with musl); the other two run
 PHP 8.5.14. The gap is wider than with [CodeIgniter](https://github.com/push-in/pam-codeigniter/tree/main/benchmarks), where the two worker modes are within noise,
 because a warm Symfony kernel does little per request, so the server's own per-request work weighs more; FrankenPHP's
