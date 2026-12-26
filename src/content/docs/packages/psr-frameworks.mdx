@@ -1,0 +1,275 @@
+---
+title: Slim and Mezzio
+description: Run a Slim 4 or Mezzio application in PAM workers through the PSR-15 handler of Nimbus and pushinbr/pam-http-psr, with no bridge package.
+---
+
+[Slim 4](https://www.slimframework.com) and [Mezzio](https://docs.mezzio.dev) applications are PSR-15 request
+handlers, so PAM can serve them as they are. You hand the application to `handler()` of a
+[Nimbus](/packages/nimbus/) application: PAM builds a PSR-7 request for every HTTP request, the framework routes it
+and returns a PSR-7 response, and PAM writes that response to the client. There is no `pam-slim` or `pam-mezzio`
+package to install.
+
+Each worker builds the application once and keeps it in memory: routes, middleware and container services are
+created at boot, not on every request. The examples on this page were run with PAM 2.2.43, Slim 4.16.3 and Mezzio
+3.29.0 under `pam start --workers 2`.
+
+## Slim 4
+
+### Quick Start
+
+```bash
+pam composer require slim/slim pushinbr/nimbus pushinbr/pam-http-psr
+```
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+
+$slim = Slim\Factory\AppFactory::create(new Pam\Http\Psr7\Factory());
+$slim->addErrorMiddleware(false, true, false);
+
+$slim->get('/hello/{name}', static function (Request $request, Response $response, array $args): Response {
+    $response->getBody()->write("Hello, {$args['name']}!");
+    return $response;
+});
+
+$app = new Nimbus\App();
+$app->handler($slim);
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+```bash
+pam start index.php --workers 2
+curl http://127.0.0.1:3000/hello/Alice
+# Hello, Alice!
+```
+
+While you work on the application, run it with `pam dev index.php` instead.
+
+### The Response Factory
+
+`AppFactory::create()` needs a PSR-17 response factory. Pass `Pam\Http\Psr7\Factory`: the requests Slim receives
+are already `pushinbr/pam-http-psr` objects, so the application then uses a single PSR-7 implementation. Called
+without an argument, `AppFactory::create()` looks for one of the implementations Slim knows (such as `slim/psr7`) and
+throws `Could not detect any PSR-17 ResponseFactory implementations` when none is installed. Installing `slim/psr7`
+and calling `AppFactory::create()` also works; requests are still built by PAM.
+
+### A Complete Application
+
+Routes with parameters, application middleware, a JSON body, Slim's error pages and a service shared by every
+request of the worker:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Nimbus\App;
+use Pam\Http\Psr7\Factory;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+use Psr\Http\Server\RequestHandlerInterface as Handler;
+use Slim\Factory\AppFactory;
+
+final class Greeter
+{
+    public static int $instances = 0;
+    public int $served = 0;
+
+    public function __construct()
+    {
+        self::$instances++;
+    }
+
+    public function greet(string $name): string
+    {
+        $this->served++;
+        return "Hello, {$name}!";
+    }
+}
+
+// Built once per worker: routes, middleware and services stay in memory.
+$greeter = new Greeter();
+$slim = AppFactory::create(new Factory());
+$slim->addBodyParsingMiddleware();
+$slim->addRoutingMiddleware();
+$slim->addErrorMiddleware(false, true, false);
+
+$slim->add(static function (Request $request, Handler $handler): Response {
+    $id = bin2hex(random_bytes(4));
+    return $handler->handle($request->withAttribute('request-id', $id))->withHeader('X-Request-Id', $id);
+});
+
+$slim->get('/hello/{name}', static function (Request $request, Response $response, array $args) use ($greeter): Response {
+    $response->getBody()->write($greeter->greet($args['name']));
+    return $response;
+});
+
+$slim->post('/orders', static function (Request $request, Response $response): Response {
+    $order = (array) $request->getParsedBody();
+    $response->getBody()->write(json_encode([
+        'sku' => $order['sku'] ?? null,
+        'request' => $request->getAttribute('request-id'),
+    ]));
+    return $response->withStatus(201)->withHeader('Content-Type', 'application/json');
+});
+
+$slim->get('/fail', static function (): never {
+    throw new RuntimeException('boom');
+});
+
+$slim->get('/stats', static function (Request $request, Response $response) use ($greeter): Response {
+    $response->getBody()->write(json_encode([
+        'pid' => getmypid(),
+        'instances' => Greeter::$instances,
+        'served' => $greeter->served,
+    ]));
+    return $response->withHeader('Content-Type', 'application/json');
+});
+
+$app = new App();
+$app->handler($slim);
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+- `addBodyParsingMiddleware()` parses JSON bodies. PAM itself fills `getParsedBody()` only for form submissions.
+- `addErrorMiddleware()` turns unmatched routes into Slim's `404` page and uncaught exceptions into its `500`
+  page. Errors are logged through PHP's error log, which goes to the PAM log.
+- `/stats` shows that `Greeter` is created once per worker: with two workers, every response reports
+  `"instances":1` for its worker, and `served` keeps counting across requests.
+
+## Mezzio
+
+### Installation
+
+```bash
+pam composer require mezzio/mezzio mezzio/mezzio-fastroute laminas/laminas-servicemanager \
+    laminas/laminas-config-aggregator laminas/laminas-diactoros pushinbr/nimbus pushinbr/pam-http-psr
+```
+
+Mezzio's dependencies require a package that provides a PSR-7 implementation, and `pushinbr/pam-http-psr` 1.0.3
+does not declare that it provides one. Install `laminas/laminas-diactoros`, the implementation Mezzio uses by
+default; the requests are still built by PAM.
+
+### The Application
+
+This is the container setup of the Mezzio skeleton, reduced to one file, with the same routes as the Slim example:
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Laminas\ConfigAggregator\ConfigAggregator;
+use Laminas\Diactoros\Response\JsonResponse;
+use Laminas\Diactoros\Response\TextResponse;
+use Laminas\ServiceManager\ServiceManager;
+use Laminas\Stratigility\Middleware\ErrorHandler;
+use Mezzio\Application;
+use Mezzio\Handler\NotFoundHandler;
+use Mezzio\Router\Middleware\DispatchMiddleware;
+use Mezzio\Router\Middleware\RouteMiddleware;
+use Nimbus\App;
+use Psr\Http\Message\ResponseInterface as Response;
+use Psr\Http\Message\ServerRequestInterface as Request;
+use Psr\Http\Server\RequestHandlerInterface as Handler;
+
+final class Greeter
+{
+    public static int $instances = 0;
+    public int $served = 0;
+
+    public function __construct()
+    {
+        self::$instances++;
+    }
+
+    public function greet(string $name): string
+    {
+        $this->served++;
+        return "Hello, {$name}!";
+    }
+}
+
+// Built once per worker: the container, its shared services and the pipeline stay in memory.
+$config = (new ConfigAggregator([
+    \Laminas\Diactoros\ConfigProvider::class,
+    \Laminas\HttpHandlerRunner\ConfigProvider::class,
+    \Mezzio\ConfigProvider::class,
+    \Mezzio\Router\ConfigProvider::class,
+    \Mezzio\Router\FastRouteRouter\ConfigProvider::class,
+    static fn (): array => ['dependencies' => ['invokables' => [Greeter::class => Greeter::class]]],
+]))->getMergedConfig();
+$container = new ServiceManager($config['dependencies']);
+$container->setService('config', $config);
+
+$mezzio = $container->get(Application::class);
+$mezzio->pipe(ErrorHandler::class);
+$mezzio->pipe(static function (Request $request, Handler $handler): Response {
+    $id = bin2hex(random_bytes(4));
+    return $handler->handle($request->withAttribute('request-id', $id))->withHeader('X-Request-Id', $id);
+});
+$mezzio->pipe(RouteMiddleware::class);
+$mezzio->pipe(DispatchMiddleware::class);
+$mezzio->pipe(NotFoundHandler::class);
+
+$mezzio->get('/hello/{name}', static fn (Request $request): Response => new TextResponse(
+    $container->get(Greeter::class)->greet($request->getAttribute('name')),
+));
+
+$mezzio->post('/orders', static function (Request $request): Response {
+    $order = json_decode((string) $request->getBody(), true, flags: JSON_THROW_ON_ERROR);
+    return new JsonResponse(['sku' => $order['sku'] ?? null, 'request' => $request->getAttribute('request-id')], 201);
+});
+
+$mezzio->get('/fail', static function (): never {
+    throw new RuntimeException('boom');
+});
+
+$mezzio->get('/stats', static fn (): Response => new JsonResponse([
+    'pid' => getmypid(),
+    'instances' => Greeter::$instances,
+    'served' => $container->get(Greeter::class)->served,
+]));
+
+$app = new App();
+$app->handler($mezzio);
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+- `Mezzio\Application` is the request handler: pass it to `handler()` instead of calling `$app->run()`.
+- `ErrorHandler` renders uncaught exceptions as a `500`, and `NotFoundHandler`, piped last, answers `404`.
+- Read JSON bodies from `getBody()`, as `/orders` does.
+
+## What Lives in the Worker
+
+The application is a long-lived object, as in Laravel Octane or the FrankenPHP worker mode:
+
+- Everything created while the worker boots stays: the Slim or Mezzio application, its routes and middleware,
+  and the services the container shares. A database connection or an HTTP client made at boot is reused by
+  the requests that follow.
+- Keep per-request data on the request, with `withAttribute()` as the middleware above does, or in local
+  variables. A static property, a global or a shared service that stores the current user or request carries it
+  into the next request of the same worker.
+- Middleware written for PHP-FPM may cache request data in such places. Review third-party middleware before you
+  use it.
+
+## Limits
+
+- PAM writes the response. Slim's `ResponseEmitter`, `$app->run()` and Mezzio's `laminas-httphandlerrunner`
+  emitter are not used.
+- The response body is read into memory when the handler returns. For streaming or server-sent events, use a
+  [native PAM response](/runtime/http/#streaming).
+- Handlers and middleware run synchronously: a blocking call holds its worker until it returns.
+
+See [PSR Interoperability](/packages/psr/) for what the PSR-7 request contains and how PAM checks the response.

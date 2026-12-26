@@ -105,7 +105,8 @@ PAM uses Composer without wrappers or a lockfile of its own; the autoloader is d
 | Guzzle, Monolog, OpenTelemetry | Exercised by the smoke suite |
 | Illuminate 13 | Container, Events and Pipeline exercised by behaviour |
 | Symfony 8 | HttpFoundation and HttpKernel exercised with a real dispatch |
-| Slim 4 | App, routing and PSR-7 exercised with a real request |
+| Slim 4 | App, routing and PSR-7 exercised with a real request; [served as a PSR-15 handler](/packages/psr-frameworks/) |
+| Mezzio 3 | [Served as a PSR-15 handler](/packages/psr-frameworks/#mezzio) |
 | Synchronous libraries | Work, but block their worker during the call |
 | Code tied to a specific SAPI | Must be validated; `PHP_SAPI` is `embed` |
 
