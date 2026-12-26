@@ -7,6 +7,58 @@ This page collects the performance evidence published with PAM: what was measure
 
 The results are dated snapshots. Newer releases may be faster or slower; the changelog notes the version each number belongs to.
 
+## Laravel: PAM 2.2.43 vs FrankenPHP and OpenSwoole (December 2026)
+
+Measured on **December 26, 2026** by the Performance evidence workflow
+([run 52010201871](https://github.com/push-in/pam/actions/runs/52010201871)) on a
+4-vCPU GitHub-hosted runner (Intel Xeon 6975P-C). Every round, the runtime
+identities, the logs and the SHA-256 evidence manifest are attached to the run;
+the rounds and the setup are also kept in the PAM repository as
+`benchmarks/octane/results/published/20261226T212346Z.csv` and `.env`.
+
+- One Laravel 13 app (the `pushinbr/pam-octane` test fixture), one application
+  worker per runtime, the server on 2 CPUs and `wrk -t4 -c128` on the other 2;
+  medians of five 15-second rounds after a 5-second warm-up per scenario.
+- PHP 8.5.14 in every runtime, with the same OPcache and JIT settings
+  (`validate_timestamps=0`, tracing JIT, 128 MB buffer), read from each running
+  worker. The run passed the harness's measurement gate (same PHP version, same
+  settings, at most 5% median absolute deviation, clean source).
+- **FrankenPHP (Octane)**: FrankenPHP 1.14.2 started by `php artisan
+  octane:frankenphp` (laravel/octane 2.28.0), with the Caddyfile Octane ships.
+- **FrankenPHP (`match *`)**: the same image with the worker inside `php_server`
+  and `match *`, which sends every request straight to the worker
+  ([FrankenPHP's performance guide](https://frankenphp.dev/docs/performance/)).
+- **OpenSwoole**: OpenSwoole 26.11.1 through `php artisan octane:start
+  --server=swoole`.
+
+| Scenario | PAM req/s | FrankenPHP (Octane) | FrankenPHP (`match *`) | OpenSwoole |
+| --- | ---: | ---: | ---: | ---: |
+| JSON (`/api/ping`) | **3,344** | 3,197 | 3,243 | 2,322 |
+| Blade | 2,080 | 1,866 | **2,155** | 1,567 |
+| SQLite query builder | **2,071** | 1,924 | 1,980 | 1,620 |
+| Large JSON | **2,974** | 2,474 | 2,559 | 2,145 |
+
+| Scenario | PAM p99 | FrankenPHP (Octane) | FrankenPHP (`match *`) | OpenSwoole |
+| --- | ---: | ---: | ---: | ---: |
+| JSON (`/api/ping`) | **41.3 ms** | 54.0 ms | 51.6 ms | 64.8 ms |
+| Blade | **65.8 ms** | 83.0 ms | 74.3 ms | 96.4 ms |
+| SQLite query builder | **64.2 ms** | 77.2 ms | 74.2 ms | 87.3 ms |
+| Large JSON | **46.3 ms** | 61.7 ms | 59.2 ms | 69.0 ms |
+
+PAM's throughput was 1.03× to 1.16× that of FrankenPHP with `match *` on
+JSON, SQLite and large JSON, and 0.97× on Blade, where FrankenPHP's slowest
+round was faster than PAM's fastest. Against FrankenPHP as Octane runs it, PAM
+was 1.05× to 1.20×; against OpenSwoole, 1.28× to 1.44×. No runtime recorded a
+request error.
+
+PAM's opt-in edge cache served 143,493 requests/second at 1.0 ms p99 on a
+cacheable route, against 2,246 to 2,296 for FrankenPHP and 1,856 for
+OpenSwoole running Laravel in full. It skips Laravel for responses the
+application marks as cacheable, so it is not a measure of the runtime.
+
+The snapshot below is an earlier run of the same harness, from before it
+required the same PHP version and settings in every runtime.
+
 ## Laravel: PAM 2.1.0 vs FrankenPHP and OpenSwoole
 
 This page is a dated performance snapshot, not a timeless promise. It records
