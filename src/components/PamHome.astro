@@ -363,8 +363,11 @@ const footer = [
         <p class="eyebrow">Performance</p>
         <h2 id="perf-title">Benchmarks</h2>
         <p class="section-lead">
-          Same app, same machine, published protocol. Against FrankenPHP and OpenSwoole, PAM won{' '}
-          <strong>11 of 12</strong> throughput scenarios.
+          One Laravel app, one worker, PHP 8.5.14 and the same OPcache and JIT settings in every runtime: PAM served{' '}
+          <strong>1.03× to 1.16×</strong> the requests per second of FrankenPHP with its fastest setup (FrankenPHP was
+          3.6% ahead on Blade views) and 1.28× to 1.44× those of OpenSwoole.
+          With one worker, FrankenPHP also uses a second core for HTTP; with one CPU for each server, PAM was 1.20× to
+          1.26× ahead and used 17% to 21% less CPU per request (<a href="https://github.com/push-in/pam/actions/runs/52026839974">run</a>).
         </p>
       </header>
       <div class="perf">
