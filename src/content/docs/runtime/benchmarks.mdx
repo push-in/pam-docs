@@ -51,6 +51,12 @@ round was faster than PAM's fastest. Against FrankenPHP as Octane runs it, PAM
 was 1.05× to 1.20×; against OpenSwoole, 1.28× to 1.44×. No runtime recorded a
 request error.
 
+With one worker, FrankenPHP also used a second core for HTTP (about 1.1 cores,
+against 1.0 for PAM, which serves HTTP and PHP on one thread); in a
+[follow-up run](https://github.com/push-in/pam/actions/runs/52026839974) on the same CPU, with Blade and ping routes, PAM was
+1.20× to 1.26× ahead with one CPU for each server and used 17% to 26% less CPU
+per request.
+
 PAM's opt-in edge cache served 143,493 requests/second at 1.0 ms p99 on a
 cacheable route, against 2,246 to 2,296 for FrankenPHP and 1,856 for
 OpenSwoole running Laravel in full. It skips Laravel for responses the
