@@ -142,7 +142,7 @@ WebView::make(<<<'HTML'
     });
 ```
 
-Only the main frame posts. The second argument is its origin: `https://example.com`, with the port when it is not the default one (`http://127.0.0.1:8000`), or `null` for inline HTML. It is never a URL. Compare it with the origin you expect before acting on a message. With `allowedHosts()`, only pages of those hosts post. Inline HTML still posts, with `null`; a `data:`, `about:` or `blob:` page that a listed site opened does not, and it does not get `injectedJavaScript()` either: the script runs only on pages that may post. These are the same values and rules as the mobile [WebView plugin](/native/components/webview/), so one component works on every surface.
+Only the main frame posts. The second argument is its origin: `https://example.com`, with the port when it is not the default one (`http://127.0.0.1:8000`), or `null` for inline HTML. It is never a URL. Compare it with the origin you expect before acting on a message. With `allowedHosts()`, only pages of those hosts post. Inline HTML still posts, with `null`, while the view shows it; a `data:` or `blob:` page that a listed site opened does not (also after the inline page navigated to that site), and it does not get `injectedJavaScript()` either: the script runs only on pages that may post. These are the same values and rules as the mobile [WebView plugin](/native/components/webview/), so one component works on every surface.
 
 A message reaches PHP in one event of at most 1,048,576 bytes, which holds the message as UTF-8 and its origin: the room is 1,048,546 bytes from inline HTML and a little less from a web origin. That is about a million ASCII characters, half as many accented ones and a quarter as many emoji. A larger message is dropped by the host and reported to `onError` (`WebView dropped a page message larger than 1048576 bytes`). Send large data in pieces.
 
@@ -151,7 +151,7 @@ Before this release, the second argument was the page URL. A check on a URL pref
 :::
 
 :::caution
-Treat every message from a page as untrusted input. Restrict navigation with `allowedHosts()` (exact host names, no wildcards); navigation elsewhere is refused and reported through `onError`. Never interpolate untrusted strings into `injectedJavaScript()`: encode them with `json_encode()` first.
+Treat every message from a page as untrusted input. Restrict navigation with `allowedHosts()` (exact host names, no wildcards, matched on `https` and `http` URLs only); navigation elsewhere, including `file:` or another scheme followed by a listed host, is refused and reported through `onError`. Never interpolate untrusted strings into `injectedJavaScript()`: encode them with `json_encode()` first.
 :::
 
 `javaScriptEnabled()`, `domStorageEnabled()`, `userAgent()`, `allowsInlineMedia()` and `scrollEnabled()` configure the page. A page that neither finishes nor fails within 30 seconds is stopped and reported.
