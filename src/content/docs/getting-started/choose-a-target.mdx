@@ -12,8 +12,8 @@ Pick a target by what you need to ship, then check its current boundary in the t
 | You want to build | Create it with | Then run | Current boundary |
 | --- | --- | --- | --- |
 | A minimal service on the bare runtime | `pam init my-service --template raw` | `pam dev index.php` | Linux x86_64/ARM64 and macOS hosts. |
-| A JSON API | `pam init my-api --template api` | `pam dev index.php` | Nimbus 0.7 on the server runtime. |
-| A web app with login | `pam init my-app --template web` | `pam bin/migrate`, then `pam dev index.php` | Nimbus views, sessions and authentication. |
+| A JSON API | `pam init my-api --template api` | `pam dev index.php` | Nimbus 0.8 on the server runtime. |
+| A web app with login | `pam init my-app --template web` | `pam dev index.php` | Nimbus views, sessions and authentication. |
 | A Laravel application | `pam init my-app --template laravel` | `pam dev pam.php` | Laravel 13 skeleton; one request per worker. |
 | Real-time features | Add `--socket` to `api` (or `laravel`) | as above | Native WebSocket transport on the same listener. |
 | A native mobile app | `pam init my-app --template native-ui` | `pam dev` | Android API 26–36; iOS through a generated UIKit host. |

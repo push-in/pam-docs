@@ -8,10 +8,12 @@ description: Nimbus (pushinbr/nimbus) is the PHP framework that pam init --templ
 ## Create a Project
 
 ```bash
-pam init my-api --template api
-cd my-api
-pam dev index.php
+pam init my-api            # JSON API
+pam init my-app --template web   # pages, login, sign-up
+cd my-api && pam dev index.php
 ```
+
+`pam init` has already run Composer install. The `web` template also writes `.env` with a random `APP_KEY` and migrates SQLite in `storage/database.sqlite`, so the first sign-up works right away. `pam new` is the same command.
 
 In another terminal:
 
@@ -47,6 +49,26 @@ $app = require __DIR__ . '/bootstrap/app.php';
 
 $app->listen((int) (getenv('PAM_PORT') ?: 3000));
 ```
+
+## Adding Nimbus to an Existing App
+
+In a PAM project that already exists, let PAM run Composer for you, then point an `App` at a routes file:
+
+```bash
+pam composer require pushinbr/nimbus
+```
+
+```php title="index.php"
+<?php
+
+declare(strict_types=1);
+
+$app = new Nimbus\App();
+$app->routes(__DIR__ . '/routes.php');
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+`pam composer create-project pushinbr/nimbus-skeleton my-api` creates the larger [skeleton](https://github.com/push-in/pam/blob/main/packages/skeleton/README.md) instead, with Arcano, a products slice, health checks and a production Dockerfile.
 
 ## Learn Nimbus
 
