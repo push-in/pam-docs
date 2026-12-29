@@ -1,0 +1,280 @@
+---
+title: Factories & Seeders
+description: Build Arcano entities with fake data for tests and seed databases in Nimbus with Nimbus\Database\Factory, states, sequences and seeders.
+---
+
+Factories build [Arcano](https://github.com/push-in/arcano) entities filled with data from [Faker](https://fakerphp.org), for tests and for seeding a development database. Seeders group the factory calls that fill a database, and `bin/nimbus db:seed` runs them.
+
+## Installation
+
+Projects created with `pam init` already have `fakerphp/faker` as a dev dependency and the `Database\Factories\` and `Database\Seeders\` namespaces in `composer.json`. In another project:
+
+```bash
+pam composer require --dev fakerphp/faker
+```
+
+Factories save entities through Arcano, so the application registers `ArcanoServiceProvider`. With SQLite:
+
+```php title="bootstrap/app.php"
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Database\ArcanoSchemaCompiler;
+use Nimbus\Database\ArcanoServiceProvider;
+use Nimbus\Database\DatabaseConfig;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ArcanoServiceProvider(
+    DatabaseConfig::fromEnvironment(), // DB_CONNECTION, DB_DATABASE, ...
+    new ArcanoSchemaCompiler($root . '/app/Models', $root . '/storage/cache/arcano-schema.php', refresh: getenv('PAM_ENV') !== 'production'),
+    migrations: $root . '/database/migrations',
+));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+## Quick Start
+
+Generate the entity, its migration, a factory and the root seeder:
+
+```bash
+pam make:model Product
+pam make:migration create_products_table
+pam make:factory ProductFactory
+pam make:seeder DatabaseSeeder
+```
+
+Give the entity its fields, and the migration the same columns:
+
+```php title="app/Models/Product.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'product', table: 'products')]
+class Product
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(120)')]
+    public string $name = '';
+
+    #[Column(type: 'integer', name: 'price_in_cents')]
+    public int $priceInCents = 0;
+
+    #[Column(type: 'boolean')]
+    public bool $archived = false;
+}
+```
+
+```php title="database/migrations/..._create_products_table.php"
+public function up(): void
+{
+    $this->table('products')
+        ->addColumn('id', 'primary')
+        ->addColumn('name', 'string', ['size' => 120])
+        ->addColumn('price_in_cents', 'integer')
+        ->addColumn('archived', 'boolean', ['default' => false])
+        ->setPrimaryKeys(['id'])
+        ->create();
+}
+```
+
+`definition()` returns the default attributes, keyed by property name:
+
+```php title="database/factories/ProductFactory.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Database\Factories;
+
+use App\Models\Product;
+use Nimbus\Database\Factory;
+
+/** @extends Factory<Product> */
+final class ProductFactory extends Factory
+{
+    protected string $model = Product::class;
+
+    public function definition(): array
+    {
+        return [
+            'name' => $this->faker->words(2, true),
+            'priceInCents' => $this->faker->numberBetween(100, 100_000),
+        ];
+    }
+
+    public function archived(): static
+    {
+        return $this->state(['archived' => true]);
+    }
+}
+```
+
+```php title="database/seeders/DatabaseSeeder.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Database\Seeders;
+
+use Database\Factories\ProductFactory;
+use Nimbus\Database\Seeder;
+
+final class DatabaseSeeder extends Seeder
+{
+    public function run(): void
+    {
+        ProductFactory::new()->count(10)->create();
+        ProductFactory::new()->count(2)->archived()->create();
+    }
+}
+```
+
+Migrate and seed a SQLite file:
+
+```bash
+export DB_CONNECTION=sqlite DB_DATABASE=$PWD/storage/database.sqlite
+mkdir -p storage
+pam exec bin/nimbus migrate:run
+# Migrated: 0_default_create_products_table
+pam exec bin/nimbus db:seed
+# Seeded: Database\Seeders\DatabaseSeeder
+```
+
+The `products` table now has 12 rows, 2 of them archived.
+
+## Building Entities
+
+```php
+ProductFactory::new()->makeOne();                           // one entity, not saved
+ProductFactory::new()->count(10)->archived()->create();     // 10 entities, saved in one unit of work
+ProductFactory::new()->create(['name' => 'Keyboard']);       // attributes override the definition
+ProductFactory::new()->sequence(['name' => 'Keyboard'], ['name' => 'Mouse'])->count(4)->make();
+ProductFactory::new()->state(fn (array $attributes) => ['name' => strtoupper($attributes['name'])])->raw();
+```
+
+| Method | Returns |
+| --- | --- |
+| `make($attributes = [])` | One unsaved entity, or a list after `count()`. |
+| `makeOne()`, `makeMany()` | The typed variants of `make()`. |
+| `create($attributes = [])` | Like `make()`, then saves every entity in one Arcano unit of work. |
+| `createOne()`, `createMany()` | The typed variants of `create()`. |
+| `raw($attributes = [])` | The attribute arrays, without building entities. |
+
+`count()`, `state()`, `sequence()`, `afterMaking()` and `afterCreating()` return a copy, so a factory can be reused as a base:
+
+- `state(array|Closure)` merges attributes over the definition; a closure receives the attributes so far.
+- `sequence(...$states)` cycles through the states, one per entity; a closure state receives the entity's index.
+- An attribute whose value is a closure is called with the final attributes, so it can depend on other fields.
+- `afterMaking(fn ($entity) => ...)` runs after each entity is built; `afterCreating()` after the unit of work saved them.
+
+**Relations.** An attribute whose value is another factory becomes an entity built by that factory (with `raw()`, its attribute array). Arcano saves it with the parent when the relation cascades, which is Arcano's default:
+
+```php
+'category' => CategoryFactory::new(),
+```
+
+**Constructors.** Attributes named like a constructor parameter are passed to the constructor; the rest are assigned to properties. If the constructor has a required parameter the attributes do not provide, the entity is built without calling it. An attribute with no matching property throws `InvalidArgumentException` (`App\Models\Product has no colour property.`).
+
+**Faker.** `$this->faker` is one shared `Faker\Generator`. `Factory::useFaker(\Faker\Factory::create('pt_BR'))` changes the locale for every factory, and calling `seed(42)` on the generator you pass makes the data repeatable.
+
+## Seeders
+
+A seeder's `run()` method is called through the container, so it can ask for services, and `call()` runs other seeders:
+
+```php
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Database\Seeder;
+
+final class DatabaseSeeder extends Seeder
+{
+    public function run(ArcanoManager $arcano): void
+    {
+        $this->call([CategorySeeder::class, ProductSeeder::class]);
+    }
+}
+```
+
+`pam exec bin/nimbus db:seed` runs `Database\Seeders\DatabaseSeeder`; `--class='Database\Seeders\ProductSeeder'` runs another one. From PHP, `(new Nimbus\Database\SeederRunner($app))->run(DatabaseSeeder::class)` does the same and returns the seeders it ran.
+
+## Testing
+
+`Nimbus\Testing\TestCase` points the factories at the application's Arcano before every test. With `RefreshDatabase`, the pending migrations run once, and each test runs in a transaction that is rolled back at the end. Use an in-memory SQLite database in `phpunit.xml`:
+
+```xml title="phpunit.xml"
+<php>
+    <env name="DB_CONNECTION" value="sqlite" force="true"/>
+    <env name="DB_DATABASE" value=":memory:" force="true"/>
+</php>
+```
+
+```php title="tests/ProductFactoryTest.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use App\Models\Product;
+use Database\Factories\ProductFactory;
+use Database\Seeders\DatabaseSeeder;
+use Nimbus\Testing\RefreshDatabase;
+
+final class ProductFactoryTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_factories_build_and_save_products(): void
+    {
+        $draft = ProductFactory::new()->makeOne(['name' => 'Keyboard']);
+        $this->assertNull($draft->id);
+
+        $saved = ProductFactory::new()->count(3)->archived()->create();
+        $this->assertNotNull($saved[0]->id);
+        $this->assertTrue($saved[0]->archived);
+    }
+
+    public function test_the_database_seeder_runs(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $this->assertCount(12, $this->arcano()->repository(Product::class)->findAll());
+    }
+}
+```
+
+```bash
+pam test
+# OK (3 tests, 7 assertions)
+```
+
+## Troubleshooting
+
+- **`Factory::create() needs an ArcanoManager: call Factory::useManager().`** `create()` ran outside a `TestCase` or a seeder. In a script, call `Factory::useManager($app->container()->get(ArcanoManager::class))` after `$app->boot()`, or use `make()`.
+- **`Nimbus factories need fakerphp/faker`.** Faker is a dev dependency: install it with `pam composer require --dev fakerphp/faker`, or seed production data without factories.
+- **`... has no <name> property.`** A key of `definition()`, `state()` or the overrides does not match a property of the entity. Keys are property names (`priceInCents`), not column names (`price_in_cents`).
+- **`table products has no column named name`** while seeding. The migration does not create a column the entity maps: `pam make:migration` writes only `id`, `created_at` and `updated_at`. Add the columns, then migrate again.
+- **`Integrity constraint violation: 19 NOT NULL constraint`** while seeding. The table has a column the entity does not set, such as the generated `created_at` and `updated_at`. Remove them from the migration, or add matching properties and fill them in `definition()`.
+- **`Seeder ... does not exist or does not extend Nimbus\Database\Seeder.`** Check the `--class` name and that Composer autoloads `database/seeders/` (`pam composer dump-autoload`).
+
+## Reference
+
+| Class | Purpose |
+| --- | --- |
+| `Nimbus\Database\Factory` | `new()`, `definition()`, `count()`, `state()`, `sequence()`, `afterMaking()`, `afterCreating()`, `make*()`, `create*()`, `raw()`, `useManager()`, `useFaker()` |
+| `Nimbus\Database\Seeder` | `run()` (resolved by the container), `call()` |
+| `Nimbus\Database\SeederRunner` | `(App $app)`, `run(string $seeder)` |
+| `Nimbus\Testing\RefreshDatabase` | Migrate once, roll back each test. |

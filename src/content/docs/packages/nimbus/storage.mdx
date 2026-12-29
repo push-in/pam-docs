@@ -1,0 +1,229 @@
+---
+title: File Storage
+description: Store files on named local and S3 disks from Nimbus with Nimbus\Storage over Flysystem, accept uploaded files, and hand out signed download and upload URLs.
+---
+
+`Nimbus\Storage` gives a Nimbus application named disks over [Flysystem](https://flysystem.thephpleague.com) 3: a `local` directory, any S3-compatible bucket (AWS S3, MinIO, Cloudflare R2), or any Flysystem adapter you register. On top of the disks it signs temporary download and upload URLs, so large files can bypass your handlers.
+
+## Installation
+
+Nimbus does not require Flysystem; install the adapters your application uses:
+
+```bash
+pam composer require league/flysystem                 # local disks
+pam composer require league/flysystem-aws-s3-v3       # S3, MinIO, R2 and compatible services
+```
+
+Signed URLs for local disks are signed with `APP_KEY` (`base64:` followed by 32 random bytes):
+
+```bash
+export APP_KEY="base64:$(head -c 32 /dev/urandom | base64)"
+```
+
+## Quick Start
+
+Register the provider in `bootstrap/app.php`. `routes:` adds the signed upload and download routes that local disks need for temporary URLs:
+
+```php title="bootstrap/app.php"
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Storage\StorageConfig;
+use Nimbus\Storage\StorageServiceProvider;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new StorageServiceProvider(StorageConfig::fromEnvironment(), routes: '/files'));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+A handler that asks for `Nimbus\Storage\Disk` gets the default disk:
+
+```php title="routes.php"
+use Nimbus\Storage\Disk;
+use Pam\Http\Response;
+
+$router->post('api/uploads', static fn (Disk $disk, Response $response): Response => $response->json([
+    'upload' => $disk->temporaryUploadUrl('reports/latest.csv', ttl: 600, maxBytes: 1_000_000, contentType: 'text/csv'),
+]));
+```
+
+```bash
+APP_URL=http://127.0.0.1:3000 pam start index.php
+
+URL=$(curl -s -X POST http://127.0.0.1:3000/api/uploads | jq -r .upload)
+curl -X PUT -H 'content-type: text/csv' --data-binary @report.csv "$URL"
+# {"disk":"local","path":"reports/latest.csv","size":14}
+```
+
+The file is now in `storage/reports/latest.csv`.
+
+## Configuration
+
+`StorageConfig::fromEnvironment()` defines:
+
+- the `local` disk, rooted at `STORAGE_ROOT` (default: `storage/` in the working directory), with public URLs under `STORAGE_URL`;
+- the `s3` disk, when `AWS_BUCKET` is set, from `AWS_DEFAULT_REGION` (default `us-east-1`), `AWS_ENDPOINT`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_USE_PATH_STYLE_ENDPOINT` and `AWS_URL`.
+
+`FILESYSTEM_DISK` picks the default disk (`local`). `APP_URL` is prepended to the signed routes; without it, temporary URLs of local disks are relative paths (`/files/download?...`).
+
+For other disks, build the configuration yourself. Each disk is an array with the `local` or `s3` driver:
+
+```php
+use Nimbus\Storage\StorageConfig;
+
+$config = new StorageConfig('local', [
+    'local' => ['driver' => 'local', 'root' => $root . '/storage'],
+    'backups' => ['driver' => 's3', 'bucket' => 'acme-backups', 'region' => 'eu-west-1', 'prefix' => 'app/'],
+], url: 'https://api.example.com');
+```
+
+Any other Flysystem operator (SFTP, Azure, in-memory) can be registered under a name with `$app->storage()->filesystem('sftp', $operator)`.
+
+## Using Disks
+
+```php
+$disk = $app->storage()->disk();       // the default disk
+$s3 = $app->storage()->disk('s3');
+
+$disk->put('avatars/42.png', $bytes);
+$disk->get('avatars/42.png');
+$disk->exists('avatars/42.png');
+$disk->size('avatars/42.png');
+$disk->mimeType('avatars/42.png');
+$disk->delete('avatars/42.png');
+$disk->writeStream('exports/big.csv', $stream);
+$disk->readStream('exports/big.csv');
+
+$disk->url('avatars/42.png');                 // STORAGE_URL or AWS_URL prefix, or the S3 object URL
+$disk->temporaryUrl('invoices/7.pdf', 300);   // download link valid for 5 minutes
+```
+
+`$app->storage()` throws a `LogicException` until `StorageServiceProvider` is registered. `Disk::filesystem()` returns the Flysystem operator, for listing, moving and visibility.
+
+## Uploaded Files
+
+:::note
+`FormData::file()` and `UploadedFile` are merged in Nimbus but not yet in a release: they ship in the first Nimbus release after 0.8.21. Until then, use [direct uploads](#direct-uploads).
+:::
+
+For a `multipart/form-data` form, PAM's server writes each file to a temporary file while the body arrives. `Nimbus\Http\FormData::file()` returns the file of one field as a `Nimbus\Http\UploadedFile`:
+
+```php title="routes.php"
+use Nimbus\Http\FormData;
+use Nimbus\Storage\Disk;
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+$router->post('api/avatars', static function (Request $request, Disk $disk, Response $response): Response {
+    $file = FormData::file($request, 'avatar');
+    if ($file === null || !$file->isValid()) {
+        return $response->json(['message' => 'Send an image in the avatar field.'], 422);
+    }
+    if (!in_array($file->mediaType(), ['image/png', 'image/jpeg'], true) || $file->size > 2_000_000) {
+        return $response->json(['message' => 'The avatar must be a PNG or JPEG of up to 2 MB.'], 422);
+    }
+
+    return $response->json(['path' => $file->store($disk, 'avatars')], 201); // avatars/<40 hex>.png
+});
+```
+
+```bash
+curl -F avatar=@me.png http://127.0.0.1:3000/api/avatars
+# {"path":"avatars/60a9d84aad77166d49b9ecab9aef1e22e9662837.png"}
+curl -F 'avatar=@page.html;type=image/png' http://127.0.0.1:3000/api/avatars
+# {"message":"The avatar must be a PNG or JPEG of up to 2 MB."}
+```
+
+- `mediaType()` reads the type from the content with `finfo`: a `.png` that holds HTML is `text/html`. `clientName` and `clientMediaType` are what the client sent; show them, never decide on them.
+- `store($disk, $directory)` writes the file under a random name with the extension of the detected type (`png`, `jpg`, `gif`, `webp`, `avif`, `pdf`, `txt`, `csv`, `json`, `zip`; anything else is `.bin`) and returns the path. The client's file name never reaches the path.
+- `isValid()` is `false` when the upload did not arrive whole; `error` holds the `UPLOAD_ERR_*` code (`1` above `upload_max_filesize`, 2 MB in PHP's default configuration). Then `contents()`, `stream()`, `mediaType()` and `store()` throw `LogicException`.
+- The temporary file only lives during the request: call `store()` before responding.
+- `FormData::files($request)` returns every file by field: `photos[]` becomes a list, `doc[front]` a map.
+
+## Direct Uploads
+
+`temporaryUploadUrl()` returns a URL the client sends the file to with `PUT`, without going through your handler:
+
+- **S3**: the URL is a presigned `PutObject`. S3 binds the content type but does not limit the size of a presigned PUT; check `Disk::size()` when the client reports it finished.
+- **Local disks**: the URL points to `PUT {routes}/upload`. It answers `201` with `{disk, path, size}`, `413` above `maxBytes`, `415` for another content type, `403` for a tampered or expired URL, and `415` for active content (HTML, SVG, XML or scripts, by content type or by extension), which a browser would run in your origin.
+
+PAM buffers the body of a `PUT` up to the listener's `maxBodyBytes` option (2 MiB by default) and answers `413` above it before Nimbus sees the request. Raise it in `$app->listen($port, options: ['maxBodyBytes' => ...])` for larger local uploads, or use S3.
+
+`GET {routes}/download` serves the file of a local `temporaryUrl()`, as an attachment with `X-Content-Type-Options: nosniff` and a sandboxing `Content-Security-Policy`.
+
+## Signed URLs
+
+The storage routes use `Nimbus\Security\UrlSigner`, which you can use for your own routes too. It signs the path and query string with HMAC-SHA256 under a key derived from `APP_KEY`; changing the path, any parameter or the expiry invalidates the signature, which is compared in constant time.
+
+```php
+use Nimbus\Security\UrlSigner;
+
+$signer = $app->container()->get(UrlSigner::class);
+$link = $signer->temporary('/reports/7', ttl: 3600, query: ['format' => 'csv']);
+
+$router->get('reports/{id}', [ReportController::class, 'show'])->signed();
+```
+
+`signed()` works on a route or a group and answers `403` with the `InvalidSignature` code.
+
+## Testing
+
+`Nimbus\Testing\Storage::fake()` replaces a disk with an empty local disk in a temporary directory, deleted after the test:
+
+```php title="tests/AvatarTest.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use Nimbus\Testing\Storage;
+
+final class AvatarTest extends TestCase
+{
+    public function test_a_png_avatar_is_stored(): void
+    {
+        $disk = Storage::fake();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==');
+        $body = "--b\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"me.png\"\r\n"
+            . "Content-Type: image/png\r\n\r\n{$png}\r\n--b--\r\n";
+
+        $path = $this->client()
+            ->request('POST', '/api/avatars', headers: ['content-type' => 'multipart/form-data; boundary=b'], body: $body)
+            ->assertCreated()
+            ->json('path');
+
+        $this->assertMatchesRegularExpression('#^avatars/[0-9a-f]{40}\.png$#', $path);
+        $disk->assertExists($path, $png);
+    }
+}
+```
+
+`assertExists($paths, $contents)` and `assertMissing($paths)` check the faked disk. `UploadedFile::fromContents($bytes, 'me.png')` builds an uploaded file for code that takes one directly.
+
+## Troubleshooting
+
+- **`Register Nimbus\Storage\StorageServiceProvider to use storage().`** The provider is missing from `bootstrap/app.php`.
+- **`Unable to generate public url ...: No generator was configured`.** `url()` on a local disk needs `STORAGE_URL` (or a `url` entry in the disk).
+- **`Disk local has no upload URLs; register the storage routes for local disks.`** Pass `routes: '/files'` to the provider.
+- **`Unable to generate temporary url ...` in a test.** A disk from `Storage::fake()` has no signed routes, so `temporaryUrl()` and `temporaryUploadUrl()` fail on it. Keep URL generation out of the code path under test, or test it against the real local disk with `APP_KEY` set.
+- **`APP_KEY must be set as base64:<32 random bytes>`.** Signed URLs need the key; generate one as shown in [Installation](#installation).
+- **An uploaded file is always invalid with `error` `1`.** It is larger than `upload_max_filesize`. Raise the PHP setting or use a direct upload.
+
+## Reference
+
+| Class | Purpose |
+| --- | --- |
+| `Nimbus\Storage\StorageServiceProvider` | `(StorageConfig $config, ?string $routes = null, ?UrlSigner $signer = null)` |
+| `Nimbus\Storage\StorageConfig` | `(string $defaultDisk, array $disks, string $url = '')`, `::fromEnvironment()` |
+| `Nimbus\Storage\StorageManager` | `disk(?string $name)`, `register(Disk $disk)`, `filesystem(string $name, FilesystemOperator $filesystem)` |
+| `Nimbus\Storage\Disk` | The file methods above, plus `name()` and `filesystem()`. |
+| `Nimbus\Http\UploadedFile` | `clientName`, `clientMediaType`, `size`, `error`, `isValid()`, `mediaType()`, `contents()`, `stream()`, `store()` |
+| `Nimbus\Security\UrlSigner` | `temporary()`, `fromEnvironment()` |
+| `Nimbus\Testing\Storage` | `fake(?string $disk)`, `disk(?string $name)` |

@@ -1,0 +1,246 @@
+---
+title: Cache
+description: Cache computed values in Nimbus with Nimbus\Cache\Repository over a per-worker memory store or Redis, with tags, atomic locks and counters.
+---
+
+`Nimbus\Cache\Repository` keeps computed values (query results, responses of external APIs, counters) in a `Store`. It ships with `pushinbr/nimbus`, so a project created by `pam init` already has it. To cache whole HTTP responses instead of values, use the [response cache middleware](/packages/nimbus/redis/#response-cache).
+
+## Installation
+
+Nothing to install for the in-memory store. For a cache shared by every worker and server, add the Redis drivers:
+
+```bash
+pam composer require pushinbr/nimbus-redis
+```
+
+## Quick Start
+
+Bind one repository in `bootstrap/app.php`, before the routes:
+
+```php title="bootstrap/app.php"
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Cache\Cache;
+use Nimbus\Cache\MemoryStore;
+use Nimbus\Cache\Repository;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+
+$cache = new Repository(new MemoryStore());
+$app->container()->instance(Repository::class, $cache);
+Cache::useRepository($cache); // the static Cache facade uses the same repository
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+Any handler or service can now ask for `Repository`:
+
+```php title="routes.php"
+use Nimbus\Cache\Repository;
+use Pam\Http\Response;
+
+$router->get('api/report', static function (Repository $cache, Response $response): Response {
+    $report = $cache->remember('report:daily', 60, static fn (): array => [
+        'generatedAt' => date(DATE_ATOM),
+        'orders' => random_int(100, 999), // stands in for a slow query
+    ]);
+
+    return $response->json($report);
+});
+```
+
+```bash
+pam start index.php --workers 1
+curl http://127.0.0.1:3000/api/report
+# {"generatedAt":"2026-12-28T23:12:49-03:00","orders":959}
+curl http://127.0.0.1:3000/api/report
+# the same body for 60 seconds
+```
+
+With more than one worker, each worker has its own `MemoryStore`, so two requests can see two different reports. Switch to the Redis store (below) when every worker must see the same value.
+
+## Stores
+
+| Store | Where values live | Use it for |
+| --- | --- | --- |
+| `Nimbus\Cache\MemoryStore` | PHP memory of one worker, up to 10,000 keys by default; the oldest key is evicted first | development, tests, a per-worker cache |
+| `Nimbus\Redis\RedisCacheStore` | Redis, under the `nimbus:cache:` prefix | production with several workers or servers |
+
+```php
+use Nimbus\Cache\Repository;
+use Nimbus\Redis\RedisCacheStore;
+use Nimbus\Redis\RedisPool;
+
+$cache = new Repository(new RedisCacheStore(RedisPool::fromEnvironment()));
+```
+
+The two stores keep values differently:
+
+- `MemoryStore` returns the same value it received, objects included (the same instance).
+- `RedisCacheStore` writes integers as Redis integers, so `increment()` is atomic across workers, and every other value with `serialize()`. Objects come back as objects only for the classes you list in `allowedClasses`; any other object comes back as `__PHP_Incomplete_Class`, so an entry written to Redis can never instantiate code:
+
+```php
+new RedisCacheStore($redis, prefix: 'shop:cache:', allowedClasses: [Money::class]);
+```
+
+Prefer caching arrays and scalars.
+
+## Reading and Writing
+
+| Method | Behavior |
+| --- | --- |
+| `get($key, $default = null)` | The value, or `$default`. A closure default only runs when the key is missing. |
+| `has($key)` | `true` when the key exists and has not expired. |
+| `put($key, $value, $ttl = null)` | Stores the value. `$ttl` is seconds or a `DateTimeInterface`; `null` stores it without expiry. |
+| `forever($key, $value)` | `put()` without expiry. |
+| `add($key, $value, $ttl = null)` | Stores only when the key is missing; returns `true` when it stored. |
+| `remember($key, $ttl, $callback)` | The cached value, or the callback's result stored for `$ttl`. |
+| `rememberForever($key, $callback)` | `remember()` without expiry. |
+| `pull($key, $default = null)` | Reads, then deletes the key. |
+| `increment($key, $by = 1)`, `decrement($key, $by = 1)` | Counter; returns the new value. |
+| `incrementWindow($key, $by, $seconds)` | Fixed-window counter: the first increment sets the lifetime and later ones never extend it. The rate limiter uses it. |
+| `forget($key)` | Deletes the key. |
+| `flush()` | Deletes every key of the store. With Redis, only the keys under the store's prefix. |
+
+`null` means "missing": `remember()` does not store a `null` result, and a stored `null` reads as a missing key. A TTL of `0` or less deletes the key. An empty key throws `InvalidArgumentException`.
+
+In Redis, `add()` is a `SET NX`, so it works as a simple guard between workers:
+
+```php
+if ($cache->add('report:' . $date . ':running', 1, 60)) {
+    $reports->build($date);
+}
+```
+
+For a lock with an owner and a release, use [`lock()`](#atomic-locks).
+
+## Cache Tags
+
+`tags()` returns a view of the cache whose keys belong to those tags. `flush()` on the view invalidates only the keys stored with the tags:
+
+```php
+$cache->tags(['products'])->put('page:1', $page, 600);
+$cache->tags(['products', 'user:' . $userId])->put('recommended', $items, 600);
+
+$cache->tags('products')->get('page:1');
+
+// after a product changes
+$cache->tags('products')->flush();
+```
+
+After `flush()` on `products`, neither key above is read again. Keys without tags, and keys stored only with other tags, stay.
+
+A tagged key is read back with the same set of tags it was stored with: `$cache->tags('products')->get('recommended')` does not find the value stored under `['products', 'user:7']`, and `$cache->get()` never sees a tagged key. Calling `tags()` on a tagged view adds tags to the set.
+
+**How invalidation works.** Each tag has a random version kept in the store itself (`tag:<name>:version`), and the real key is prefixed with a hash of the versions of its tags. `flush()` replaces the version: the old keys are never read again and disappear with their TTL or Redis's memory policy. So a tagged `flush()` costs one write per tag and never scans keys, in any store. Always store tagged values with a TTL, so old versions do not stay in memory forever.
+
+## Atomic Locks
+
+`lock()` returns a lock with an owner token, like Laravel's `Cache::lock()`. In `RedisCacheStore` it is a `SET NX EX` released by a Lua script that checks the owner, shared by every worker and server. With any other store, the lock uses the store's `add()` (with `MemoryStore`, it only covers one worker).
+
+```php
+use Nimbus\Cache\Cache;
+use Nimbus\Cache\LockTimeoutException;
+
+// runs the callback under the lock and releases it; false when another owner holds it
+Cache::lock('sync:' . $accountId, 30)->get(fn () => $this->sync($accountId));
+
+// waits up to 5 seconds for the lock
+try {
+    Cache::lock('heartbeat', 10)->block(5, fn () => $this->beat());
+} catch (LockTimeoutException) {
+    // another process held the lock for more than 5 seconds
+}
+```
+
+To release a lock from another process (a queued job), pass its owner token along:
+
+```php
+$lock = $cache->lock('report', 120);
+$lock->get();
+$queue->dispatch(new BuildReport($lock->owner()));
+
+// in the job
+$cache->restoreLock('report', $owner)->release();
+```
+
+- A lifetime of `0` keeps the lock until `release()`.
+- `release()` only frees a lock this owner holds; `forceRelease()` frees it whoever holds it.
+- `block()` retries every 250 ms (`betweenBlockedAttemptsSleepFor()` changes it). Inside PAM it waits with `Pam\Async\delay()`, so the other requests of the worker keep running.
+
+The scheduler can use the same mechanism through `Nimbus\Scheduling\CacheSchedulerLock($repository)`.
+
+## The Cache Facade
+
+`Nimbus\Cache\Cache` exposes `get`, `has`, `put`, `forever`, `add`, `remember`, `pull`, `increment`, `forget`, `flush`, `tags`, `lock` and `restoreLock` statically, over the repository given to `Cache::useRepository()`. Without one, it uses a `MemoryStore` of the worker.
+
+```php
+use Nimbus\Cache\Cache;
+
+Cache::tags(['users', 'user:' . $id])->put('profile:' . $id, $profile, 600);
+Cache::tags(['user:' . $id])->flush();
+```
+
+In services, prefer injecting `Repository`: the dependency is visible, and a test can pass another store through the constructor.
+
+Throttled routes (`throttle()`, `rateLimit()`) count in the `Repository` bound in the container, or in `Cache::repository()` when none is bound. With a `RedisCacheStore`, a limit holds across every worker and server.
+
+## Testing
+
+`Nimbus\Testing\TestCase` resets the facade after every test (`Cache::useRepository(null)`), and each test boots a fresh application, so the `MemoryStore` bound in `bootstrap/app.php` starts empty:
+
+```php title="tests/ReportTest.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class ReportTest extends TestCase
+{
+    public function test_the_report_is_computed_once(): void
+    {
+        $first = $this->getJson('/api/report')->assertOk()->json();
+
+        $this->getJson('/api/report')->assertOk()->assertExactJson($first);
+    }
+}
+```
+
+```bash
+pam test
+# OK (2 tests, 6 assertions)
+```
+
+To replace a Redis cache in a test, bind another repository: `$this->application()->container()->instance(Repository::class, new Repository(new MemoryStore()));`.
+
+## Troubleshooting
+
+- **Requests see different values.** You are on `MemoryStore` with several workers; each worker has its own copy. Use `RedisCacheStore`.
+- **A cached object comes back as `__PHP_Incomplete_Class`.** `RedisCacheStore` restores objects only for the classes in `allowedClasses`. Add the class, or cache an array.
+- **`remember()` runs the callback every time.** The callback returns `null`, which is never stored. Return another value, such as `false` or `[]`.
+- **A tagged value is not found.** Read it with exactly the tags it was stored with.
+- **`Container entry Nimbus\Cache\Store is not bound and is not a class.`** in the log, and a 500, when a handler asks for `Repository`. No repository is bound: add the `instance(Repository::class, ...)` line of the quick start.
+
+## Reference
+
+| Class | Purpose |
+| --- | --- |
+| `Nimbus\Cache\Repository` | The cache API above, over a `Store`. |
+| `Nimbus\Cache\TaggedCache` | The repository returned by `tags()`. |
+| `Nimbus\Cache\Cache` | Static facade over one repository per worker. |
+| `Nimbus\Cache\Store` | Store contract: `get`, `put`, `add`, `increment`, `forget`, `flush`. |
+| `Nimbus\Cache\WindowCounter` | Optional store contract for an atomic `incrementWindow()`. |
+| `Nimbus\Cache\LockProvider` | Optional store contract for native locks (Redis). |
+| `Nimbus\Cache\Lock` | `get()`, `block()`, `release()`, `forceRelease()`, `owner()`, `isOwnedByCurrentProcess()`. |
+| `Nimbus\Cache\MemoryStore` | `new MemoryStore(maximumEntries: 10_000)`. |
+| `Nimbus\Redis\RedisCacheStore` | `new RedisCacheStore($connection, prefix: 'nimbus:cache:', allowedClasses: false)`, from `pushinbr/nimbus-redis`. |
+
+PAM itself also offers worker memory, shared memory tables and an edge page cache below the framework: see [Shared Memory & Caching](/runtime/cache/).
