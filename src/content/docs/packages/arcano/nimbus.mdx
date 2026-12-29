@@ -1,0 +1,209 @@
+---
+title: Nimbus & PAM Workers
+description: Register Arcano in a Nimbus application with ArcanoServiceProvider, run migrations with bin/nimbus, and keep connections, transactions and the identity map apart between requests in long-lived PAM workers.
+---
+
+A PAM worker stays alive between requests, and so do the ORM, its connections and its identity map. That makes Arcano
+fast (no reconnect, no schema compile per request) and gives you one rule: nothing that belongs to a request may
+survive it. In Nimbus, `ArcanoServiceProvider` follows that rule for you. On its own, you follow it with two calls at
+the end of every request.
+
+## In a Nimbus Application
+
+`pam init --template api` creates a Nimbus application that already requires `pushinbr/arcano`. Register the provider
+in `bootstrap/app.php`:
+
+```php title="bootstrap/app.php"
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Database\ArcanoSchemaCompiler;
+use Nimbus\Database\ArcanoServiceProvider;
+use Nimbus\Database\DatabaseConfig;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ArcanoServiceProvider(
+    new DatabaseConfig('default', [
+        'default' => ['driver' => 'sqlite', 'database' => $root . '/database/database.sqlite'],
+    ]),
+    new ArcanoSchemaCompiler($root . '/app/Models', $root . '/database/cache/arcano-schema.php'),
+    migrations: $root . '/database/migrations',
+));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+- `DatabaseConfig::fromEnvironment()` builds the configuration from `DB_CONNECTION` (`pgsql` by default, or `mysql`,
+  `sqlite`, `sqlsrv`), `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD` and the optional `DB_*`
+  variables, read with `getenv()`. Set them in the environment of the process (`DB_CONNECTION=sqlite pam start index.php`,
+  or your service manager): neither `pam start` nor `bin/nimbus` loads a `.env` file.
+- `ArcanoSchemaCompiler` compiles the entities of `app/Models` into the cache file, and compiles again when an entity
+  file is newer than it. In production pass `refresh: false` and build the cache at deploy time with
+  `pam exec bin/nimbus schema:cache`.
+- `maxIdleConnections` (8 by default) is how many connection sets a worker keeps open between requests.
+
+An entity in `app/Models` and a controller that reads and writes it:
+
+```php title="app/Models/Post.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'post', table: 'posts')]
+class Post
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(200)')]
+    public string $title = '';
+}
+```
+
+```php title="app/Controllers/PostController.php"
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Models\Post;
+use Nimbus\Database\ArcanoManager;
+use Pam\Http\Request;
+
+final class PostController
+{
+    public function __construct(private ArcanoManager $arcano) {}
+
+    /** @return list<array{id: int, title: string}> */
+    public function index(): array
+    {
+        $posts = $this->arcano->select(Post::class)->orderBy('id')->fetchAll();
+
+        return array_map(fn (Post $post) => ['id' => $post->id, 'title' => $post->title], $posts);
+    }
+
+    /** @return array{id: int, title: string} */
+    public function store(Request $request): array
+    {
+        $post = new Post();
+        $post->title = (string) ($request->json()['title'] ?? '');
+        $this->arcano->entityManager()->persist($post)->run();
+
+        return ['id' => $post->id, 'title' => $post->title];
+    }
+}
+```
+
+```php title="routes.php"
+<?php
+
+declare(strict_types=1);
+
+use App\Controllers\PingController;
+use App\Controllers\PostController;
+use Nimbus\RouteRegistrar;
+
+/** @var RouteRegistrar $router */
+
+$router->get('api/ping', [PingController::class, 'show']);
+$router->get('api/posts', [PostController::class, 'index']);
+$router->post('api/posts', [PostController::class, 'store']);
+```
+
+A real endpoint validates the title first; see [Validation](/basics/validation/). `ArcanoManager` gives you
+`select()`, `repository()`, `entityManager()`, `database()`, `transaction()` and `orm()`, all bound to the current
+request, plus `firstOrCreate()`, `createOrFirst()` and `updateOrCreate()`.
+
+## Migrations
+
+`ArcanoMigrationManager` runs the migrations of the `migrations:` directory and generates new ones from your entities.
+`bin/nimbus` has the commands to run them:
+
+```bash
+touch database/database.sqlite
+mkdir -p database/cache
+pam exec bin/nimbus tinker --execute='var_export($container->get(Nimbus\Database\ArcanoMigrationManager::class)->generate());'
+pam exec bin/nimbus migrate
+pam exec bin/nimbus migrate:status
+```
+
+```text
+array (
+  0 => '/home/you/api-app/database/migrations/20261229.015537_0_0_default_create_posts.php',
+)
+Migrated: 0_default_create_posts
++------------------------+---------------------+
+| Migration              | Ran at              |
++------------------------+---------------------+
+| 0_default_create_posts | 2026-12-29 01:55:38 |
++------------------------+---------------------+
+```
+
+`generate()` needs the `ArcanoSchemaCompiler` of the provider and refuses to run while a migration is pending.
+`pam exec bin/nimbus migrate:rollback --step=1` reverts the last one. The files are the
+[Arcano migrations](/packages/arcano/migrations/#the-migration-file) described on that page.
+
+Then start the application and call it:
+
+```bash
+pam start index.php
+curl -X POST localhost:3000/api/posts -H 'content-type: application/json' -d '{"title":"Hello Arcano"}'
+curl localhost:3000/api/posts
+```
+
+```text
+{"id":1,"title":"Hello Arcano"}
+[{"id":1,"title":"Hello Arcano"}]
+```
+
+## What Nimbus Does per Request
+
+The provider adds `ArcanoLifecycleMiddleware`, which ends every request with `ArcanoManager::releaseCurrentRequest()`:
+
+- **Connections.** Each request Fiber gets its own connection set, so two requests that a worker serves at the same
+  time never share a transaction. At the end of the request, any transaction still open is rolled back, and the
+  connection set goes back to the worker's pool for the next request (or is closed when the pool is full or the
+  session is broken).
+- **Identity map.** The heap of the request's ORM is cleaned, so an entity loaded for one visitor is never handed to
+  the next one.
+- **Validation.** The `exists` and `unique` rules count rows on the same connections.
+
+## Persistent Workers
+
+Outside Nimbus (your own `Pam\Http\Server` handler, a queue consumer, a long-running command), build the ORM once per
+worker and end every request or job with:
+
+```php
+try {
+    // handle the request with $orm
+} finally {
+    $dbal->rollbackOpenTransactions();   // a transaction left open by an exception
+    $orm->getHeap()->clean();            // entities of this request
+}
+```
+
+- **One ORM, one request at a time.** An ORM and its connections serve one request at a time. When a worker runs
+  requests concurrently in Fibers, give each request its own `DatabaseManager` and `ORM` (the schema can be shared), as
+  Nimbus does.
+- **Compile the schema at boot**, or load a compiled array from a cache file; never per request.
+- **Nothing per request in a static or a singleton.** The current user or tenant goes in a context object that you
+  set and reset per request, like the `TenantContext` of [Required Scopes](/packages/arcano/scopes/#required-scopes).
+- **Long-lived connections** have the pitfalls described in [Database](/runtime/database/#pitfalls-of-long-lived-connections):
+  session settings, dropped connections and the number of connections per worker.
+
+## Next Steps
+
+- [Database](/runtime/database/): PDO, the native PostgreSQL client and the isolated PDO pool of the runtime.
+- [Nimbus](/packages/nimbus/): the framework around the ORM.
+- [Queries & Writes](/packages/arcano/queries/): everything `ArcanoManager::select()` returns.

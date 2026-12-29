@@ -110,6 +110,16 @@ cannot start, as in containers).
 
 The site is built with Astro Starlight; content lives in `src/content/docs/`. The [`Documentation health`](.github/workflows/docs-health.yml) workflow runs `npm run validate` on every pull request and, weekly, also compares the docs with the latest PAM release (`npm run check:freshness`).
 
+`scripts/docs-gap-inventory.mjs` lists what users of the ecosystem can touch
+(core and package `pam` commands and their flags, the public classes and
+functions of `runtime/*.php`, the Nimbus guides of the pam repository, every
+package and plugin) and looks each item up in `src/content/docs/`. It prints a
+table of gaps per area, the site features it finds, and the `pam` commands in
+code blocks that no binary or package provides. It needs a `push-in/pam`
+checkout, and optionally the `pam` binary, the list of `push-in` repositories
+and their `composer.json` files (the commands of the header comment); add
+`--json FILE` for the item-by-item data. It is not part of `npm run validate`.
+
 A PAM release touches these pages in the same pull request: the new `project/release-X-Y-Z.mdx`, a `## Upgrading to X.Y.Z From …` section in `project/upgrade.mdx` (only what someone who upgrades must check or change, with the "Likelihood of impact"; when nothing changes, one line that says so, with the link to the release page), `project/release-notes.mdx`, the archive list in `project.mdx`, `src/components/pam-version.ts` and `getting-started/installation.mdx`. `check:freshness` fails when the release page, the upgrade section or a version marker is missing.
 
 <a id="evaluated-packages"></a>

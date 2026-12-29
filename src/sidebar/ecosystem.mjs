@@ -87,6 +87,15 @@ export default [
         item('Production Toolkit', 'packages/http/production'),
         item('API Reference', 'packages/http/api-reference'),
       ]),
+      group('Arcano ORM', [
+        item('Overview', 'packages/arcano'),
+        item('Quick Start', 'packages/arcano/quick-start'),
+        item('Entities & Relations', 'packages/arcano/entities'),
+        item('Queries & Writes', 'packages/arcano/queries'),
+        item('Scopes', 'packages/arcano/scopes'),
+        item('Migrations', 'packages/arcano/migrations'),
+        item('Nimbus & PAM Workers', 'packages/arcano/nimbus'),
+      ]),
       group('Server Packages', [
         group('Nimbus', [
           item('Overview', 'packages/nimbus'),

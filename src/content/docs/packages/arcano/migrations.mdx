@@ -1,0 +1,226 @@
+---
+title: Migrations
+description: Generate Arcano migrations from the difference between your entities and the database, write migrations by hand with the table blueprint, and run and roll them back.
+---
+
+A migration is a PHP class with `up()` and `down()` that changes the database schema. Arcano can **generate** one from
+the difference between your entities and the database, so a new column is a property and one command, and you review
+the file before it runs. Migrations follow [Cycle Migrations](https://cycle-orm.dev/docs/database-migrations) with the
+`Arcano\Migrations` namespace. In Nimbus, `bin/nimbus migrate` runs them for you; see
+[Nimbus & PAM Workers](/packages/arcano/nimbus/#migrations).
+
+## A Migration Script
+
+This script uses the project of the [Quick Start](/packages/arcano/quick-start/), with the database in a file. It runs
+the pending migrations, and with `generate` it then writes a migration for what changed in `src/Entities`.
+
+```php title="database.php"
+<?php
+
+declare(strict_types=1);
+
+use Arcano\Database\Config\DatabaseConfig;
+use Arcano\Database\Config\SQLite\FileConnectionConfig;
+use Arcano\Database\Config\SQLiteDriverConfig;
+use Arcano\Database\DatabaseManager;
+
+require __DIR__ . '/vendor/autoload.php';
+
+return new DatabaseManager(new DatabaseConfig([
+    'default' => 'default',
+    'databases' => ['default' => ['connection' => 'sqlite']],
+    'connections' => [
+        'sqlite' => new SQLiteDriverConfig(
+            connection: new FileConnectionConfig(database: __DIR__ . '/database.sqlite'),
+        ),
+    ],
+]));
+```
+
+```php title="migrate.php"
+<?php
+
+declare(strict_types=1);
+
+use Arcano\Annotated\Embeddings;
+use Arcano\Annotated\Entities;
+use Arcano\Annotated\Locator\TokenizerEmbeddingLocator;
+use Arcano\Annotated\Locator\TokenizerEntityLocator;
+use Arcano\Annotated\MergeColumns;
+use Arcano\Annotated\MergeIndexes;
+use Arcano\Annotated\TableInheritance;
+use Arcano\Migrations\Config\MigrationConfig;
+use Arcano\Migrations\FileRepository;
+use Arcano\Migrations\Migrator;
+use Arcano\Schema\Compiler;
+use Arcano\Schema\Generator as G;
+use Arcano\Schema\Generator\Migrations\GenerateMigrations;
+use Arcano\Schema\Registry;
+use Spiral\Tokenizer\Config\TokenizerConfig;
+use Spiral\Tokenizer\Tokenizer;
+
+$dbal = require __DIR__ . '/database.php';
+
+$config = new MigrationConfig([
+    'directory' => __DIR__ . '/database/migrations/',
+    'table' => 'migrations',
+]);
+$repository = new FileRepository($config);
+$migrator = new Migrator($config, $dbal, $repository);
+$migrator->configure();   // creates the migrations table the first time
+
+// Run what is on disk first, so the difference below starts from the current database.
+while (($migration = $migrator->run()) !== null) {
+    echo 'Migrated ', $migration->getState()->getName(), "\n";
+}
+
+if (($argv[1] ?? '') === 'generate') {
+    $classes = (new Tokenizer(new TokenizerConfig([
+        'directories' => [__DIR__ . '/src/Entities'],
+    ])))->classLocator();
+
+    (new Compiler())->compile(new Registry($dbal), [
+        new G\ResetTables(),
+        new Embeddings(new TokenizerEmbeddingLocator($classes)),
+        new Entities(new TokenizerEntityLocator($classes)),
+        new TableInheritance(),
+        new MergeColumns(),
+        new G\GenerateRelations(),
+        new G\GenerateModifiers(),
+        new G\ValidateEntities(),
+        new G\RenderTables(),
+        new G\RenderRelations(),
+        new G\RenderModifiers(),
+        new G\ForeignKeys(),
+        new MergeIndexes(),
+        new GenerateMigrations($repository, $config),   // writes the difference as a new file
+        new G\GenerateTypecast(),
+    ]);
+}
+```
+
+The generator list is the one of the Quick Start with `GenerateMigrations` in place of `SyncTables`.
+
+```bash
+mkdir -p database/migrations
+pam migrate.php generate   # writes database/migrations/20261229.015507_0_0_default_create_posts_create_authors.php
+pam migrate.php            # Migrated 0_default_create_posts_create_authors
+```
+
+Add a property to an entity, run `pam migrate.php generate` again, and you get a second file such as
+`..._default_change_authors_add_email.php` with only that column. When nothing changed, no file is written.
+
+## The Migration File
+
+The generated file is plain PHP that you can read and edit before it runs:
+
+```php title="database/migrations/20261229.015507_0_0_default_create_posts_create_authors.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Migration;
+
+use Arcano\Migrations\Migration;
+
+class OrmDefaultBd3a06e6c13fd08a8e7e8d2977541e04 extends Migration
+{
+    protected const DATABASE = 'default';
+
+    public function up(): void
+    {
+        $this->table('authors')
+        ->addColumn('id', 'primary', ['nullable' => false, 'defaultValue' => null])
+        ->addColumn('name', 'string', ['nullable' => false, 'defaultValue' => null, 'size' => 120])
+        ->setPrimaryKeys(['id'])
+        ->create();
+        $this->table('posts')
+        ->addColumn('id', 'primary', ['nullable' => false, 'defaultValue' => null])
+        ->addColumn('title', 'string', ['nullable' => false, 'defaultValue' => null, 'size' => 200])
+        ->addColumn('published', 'boolean', ['nullable' => false, 'defaultValue' => false, 'size' => 1])
+        ->addColumn('author_id', 'integer', ['nullable' => false, 'defaultValue' => null])
+        ->addIndex(['author_id'], ['name' => 'posts_index_author_id_6b3312fb39868', 'unique' => false])
+        ->addForeignKey(['author_id'], 'authors', ['id'], [
+            'name' => 'posts_author_id_fk',
+            'delete' => 'CASCADE',
+            'update' => 'CASCADE',
+            'indexCreate' => true,
+        ])
+        ->setPrimaryKeys(['id'])
+        ->create();
+    }
+
+    public function down(): void
+    {
+        $this->table('posts')->drop();
+        $this->table('authors')->drop();
+    }
+}
+```
+
+The file name holds the time it was created (UTC) and the migration name; the migrator runs the files in that order and
+records each one in the `migrations` table.
+
+## Writing a Migration by Hand
+
+For a change that no entity describes (a data fix, an index for a report), write the class yourself in the migration
+directory, with a file name in the same format. `$this->table()` returns a blueprint with these methods:
+
+| Method | Change |
+| --- | --- |
+| `addColumn($name, $type, $options)`, `alterColumn(...)`, `renameColumn($name, $newName)`, `dropColumn($name)` | columns; `$options` takes `nullable`, `defaultValue` and `size` |
+| `addIndex($columns, ['unique' => true])`, `alterIndex(...)`, `dropIndex($columns)` | indexes |
+| `addForeignKey($columns, $table, $outerColumns, $options)`, `alterForeignKey(...)`, `dropForeignKey($columns)` | foreign keys |
+| `setPrimaryKeys($columns)` | the primary key of a new table |
+| `create()`, `update()`, `drop()`, `rename($newName)` | apply the changes: a new table, an existing table, or drop or rename it |
+
+```php title="database/migrations/20261229.120000_0_0_default_index_posts_title.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Migration;
+
+use Arcano\Migrations\Migration;
+
+class IndexPostsTitle extends Migration
+{
+    protected const DATABASE = 'default';
+
+    public function up(): void
+    {
+        $this->table('posts')->addIndex(['title'])->update();
+        $this->database()->update('posts', ['title' => 'Untitled'], ['title' => ''])->run();
+    }
+
+    public function down(): void
+    {
+        $this->table('posts')->dropIndex(['title'])->update();
+    }
+}
+```
+
+`$this->database()` gives the [query builder](/packages/arcano/queries/#query-builder) of the migration's database.
+
+## Running and Rolling Back
+
+| Call | Does |
+| --- | --- |
+| `$migrator->configure()` | creates the `migrations` table, once |
+| `$migrator->run()` | runs the next pending migration in a transaction and returns it, or `null` when none is pending |
+| `$migrator->rollback()` | runs `down()` of the last executed migration and returns it, or `null` |
+| `$migrator->getMigrations()` | every migration, with `getState()->getName()`, `getStatus()` (`State::STATUS_PENDING` or `State::STATUS_EXECUTED`) and `getTimeExecuted()` |
+
+`MigrationConfig` takes `directory`, `table` (`migrations` by default), `namespace` of generated classes (`Migration`),
+and `vendorDirectories` (more directories to read migrations from).
+
+:::caution
+The generator compares the entities with the database it is connected to. Generate against a database where every
+existing migration has run (the script above runs them first), or the new file repeats changes that a pending
+migration already makes.
+:::
+
+## Next Steps
+
+- [Nimbus & PAM Workers](/packages/arcano/nimbus/): `bin/nimbus migrate`, `migrate:status` and `migrate:rollback`.
+- [Entities & Relations](/packages/arcano/entities/): the attributes the generator reads.
