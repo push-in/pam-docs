@@ -1,0 +1,319 @@
+---
+title: Authentication
+description: Sign users in to a Nimbus application with sessions, signed bearer tokens, personal access tokens, refresh tokens or JWT, protect routes with auth(), and reset passwords.
+examples:
+  template: web
+---
+
+Authentication answers "who is calling?". Nimbus builds it around one contract, `Nimbus\Auth\Authenticator`: it receives the request and returns a `Nimbus\Auth\Principal` (`identifier()` and `can($ability)`) or `null`. The application binds one implementation in the container, and routes marked with `auth()` require a principal. It ships with `pushinbr/nimbus`.
+
+| Class | Credential |
+| --- | --- |
+| `SessionAuthenticator` | the web session ([Session & Cookies](/packages/nimbus/session/)) |
+| `BearerTokenAuthenticator` | a signed access token (`HmacTokenCodec`, or any `AccessTokenVerifier`) |
+| `PersonalAccessTokenAuthenticator` | a personal access token stored in the database |
+| `JwtAuthenticator` | a JWT (`JwtCodec`) |
+| `ChainAuthenticator` | several of the above, tried in order |
+
+Deciding what the principal may do is [Authorization](/packages/nimbus/authorization/).
+
+## Quick Start
+
+The `web` template of `pam init` signs users in with a session out of the box. Its `AppServiceProvider` binds a `SessionAuthenticator` that finds the user by the identifier stored in the session, and its `LoginController` calls `login()` and `logout()`:
+
+```php
+// app/Providers/AppServiceProvider.php (in the template)
+$container->singleton(SessionAuthenticator::class, static function (Container $container): SessionAuthenticator {
+    return new SessionAuthenticator(
+        $container,
+        static fn (string $id): ?Principal => $container->get(Users::class)->find($id),
+        $container->get(SessionRevocations::class),
+    );
+});
+$container->singleton(Authenticator::class, SessionAuthenticator::class);
+```
+
+Add a route that requires a signed-in user and returns who it is. The action receives the `Principal`:
+
+```php title="routes.php" test append=routes.php
+$router->get('me', static fn (\Nimbus\Auth\Principal $user): array => ['id' => $user->identifier()])->auth();
+```
+
+Sign in, call it, sign out and call it again:
+
+```php title="tests/Feature/SessionLoginTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use Database\Factories\UserFactory;
+use Nimbus\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+final class SessionLoginTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_a_session_signs_in_and_out(): void
+    {
+        $user = UserFactory::new()->create(['email' => 'ana@example.com']);
+        $browser = $this->browser();
+        $browser->get('/me')->assertUnauthorized();
+
+        $browser->post('/login', ['email' => 'ana@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
+        $browser->get('/me')->assertOk()->assertExactJson(['id' => $user->identifier()]);
+
+        $browser->post('/logout')->assertRedirect('/login');
+        $browser->get('/me')->assertUnauthorized();
+    }
+}
+```
+
+```bash test
+pam test --filter SessionLoginTest
+```
+
+The template's pages (`/dashboard`) use its own `App\Middleware\Authenticate`, which redirects guests to `/login` instead of answering `401`. `auth()` is for routes that answer JSON.
+
+## Requiring Authentication
+
+```php
+$router->get('me', [MeController::class, 'show'])->auth();
+$router->auth()->prefix('account')->group(static function (RouteRegistrar $router): void {
+    // every route of the group requires a principal
+});
+```
+
+- Without a principal, the answer is `401` ([Unauthenticated](/problems/unauthenticated/)).
+- With one, `AuthenticateMiddleware` puts the `Principal` and an `AuthContext` in the request scope, so actions and services can take either as a parameter.
+- `can()` implies `auth()` ([Authorization](/packages/nimbus/authorization/)).
+- If a route requires authentication and no `Authenticator` is bound when the application starts serving (`$app->listen()`, which `pam dev` and `pam start` call), the application refuses to start with a `LogicException` that names the routes, instead of answering `500` to each request. Bind the `Authenticator` in a provider (`register()` or `boot()`) or in `bootstrap/app.php`. Tests with `TestClient` skip `listen()` and may bind it after `boot()`, as `actingAs()` does.
+
+## Web Login with Sessions
+
+`SessionAuthenticator::login($principal)` stores the principal's identifier in the session and regenerates both the session id and the CSRF token, so a session id planted before the login (session fixation) is worthless afterwards. `logout()` invalidates the session, which also gets a new id and token.
+
+- Check the password with `Nimbus\Security\Hash::check()` before `login()` ([Security](/packages/nimbus/security/)). The template's `App\Auth\Users::attempt()` does, and it hashes a random password for unknown e-mails, so the answer takes as long whether the address exists or not.
+- Give the `SessionAuthenticator` a `SessionRevocations` (as the template does): a password reset then signs the user out of every session, on every device.
+- A request authenticated by a bearer token skips the CSRF check. The session authenticator then ignores the session cookie of that request, so a cross-site request cannot ride on the cookie ([CSRF Protection](/packages/nimbus/security/#csrf-protection)).
+
+## Token Tables
+
+Personal access tokens, refresh tokens, one-time tokens (password reset, e-mail verification), revocations and OAuth state use the `personal_access_tokens`, `refresh_tokens`, `auth_tokens`, `revoked_tokens` and `oauth_states` tables. Publish the migration once and run the migrations:
+
+```php
+$migrations->publish('create_auth_tables', \Nimbus\Auth\AuthTablesMigration::class);
+```
+
+Every stored token is the SHA-256 of a random 256-bit secret, compared in constant time. The token in clear text only appears in the response that hands it out.
+
+In the examples below, `$databases` is the `ArcanoDatabaseProvider` that Arcano's provider registers:
+
+```php
+use Nimbus\Database\ArcanoDatabaseProvider;
+
+$databases = $app->container()->get(ArcanoDatabaseProvider::class);
+```
+
+## Signed Bearer Tokens (HMAC)
+
+`HmacTokenCodec` issues and checks HS256 access tokens without a database lookup. It bounds the token size and compares the signature, issuer and audience in constant time, then checks `iat`, `nbf` and `exp`, the token id and the abilities.
+
+```php
+use Nimbus\Auth\Authenticator;
+use Nimbus\Auth\BearerTokenAuthenticator;
+use Nimbus\Auth\HmacTokenCodec;
+
+$tokens = new HmacTokenCodec(
+    secret: (string) getenv('AUTH_TOKEN_SECRET'),   // at least 32 bytes, from the environment
+    issuer: 'https://auth.example.com',
+    audience: 'orders-api',
+);
+
+$app->container()->instance(Authenticator::class, new BearerTokenAuthenticator($tokens));
+
+$token = $tokens->issue('user:42', ['orders:read'], ttlSeconds: 900);
+```
+
+- A secret shorter than 32 bytes is refused. Keep it in a secret store or `.env`, never in code.
+- An access token lives at most 24 hours (`ttlSeconds` up to 86,400). Renew it with refresh tokens instead of issuing long-lived ones.
+- `leewaySeconds` (5 by default, at most 300) tolerates clock drift.
+- **Key rotation:** name the active key with `keyIdentifier` and pass up to four old keys in `verificationKeys` (`kid` => secret). A token with an unknown `kid` is refused before any claim is read.
+
+## Personal Access Tokens
+
+Long-lived tokens for CLIs, integrations and apps, stored in the database:
+
+```php
+use Nimbus\Auth\PersonalAccessTokenAuthenticator;
+use Nimbus\Auth\PersonalAccessTokens;
+
+$tokens = new PersonalAccessTokens($databases);
+$app->container()->instance(Authenticator::class, new PersonalAccessTokenAuthenticator($tokens));
+
+// in an authenticated action:
+$new = $tokens->create($user->identifier(), 'CLI', ['products:read', 'products:write']);
+return $response->json($new->toArray(), 201);   // the token in clear text, shown this one time
+```
+
+```php
+$router->post('products', [ProductController::class, 'store'])->can('products:write');
+```
+
+- Format: `nbp_{id}.{secret}`. The prefix lets secret scanners recognise leaked tokens.
+- `create($subject, $name, $abilities, $expiresAt)`: `$abilities` defaults to `['*']`, and `$expiresAt` is an optional Unix timestamp.
+- `last_used_at` is written at most once a minute.
+- `tokensFor($subject)` lists a user's tokens. `revokeAll($subject)` revokes all of them. To revoke one, call `revoke($id, $subject)`: with the subject, a user can only revoke their own token, even with someone else's id.
+- Abilities accept `*` and namespace wildcards (`products:*`, `orders.*`). In the Gate, the bare `*` does not grant an ability that has no rule ([How the Gate decides](/packages/nimbus/authorization/#how-the-gate-decides)).
+
+## Access and Refresh Tokens
+
+`TokenPairIssuer` issues a pair in the OAuth 2 response format (`token_type`, `access_token`, `expires_in`, `refresh_token`, `scope`). The access token comes from an `HmacTokenCodec` or a `JwtCodec`; the refresh token is stored in the database.
+
+```php
+use Nimbus\Auth\RefreshTokens;
+use Nimbus\Auth\TokenPairIssuer;
+use Nimbus\Http\HttpException;
+use Nimbus\Http\ProblemCode;
+use Nimbus\Security\Hash;
+
+$pairs = new TokenPairIssuer($codec, new RefreshTokens($databases), accessTtlSeconds: 900);
+
+// login: after checking the password
+if ($user === null || !Hash::check($input->password, $user->password)) {
+    throw new HttpException(401, ProblemCode::Unauthenticated, 'Invalid credentials.');
+}
+
+return $response
+    ->header('cache-control', 'no-store')
+    ->header('pragma', 'no-cache')
+    ->json($pairs->issue('user:' . $user->id, ['orders:read'])->toArray());
+```
+
+- A response that carries a token sends `Cache-Control: no-store` and `Pragma: no-cache` (RFC 6749, section 5.1), so no browser, proxy or response cache keeps it.
+- `refresh($refreshToken)` spends the refresh token and returns a new pair of the same family.
+- **Reuse detection:** a spent refresh token presented again revokes the whole family and answers `401`. That logs out both a thief and the user, who signs in again.
+- A family also has an absolute lifetime (`familyLifetimeSeconds` of `RefreshTokens`, 30 days by default): after it, the user signs in again even if they refreshed every day.
+- `RefreshTokens::revokeAll($subject)` signs a user out of every device.
+- To revoke a stateless access token before it expires, store its `jti` (`TokenPrincipal::$tokenIdentifier`) in a shared `TokenRevocationStore` (`DatabaseTokenRevocationStore`, or `Nimbus\Redis\RedisTokenRevocationStore` from [Redis](/packages/nimbus/redis/)) and give the store to the `BearerTokenAuthenticator` or `JwtAuthenticator`. `MemoryTokenRevocationStore` only covers one worker.
+
+`ChainAuthenticator` combines credentials, for example access tokens first and personal access tokens after:
+
+```php
+use Nimbus\Auth\ChainAuthenticator;
+
+$app->container()->instance(Authenticator::class, new ChainAuthenticator(
+    new BearerTokenAuthenticator($codec, $revocations),
+    new PersonalAccessTokenAuthenticator(new PersonalAccessTokens($databases)),
+));
+```
+
+## JWT
+
+`JwtCodec` uses `firebase/php-jwt`, which you install yourself:
+
+```bash
+pam composer require firebase/php-jwt
+```
+
+```php
+use Nimbus\Auth\JwtAuthenticator;
+use Nimbus\Auth\JwtCodec;
+
+$jwt = JwtCodec::hmac($secret, 'https://api.example.com', 'orders-api');               // HS256/384/512
+$jwt = JwtCodec::asymmetric($publicPem, $privatePem, $issuer, $audience, 'ES256');     // RS256, ES256, EdDSA
+$jwt = JwtCodec::fromJwks($jwksDocument, 'https://idp.example.com', 'orders-api');     // verify only
+
+$app->container()->instance(Authenticator::class, new JwtAuthenticator($jwt, $revocations));
+```
+
+Each key is bound to its algorithm, and a token must carry `kid`, `iss`, `aud`, `sub` and `exp`. Abilities travel in the `scope` claim (space separated); `scp` and `abilities` arrays are accepted too. `JwtCodec::fromKeySet()` verifies against a remote JWKS that is cached through PSR-18 and PSR-6.
+
+## Social Login
+
+OAuth login with Google, GitHub and any `league/oauth2-client` provider lives in its own package, `pushinbr/nimbus-socialite` (`pam composer require pushinbr/nimbus-socialite`).
+
+:::danger[Never match the account by the provider's e-mail alone]
+Someone who creates a provider account with another person's unverified e-mail address, or who uses a provider where the tenant owner sets the address (Entra ID, the "nOAuth" class of attacks), would get into that person's account. Find the identity by the `(provider, id)` pair, and link it to an existing account by e-mail only when the provider verified the address, the provider is trusted for that address's domain, and the account verified it too. The package's reference resolver does exactly this.
+:::
+
+## Password Reset and E-mail Verification
+
+Implement `Nimbus\Auth\AuthUser` on the user entity (`authIdentifier()`, `hasVerifiedEmail()` and the notification routes, with the `RoutesNotifications` trait), and `Nimbus\Auth\AuthUserProvider` on its repository (`findById()`, `findByEmail()`, `updatePassword()`, `markEmailAsVerified()`). The `web` template's `User` and `App\Auth\Users` already do. Then register the routes for an API:
+
+```php
+use Nimbus\Auth\AuthRoutes;
+use Nimbus\Auth\EmailVerification;
+use Nimbus\Auth\OneTimeTokens;
+use Nimbus\Auth\PasswordResets;
+use Nimbus\Auth\SessionRevocations;
+use Nimbus\Redis\RedisRateLimitStore;
+
+$oneTime = new OneTimeTokens($databases);
+// signs the user's web sessions out on reset; give it to the SessionAuthenticator too
+$sessionRevocations = new SessionRevocations($oneTime);
+
+(new AuthRoutes(
+    passwords: new PasswordResets($users, $oneTime, $notifier, 'https://app.example.com/reset?token={token}',
+        revoke: [$refreshTokens, $personalAccessTokens, $sessionRevocations]),
+    verification: new EmailVerification($users, $oneTime, $notifier, 'https://app.example.com/verify?token={token}'),
+    tokens: $pairs,
+    throttleStore: new RedisRateLimitStore($redis),
+))->register($app, '/auth');
+```
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `POST /auth/password/forgot` | `email` | `202`, the same for an unknown address |
+| `POST /auth/password/reset` | `token`, `password` | `204` or `422` |
+| `POST /auth/email/verify` | `token` | `204` or `422` |
+| `POST /auth/email/resend` | (authenticated) | `202` |
+| `POST /auth/token/refresh` | `refresh_token` | a token pair, or `401` |
+| `POST /auth/token/revoke` | `refresh_token` | `204` |
+
+- Reset and verification tokens are single-use, expire (one hour and one day by default) and replace the user's previous token.
+- A user receives at most one e-mail a minute. A throttled request answers the same and does the same database and hashing work, so its timing does not reveal whether the address exists.
+- Without a queue, the link is sent in the request through [Notifications](/packages/nimbus/notifications/). With `queue:` (a `JobDispatcher`), `POST /auth/password/forgot` only queues a `SendPasswordResetLink` job that carries the address: the job worker looks the user up, creates the token and sends the e-mail, so the token never enters a job payload and the request does no mail I/O. Register that job in the application's job codec. Pass `notification:` to customise the message.
+- The new password is stored with `Nimbus\Security\Hash` (at least `minimumPasswordLength` characters, 8 by default). A reset signs the user out everywhere through `revoke:` (refresh tokens, personal access tokens, `SessionRevocations`). A `PasswordResets` with neither `revoke:` nor `afterReset:` is refused; `revoke: []` opts out explicitly.
+
+:::note[Next Nimbus release]
+`POST /auth/token/refresh` will answer with `Cache-Control: no-store` and `Pragma: no-cache` itself. Nimbus 0.8.21, the version `pam init` installs today, does not send them yet.
+:::
+
+### Rate Limit per Client
+
+The routes of `AuthRoutes` (including the `social:` and `extensions:` ones) share one limit per client: one request per second, with a burst of `throttleBurst` (10). The key comes from `ClientIpResolver::rateLimitKey()`, never from a request header the client controls:
+
+- IPv4: the address itself.
+- IPv6: the address's /56 network (`2001:db8:ab:cd00::/56`). A single host often gets a whole /64, and a home or a small office a /56 or a /48; counting per address would give one client millions of keys.
+- IPv4 written as IPv6 (`::ffff:192.0.2.1`, or `64:ff9b::192.0.2.1` from a NAT64 or SIIT translator) counts as the IPv4 address.
+
+```php
+use Nimbus\Http\ClientIpResolver;
+
+(new AuthRoutes(
+    passwords: $passwords,
+    throttleStore: new RedisRateLimitStore($redis),
+    clientIp: new ClientIpResolver(trustedProxies: ['10.0.0.0/8'], ipv6Prefix: 64),
+))->register($app, '/auth');
+```
+
+- `ipv6Prefix` accepts 32 to 128. Use 64 when many users arrive through a mobile carrier that gives each device a /64, and 128 behind a NAT46 or SIIT translator with its own prefix, where each IPv6 address is one IPv4 client.
+- `trustedProxies` is only needed outside PAM. Under PAM, the runtime's own `trustedProxies` option already puts the client address in `REMOTE_ADDR`.
+- The default stores (PAM's shared table, and the process memory outside PAM) hold up to 65,536 buckets. When full, they drop idle buckets first, then the least recently used ones, so a new client always gets a bucket, and log a warning at most once a minute when they must drop buckets still in use: a sign that the store is too small for the traffic. `RedisRateLimitStore` has no such cap.
+
+The `web` template protects its own login, registration and reset forms with `RateLimitMiddleware(requestsPerSecond: 1, burst: 10)` in `routes.php`.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `401` on an `auth()` route | no session or a missing, expired or revoked token ([Unauthenticated](/problems/unauthenticated/)) |
+| `LogicException: Routes … require authentication, but no Nimbus\Auth\Authenticator is bound` at startup | bind an `Authenticator` in a provider before the application serves |
+| `Session login requires StartSessionMiddleware.` | `login()` ran without `SessionServiceProvider` registered |
+| `The token signing secret must contain at least 32 bytes.` | `HmacTokenCodec` got a short secret |
+| A refreshed session suddenly answers `401` | the same refresh token was used twice (reuse detection), or the family reached `familyLifetimeSeconds` |
+| `419` on the login form | the CSRF token is missing ([CSRF token mismatch](/problems/csrf-token-mismatch/)) |
+| `429` on the auth routes | the per-client limit ([Rate limited](/problems/rate-limited/)) |
