@@ -1,0 +1,240 @@
+---
+title: PAM 2.2.45
+description: Security release. libcurl from Ubuntu 7.81.0-1ubuntu1.33 completes the CVE-2026-8932 fix, the Composer preload and the CLI project lookup skip directories other users can write, and per-request PHP state is reset as under PHP-FPM.
+---
+
+PAM 2.2.45 (released 2026-12-28) is a security release; upgrade every
+installation. The x86_64 engine's libcurl is built from Ubuntu's
+`7.81.0-1ubuntu1.33` source package, which completes the fix for
+CVE-2026-8932. `pam <script>`, `pam start` and the CLI's project lookup no
+longer trust a Composer autoload or a project file in a directory that another
+user could have written, and the process state, PHP settings and shutdown
+functions a request changes go back to the worker's values when the request
+ends, as under PHP-FPM.
+
+There is no PAM 2.2.44 release. 2.2.44 was tagged, but its build stopped on the
+libcurl pin, so 2.2.45 is the first release with these changes. Install it from
+2.2.43 as usual.
+
+## Install
+
+```bash
+curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location \
+  --output pam-install.sh \
+  https://github.com/push-in/pam/releases/download/v2.2.45/install.sh
+sh pam-install.sh
+rm pam-install.sh
+
+pam --version   # pam 2.2.45
+pam doctor
+```
+
+An existing installation moves to this exact release with
+`pam self-update v2.2.45`, or to the newest one with `pam self-update`.
+
+## What to Check When You Upgrade
+
+- **The Composer autoload is preloaded only from directories that nobody but
+  you (or root) could have written.** `pam <script>` and `pam start` stop the
+  walk up from the script at a directory owned by another user, writable by
+  others (a sticky `/tmp` included) or writable by a group other than your own;
+  the `composer.json`, the `autoload.php` and the directories of its
+  `vendor-dir` follow the same rule. A project outside the rule is no longer
+  preloaded, and `pam` says why on stderr, for instance
+  `pam: not preloading the Composer autoload of /srv/app: /srv/app is owned by uid 1001, not by you or root (…)`.
+  This happens when a service user runs code another user deployed (`www-data`
+  running `deploy`'s checkout), when root runs a project on a volume owned by
+  the host user (`docker run -v $PWD:/app`), and when the project is writable
+  by a group the process is not in, or by everyone (`chmod 777`). A script that
+  relies on the preload, like the `pam init` templates, then fails with a class
+  not found.
+- **The CLI's project lookup follows the same rule.** Walking up from the
+  working directory (or the path given to `pam doctor`, `pam clean`), it stops
+  at the first such directory and ignores any `pam.json`, `pam-native.json`,
+  `artisan` or `composer.json` in or above it. The commands a `pam.json` or a
+  `vendor/composer/installed.json` registers are ignored when others could write
+  that file. A project outside the rule is no longer found, and `pam` says why
+  on stderr, for instance
+  `pam: ignoring /srv/app/pam.json: the project lookup stops at /srv/app, which is owned by uid 1001, not by you or root (fix the owner or permissions, or add it to PAM_TRUSTED_DIRS)`.
+- **How to fix either case:** give the project to the user that runs `pam` (or
+  to root), remove the extra write permission (`chmod o-w`), or list the
+  directory in the new `PAM_TRUSTED_DIRS` environment variable (absolute paths
+  separated by `:`, `*` for all, like git's `safe.directory`):
+  `docker run -e PAM_TRUSTED_DIRS=/app …`, or
+  `sudo -u www-data env PAM_TRUSTED_DIRS=/srv/app pam start …`. For the preload,
+  a script can also `require __DIR__.'/vendor/autoload.php'`, as with `php`.
+  `pam` reads `PAM_TRUSTED_DIRS` from its own environment only, never from the
+  project's `pam.json`, `.env` or `composer.json`.
+- **`register_shutdown_function()` in a request runs when that request ends**,
+  in order, and leaves the worker's list, as under PHP-FPM. Before, every such
+  function ran only when the worker exited, holding what it captured, and the
+  list grew by one entry per request (ADR 0050). A function the bootstrap
+  script registered still runs when the worker exits. Its output is dropped,
+  since the response is already sent, and an uncaught exception is logged
+  without stopping the next function.
+- **State a request changes no longer carries over to the next requests of the
+  worker.** PHP settings (`ini_set()`, `set_time_limit()`, `error_reporting()`,
+  `set_include_path()`), the time zone, locale and mbstring settings, the
+  `mt_srand()` and `srand()` seeds, the default stream and libxml contexts,
+  `putenv()` and `$_ENV`, the working directory, the `umask()`, the error and
+  exception handlers, `pcntl_signal()` handlers and a stream wrapper the worker
+  had before the request go back to the worker's values when the request ends.
+  What the bootstrap script set stays.
+- **The `web` starter defaults to English.** `pam init --template web` writes
+  `APP_LOCALE=en` in `.env.example` and uses `en` when `APP_LOCALE` is unset;
+  `APP_LOCALE=pt_BR` keeps Portuguese as the default.
+- **The Octane comparison changed.** `benchmarks/octane/run.sh` records each
+  server's CPU time per round, as cores in use and CPU microseconds per
+  request, and runs the dynamic scenarios a second time with every server on
+  one CPU. The exported CSV gains `server_cpuset`, `server_cores` and
+  `cpu_us_per_request`. The README's comparison with FrankenPHP and OpenSwoole
+  now comes from a run kept in `benchmarks/octane/results/published/`, with PHP
+  8.5.14 and the same OPcache and JIT settings in every runtime; the earlier
+  "11 of 12 scenarios" had no recorded result behind it.
+- **For contributors, the Octane bridge (`pushinbr/pam-octane`) is no longer
+  copied in `packages/octane`.** It is developed and released only in
+  [push-in/pam-octane](https://github.com/push-in/pam-octane). The PAM Octane
+  workflows, the release build and the Octane benchmarks test the release that
+  `scripts/pam-octane-checkout.sh` pins against the runtime of each commit. The
+  readiness suite moved to `benchmarks/octane-readiness/`.
+
+See [Upgrading to 2.2.45](/project/upgrade/#upgrading-to-2245-from-2243).
+
+## Security
+
+- **libcurl from Ubuntu's `7.81.0-1ubuntu1.33` source package** (was
+  `1ubuntu1.32`) in the x86_64 engine, published to jammy-security on
+  2026-12-28. It completes the fix for CVE-2026-8932: with `1ubuntu1.32`, a
+  transfer whose client certificate type, private key, key type, key password
+  or key blob differed from an earlier one could still reuse that transfer's
+  TLS connection, because the connection match did not compare those fields.
+  The `.debian.tar.xz` hash is the one in jammy-security's `Sources` index,
+  checked through its signed `InRelease`.
+- **Composer preload and project lookup trust.** Before, a `composer.json` and
+  a `vendor/autoload.php` planted in `/tmp` ran, with the victim's uid, before
+  any script under `/tmp` started with `pam`, and a `pam.json` (or a
+  `composer.json` plus an `installed.json`) planted in `/tmp` replaced
+  `pam doctor`, `pam test`, `pam lint` and the other overridable built-ins with
+  the attacker's script. See [What to Check](#what-to-check-when-you-upgrade).
+- **Per-request process state is reset**, as PHP-FPM resets it. A seed set with
+  `mt_srand()` or `srand()` made the next requests' `mt_rand()`, `rand()`,
+  `shuffle()`, `str_shuffle()` and `array_rand()` predictable, and a default
+  stream context with `verify_peer` disabled or a proxy applied to the next
+  requests' `file_get_contents()`. The state still belongs to the worker
+  process: a change applies to the requests running at the same time until the
+  last request that changed it ends.
+- **A built-in or earlier registered stream wrapper** (`phar://`, `http://`)
+  gets its wrapper back when a request that unregistered or replaced it ends,
+  so a request can no longer take one over for every later request of the
+  worker. A scheme a request registers stays.
+- **The response headers of a request's last outgoing HTTP call**
+  (`file_get_contents()`, `fopen()` or `get_headers()` on an `http://` URL) are
+  dropped when the request ends, as PHP-FPM drops them. Before,
+  `http_get_last_response_headers()` in the next request of the worker returned
+  them, `Set-Cookie` or tokens of an API response included.
+- **Multipart limits.** A file field whose name nests deeper than
+  `max_input_nesting_level` is dropped from `$_FILES` and the PSR-7 uploaded
+  files, as PHP does, and building them no longer costs memory and time that
+  grow with the square of the nesting. A buffered multipart body (PUT, PATCH,
+  HTTP/2) also skips files beyond `max_file_uploads` and stops after
+  `max_multipart_body_parts` parts, like a streamed POST.
+- **On macOS, the private runtime directory** behind the emulated abstract
+  sockets and eventfds is `pam-<uid>` in the per-user temporary directory, then
+  `$TMPDIR`, then `/tmp`. Another local user could create `/tmp/pam-<uid>`
+  before `pam start` and make every emulated abstract socket fail (worker
+  balancing, shared tables). Linux is unchanged.
+- **The Linux PHP bundle takes only unchanged files of installed Debian
+  packages.** The 2.2.29 linux-aarch64 runtime shipped a `libpcre2-8.so.0`
+  (PCRE2 10.47) that came from outside dpkg with no pinned hash. The release
+  build now checks libphp, every extension and their dependencies against
+  dpkg's package and MD5, and refuses any other file.
+- **Release attestations are requested only by jobs that build nothing.** The
+  Android runtime job and the publish job no longer get an OIDC token. `attest`
+  and the new `attest-assets` download the artifacts by ID, refuse any file
+  whose digest or name differs from the one the build job reported, and attest
+  only the files they checked. The publish job refuses an `install.sh` other
+  than the attested one.
+
+## New
+
+- **`PAM_TRUSTED_DIRS`** lists directories that the Composer preload and the
+  project lookup trust although others could write them.
+- **`pam start` with WebSocket handlers, more than one worker and no adapter**
+  logs one warning: events reach only the sockets of the worker that emits
+  them. The application sees the cluster size in `PAM_WORKER_COUNT`.
+- **PAM Native:** each Android PHP runtime ships a `THIRD-PARTY-NOTICES` file
+  per ABI with the license texts of what the app links from it, and PAM Native
+  copies it into the app's notices. The runtime bundle refuses a runtime
+  without it.
+- **The Android and iOS PHP runtime builders and the macOS embed SDK build
+  accept PHP 8.6 sources.** PHP 8.5 stays the only shipped series.
+
+## Fixes
+
+- **A request after a `multipart/form-data` upload** on the same keep-alive
+  connection is answered at once. When its head was shorter than the upload's,
+  it waited for the 10 s header read timeout, so the first request after every
+  form upload took 10 s.
+- **`Pam\WS\RedisStreamsAdapter` works with the official builds**, which do not
+  have the phpredis extension: it talks to Redis through `Pam\Redis\Client`.
+  Before, every worker died at boot, and WebSocket events sent with
+  `pam start --workers N` reached only the sockets of the sending worker.
+  `Pam\Redis\Client` also accepts `username:` (Redis 6 ACL) and `tls:`.
+- **`Pam\WS\NatsAdapter` no longer turns off the post-boot zygote** of
+  `pam start`; it closes its boot connection before the fork and each worker
+  subscribes on its own connection.
+- **A Leaf, CodeIgniter or Symfony project** that requires `pushinbr/pam-leaf`,
+  `pushinbr/pam-codeigniter` or `pushinbr/pam-symfony-runtime` is a PAM project
+  without a `pam.json`: its bridge's commands run and `pam doctor --fix` creates
+  the `pam.json`.
+- **A server started by a Composer script** (`pam composer run dev`) reports the
+  `embed` SAPI in its workers. Before, code that checks the SAPI, such as
+  Laravel's `runningInConsole()`, took its console path in web requests.
+- **`pam bin/console`** and other `symfony/runtime` front controllers run again;
+  they printed nothing and exited with 0.
+- **`pam vendor/bin/phpstan`, `pam vendor/bin/rector` and `pam lint`** work in a
+  project that also has a package the tool bundles: PAM no longer preloads the
+  project's Composer autoload before a script inside the project's `vendor-dir`
+  or before a phar.
+- **`pam` and `bin/php` accept `--php-ini`, `--no-php-ini` and
+  `--define=<name=value>`**, so Symfony Flex's `auto-scripts` no longer fail
+  with exit code 66.
+- **`Pam\Async\delay()`, the deadline of `Pam\Async\socketReady()` and the
+  timeout of `Pam\Process\Command::run()`** no longer end early when the request
+  ran PHP since it last resumed (pam 2.2.29 to 2.2.43). `delay()` with a timeout
+  past the `int` range no longer logs a warning or returns at once.
+- **No SIGSEGV at shutdown** when a shutdown function, a destructor or a
+  suspended request Fiber calls the runtime's `pam_native_*` functions.
+- **On a busy macOS machine, `pam start --workers N`** no longer fails now and
+  then with `PAM-E004` ("the PHP zygote has 2 threads").
+- **With no `error_reporting` in php.ini**, PAM sets PHP's default (`E_ALL`) as
+  the directive's value. The shipped 8.5 runtime reports the same errors as
+  before; on PHP 8.6 every warning and notice inside a request was silenced.
+- **`Pam\Observability\Logger`** is declared on first use, so
+  `pam vendor/bin/phpunit` and `PAM_EXEC_ISOLATED=1 pam exec` also get it.
+
+## Performance
+
+- **The HTTP/1 server parses request heads with fewer instructions**: header
+  values checked eight bytes at a time, line ends found with `memchr()` and
+  header names checked against a lookup table, each with the same answers for
+  every head. The status line, `content-length` and request ids are written
+  without `snprintf()`.
+- **The Android, iOS and tvOS PHP runtimes compile lexbor with its Unicode
+  encodings only**, so about 1 MB of tables for 36 legacy encodings no longer
+  reaches every app. Apps get it with runtime revision `8.5.14-r3`
+  (`runtime-ios-8.5.14-r3`); `8.4.29-r2` does not change.
+
+## Build
+
+- **Building the runtime from source** retries a refused connection to a
+  download host for up to five minutes, and OpenLDAP gets a fallback mirror.
+- **The Linux builds take timezonedb** (still 2026.6, the same sources) from
+  `php/pecl-datetime-timezonedb` at the commit of its release tag, pinned by
+  SHA-256, instead of from pecl.php.net.
+
+The embedded PHP is still 8.5.14.
+
+The complete list of changes is the
+[`2.2.45` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.45/CHANGELOG.md#2245---2026-12-28)
+and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.45).
