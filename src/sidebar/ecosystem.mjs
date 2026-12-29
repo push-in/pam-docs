@@ -101,6 +101,7 @@ export default [
           item('Notifications', 'packages/nimbus/notifications'),
           item('HTTP Client', 'packages/nimbus/http-client'),
           item('Authorization', 'packages/nimbus/authorization'),
+          item('Security', 'packages/nimbus/security'),
         ]),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),

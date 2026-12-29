@@ -1,0 +1,190 @@
+---
+title: Security
+description: Password hashing, encryption with APP_KEY, CSRF protection, CORS, browser security headers and request limits in Nimbus.
+examples:
+  template: web
+---
+
+Nimbus ships the building blocks a web application needs to store passwords, protect secrets and defend its forms and pages: `Nimbus\Security\Hash`, `Nimbus\Security\Crypt`, the CSRF check of the session middleware, `CorsMiddleware` and `SecurityHeadersMiddleware`. They come with `pushinbr/nimbus`, and the `web` template of `pam init` already turns the CSRF check and the security headers on.
+
+## Quick Start
+
+In a `web` application, a form posted without its CSRF token is refused with `419`, every page carries the security headers, and passwords and secrets go through `Hash` and `Crypt`. This test checks all three:
+
+```php title="tests/Feature/SecurityTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use Database\Factories\UserFactory;
+use Nimbus\Middleware\SecurityHeadersMiddleware;
+use Nimbus\Security\Crypt;
+use Nimbus\Security\DecryptException;
+use Nimbus\Security\Hash;
+use Nimbus\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+final class SecurityTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_a_form_without_the_csrf_token_is_refused_with_419(): void
+    {
+        UserFactory::new()->create(['email' => 'ana@example.com']);
+        $browser = $this->browser();
+        $browser->get('/login')->assertOk(); // starts the session and its CSRF token
+
+        $browser->postWithoutToken('/login', ['email' => 'ana@example.com', 'password' => 'password'])
+            ->assertStatus(419);
+        $browser->post('/login', ['email' => 'ana@example.com', 'password' => 'password'])
+            ->assertRedirect('/dashboard');
+    }
+
+    public function test_pages_carry_the_security_headers(): void
+    {
+        $this->get('/login')
+            ->assertOk()
+            ->assertHeader('content-security-policy', SecurityHeadersMiddleware::DEFAULT_CSP)
+            ->assertHeader('x-frame-options', 'DENY')
+            ->assertHeader('x-content-type-options', 'nosniff');
+    }
+
+    public function test_passwords_are_hashed_and_values_encrypted(): void
+    {
+        $hash = Hash::make('correct horse battery staple');
+        self::assertTrue(Hash::check('correct horse battery staple', $hash));
+        self::assertFalse(Hash::check('wrong', $hash));
+
+        $crypt = Crypt::fromEnvironment(); // APP_KEY, set in phpunit.xml for the tests
+        $payload = $crypt->encrypt('12345678900');
+        self::assertSame('12345678900', $crypt->decrypt($payload));
+
+        $this->expectException(DecryptException::class);
+        $crypt->decrypt(substr($payload, 0, -2) . 'AA'); // a changed payload never decrypts
+    }
+}
+```
+
+```bash test
+pam test --filter SecurityTest
+```
+
+## Password Hashing
+
+`Hash` uses Argon2id, or bcrypt when PHP was built without Argon2. Store only the hash, and compare with `check()`, never with `===`:
+
+```php
+use Nimbus\Http\HttpException;
+use Nimbus\Http\ProblemCode;
+use Nimbus\Security\Hash;
+
+$user->password = Hash::make($input->password);
+
+if (!Hash::check($input->password, $user->password)) {
+    throw new HttpException(401, ProblemCode::Unauthenticated, 'Invalid credentials.');
+}
+
+// after a successful login, when the algorithm or its cost changed
+if (Hash::needsRehash($user->password)) {
+    $user->password = Hash::make($input->password);
+}
+```
+
+The template's `App\Auth\Users` and the password reset already do this. The password parameters are marked `#[\SensitiveParameter]`, so they never show up in a stack trace.
+
+## Encryption
+
+`Crypt` encrypts with libsodium's secretbox, an authenticated cipher: a changed or truncated payload throws `DecryptException` instead of decrypting to garbage.
+
+```php
+use Nimbus\Security\Crypt;
+
+$crypt = Crypt::fromEnvironment();      // APP_KEY=base64:<32 random bytes>
+$payload = $crypt->encrypt('12345678900');
+$document = $crypt->decrypt($payload);  // DecryptException if the payload was changed
+```
+
+- `APP_KEY` must be `base64:` followed by exactly 32 random bytes. A shorter or malformed key is refused with an error that says how to generate one. `pam init` and `pam deploy:remote --init` create it. To make one yourself, call `Crypt::generateKey()`, or run `echo "base64:$(head -c 32 /dev/urandom | base64)"`.
+- Keep `APP_KEY` in the environment or `.env`, which is never committed. Never put it in code.
+- **Rotating the key:** move the old key to `APP_PREVIOUS_KEYS` (comma-separated `base64:` keys) and set a new `APP_KEY`. New payloads use the new key, and `decrypt()` still accepts the old ones.
+- The same key derives the keys of [signed URLs](/packages/nimbus/storage/) and of encrypted cookies ([Session & Cookies](/packages/nimbus/session/)), so rotating it also rotates those.
+
+## CSRF Protection
+
+`SessionServiceProvider` registers two middleware for every route: `StartSessionMiddleware`, then `VerifyCsrfTokenMiddleware`. A `POST`, `PUT`, `PATCH` or `DELETE` request must carry the session's token, either in the `_token` form field or in an `X-CSRF-TOKEN` or `X-XSRF-TOKEN` header. Otherwise the answer is `419` ([CSRF token mismatch](/problems/csrf-token-mismatch/)). `GET`, `HEAD` and `OPTIONS` pass without a check.
+
+In views, `@csrf` writes the hidden field, and `csrf_token()` returns the token:
+
+```html
+<form method="post" action="/profile">
+    @csrf
+    <!-- fields -->
+</form>
+```
+
+- **JavaScript clients.** After each response, the token is also sent in an `XSRF-TOKEN` cookie that scripts can read. Send it back in the `X-XSRF-TOKEN` header.
+- **Bearer tokens.** A request with `Authorization: Bearer …` skips the check, because a bearer token is not an ambient credential that a browser sends by itself. A request that skipped the check this way can only be authenticated by its token: the session authenticator ignores its session cookie, which a cross-site request would carry.
+- **Exceptions.** Paths that receive posts from other sites (payment webhooks) go in `csrfExcept` of the `SessionServiceProvider`: `/webhooks/*` matches everything below `/webhooks/`, and `/webhooks*` also matches `/webhooks` itself. Authenticate those requests in another way, for example with a signature.
+
+## CORS
+
+`CorsMiddleware` answers preflight requests and adds the CORS headers for the origins you list:
+
+```php
+use Nimbus\Middleware\CorsMiddleware;
+
+$app->middleware(new CorsMiddleware(
+    origins: ['https://app.example.com'],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    headers: ['content-type', 'authorization'],
+    credentials: false,
+    maxAge: 600,
+));
+```
+
+The list of origins cannot be empty. `*` allows any origin, but not together with `credentials: true`: the constructor refuses that combination, because it would let any site read authenticated responses. List the exact origins of your front ends.
+
+## Security Headers
+
+`SecurityHeadersMiddleware` sets conservative browser headers on every response: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` and `Permissions-Policy: camera=(), microphone=(), geolocation=()`. On HTTPS it also sets `Strict-Transport-Security: max-age=31536000; includeSubDomains`; pass `hsts: false` to leave that header out. Behind a proxy that terminates TLS, pass the proxy addresses in `trustedProxies`: `X-Forwarded-Proto: https` then counts when it comes from them. `trustForwardedProto: true` trusts that header from any client, so use it only when nothing but your proxy can reach the application.
+
+A `Content-Security-Policy` is only sent when you give one. `DEFAULT_CSP` allows scripts, styles and form targets from the application's own origin only, and blocks frames and plugins. The `web` template registers it in `bootstrap/app.php`:
+
+```php
+use Nimbus\Middleware\SecurityHeadersMiddleware;
+
+$app->middleware(new SecurityHeadersMiddleware(contentSecurityPolicy: SecurityHeadersMiddleware::DEFAULT_CSP));
+```
+
+With this policy, inline `<script>` and `<style>` elements and `style=` or `on*=` attributes in views do not run. Serve CSS and JavaScript as files from the application, as the template does with `resources/css/app.css` at `/app.css`. A route that sets its own `content-security-policy` header keeps it.
+
+## Limits and Deadlines
+
+- **Request body:** the `maxBodyBytes` option of PAM's `listen()` (2 MiB by default). A larger body is refused before the application runs.
+- **Deadline:** `DeadlineMiddleware` gives each request a `Nimbus\Runtime\Deadline`. When the handler returns after the deadline, or code calls `throwIfExpired()` on it, the answer is `504` ([Timeout](/problems/timeout/)). The check is cooperative: it never interrupts code that is running.
+- **Rate limits:** `RateLimitMiddleware` and the throttles of the auth routes ([Redis](/packages/nimbus/redis/) for a store shared between servers). The `web` template limits login, registration and password reset to 10 attempts per client, then one per second.
+- **Bounded memory:** the in-memory stores (rate limit buckets, idempotency records, token revocations, cache) have a maximum size, so one client cannot grow a worker's memory without limit.
+
+## Production Checklist
+
+- `PAM_ENV=production`: the template then stops recompiling views and the Arcano schema on each request. An unhandled exception answers a generic `500` ([Internal error](/problems/internal-error/)) in every environment, without its message or stack trace, which go to the log only.
+- `APP_KEY` from a secret store, never from the repository. `APP_PREVIOUS_KEYS` only while you rotate.
+- Session cookies stay `Secure` (the template only turns that off with `SESSION_SECURE_COOKIE=false`, for local HTTP), `HttpOnly` and `SameSite=Lax`, as `SessionConfig` sets them.
+- `SecurityHeadersMiddleware` with a CSP, and HTTPS in front of the application.
+
+## Reporting a Vulnerability
+
+Report security issues through GitHub private vulnerability reporting on the `push-in/pam` repository, never in a public issue.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `419` on a form | the form has no `@csrf`, the session expired, or the page was cached with an old token ([CSRF token mismatch](/problems/csrf-token-mismatch/)) |
+| `419` from a JavaScript client | the request does not send the `XSRF-TOKEN` cookie value back in `X-XSRF-TOKEN` |
+| `APP_KEY must be set as base64:<32 random bytes>` | `APP_KEY` is missing, has no `base64:` prefix, or decodes to fewer than 32 bytes |
+| `DecryptException` after a deploy | `APP_KEY` changed: put the old key in `APP_PREVIOUS_KEYS` |
+| Inline scripts or styles do nothing | `DEFAULT_CSP` blocks them: serve them as files from the application |
+| `CORS with credentials needs explicit origins` | `credentials: true` together with `*` in `origins` |
