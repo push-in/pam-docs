@@ -48,14 +48,12 @@ export default defineConfig({
       // /llms.txt (llmstxt.org) with the page index, plus the docs as plain text for code agents.
       plugins: [starlightSidebarTopics(topics, topicOptions), starlightLlmsTxt(llmsTxtOptions(site, basePath))],
       head: [
-        // Google Analytics 4 (property "PAM (pamphp.com)"); only loaded on the production host.
+        // Google Analytics 4 (property "PAM (pamphp.com)"), only on the production host. The page
+        // view is queued at once; gtag.js (187 KB, about 90 ms of main-thread work) loads at the
+        // first interaction or 5 s after the load event, so it stays out of the page's startup.
         {
           tag: 'script',
-          attrs: { async: true, src: 'https://www.googletagmanager.com/gtag/js?id=G-LSZZ5QHE9X' },
-        },
-        {
-          tag: 'script',
-          content: "if (location.hostname === 'pamphp.com') { window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', 'G-LSZZ5QHE9X'); }",
+          content: "if (location.hostname === 'pamphp.com') { window.dataLayer = window.dataLayer || []; function gtag(){dataLayer.push(arguments);} gtag('js', new Date()); gtag('config', 'G-LSZZ5QHE9X'); let loaded = false; const load = () => { if (loaded) return; loaded = true; const script = document.createElement('script'); script.async = true; script.src = 'https://www.googletagmanager.com/gtag/js?id=G-LSZZ5QHE9X'; document.head.append(script); }; for (const event of ['pointerdown', 'keydown', 'scroll', 'touchstart']) addEventListener(event, load, { once: true, passive: true }); addEventListener('load', () => setTimeout(load, 5000), { once: true }); }",
         },
         { tag: 'link', attrs: { rel: 'icon', href: asset('favicon.ico'), sizes: '32x32' } },
         { tag: 'link', attrs: { rel: 'apple-touch-icon', href: asset('apple-touch-icon.png') } },
