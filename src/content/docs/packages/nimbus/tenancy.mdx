@@ -1,0 +1,359 @@
+---
+title: Multi-Tenancy
+description: Resolve the tenant of each request and keep Arcano queries and writes inside it with pushinbr/nimbus-tenancy.
+---
+
+`pushinbr/nimbus-tenancy` finds the tenant (a customer, a company, a store) of each request and keeps it in the request scope. With Arcano, `ArcanoTenancy::protect()` limits every query and write of an entity to the current tenant, and refuses them when there is no tenant. Up to Nimbus 0.7 this code was part of `pushinbr/nimbus`; the namespaces did not change.
+
+## Installation
+
+```bash test
+pam composer require pushinbr/nimbus-tenancy
+```
+
+The package has no service provider: you register its middleware and protect your entities in `bootstrap/app.php`.
+
+## Quick Start
+
+This guide keeps the orders of each company apart, with the company picked by subdomain (`acme.app.example.com`). Create the directories:
+
+```bash test
+mkdir -p app/Models app/Tenancy database/migrations storage
+```
+
+The tenant implements `Nimbus\Tenancy\Tenant`, whose `identifier()` must be stable and never reused, like a primary key:
+
+```php title="app/Models/Company.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+use Nimbus\Tenancy\Tenant;
+
+#[Entity(role: 'company', table: 'companies')]
+class Company implements Tenant
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(63)')]
+    public string $subdomain = '';
+
+    public function identifier(): string
+    {
+        return (string) $this->id;
+    }
+}
+```
+
+An entity that belongs to a tenant has a column with the tenant's identifier:
+
+```php title="app/Models/Order.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'order', table: 'orders')]
+class Order
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(36)', name: 'tenant_id', nullable: true)]
+    public ?string $tenantId = null; // stamped by the tenant protection
+
+    #[Column(type: 'string(120)')]
+    public string $item = '';
+}
+```
+
+```php title="database/migrations/20261229.000000_0_create_companies_and_orders.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Migration;
+
+use Arcano\Migrations\Migration;
+
+class CreateCompaniesAndOrders extends Migration
+{
+    protected const DATABASE = 'default';
+
+    public function up(): void
+    {
+        $this->table('companies')
+            ->addColumn('id', 'primary')
+            ->addColumn('subdomain', 'string', ['nullable' => false, 'size' => 63])
+            ->addIndex(['subdomain'], ['unique' => true])
+            ->create();
+        $this->table('orders')
+            ->addColumn('id', 'primary')
+            ->addColumn('tenant_id', 'string', ['nullable' => true, 'size' => 36])
+            ->addColumn('item', 'string', ['nullable' => false, 'size' => 120])
+            ->addIndex(['tenant_id'])
+            ->create();
+    }
+
+    public function down(): void
+    {
+        $this->table('orders')->drop();
+        $this->table('companies')->drop();
+    }
+}
+```
+
+A resolver implements `Nimbus\Tenancy\TenantResolver`: it finds the tenant of a request, or returns `null`. This one takes the label left of one base domain and never guesses from another host:
+
+```php title="app/Tenancy/SubdomainResolver.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Tenancy;
+
+use App\Models\Company;
+use Nimbus\Container\Container;
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Tenancy\Tenant;
+use Nimbus\Tenancy\TenantResolver;
+use Pam\Http\Request;
+
+final readonly class SubdomainResolver implements TenantResolver
+{
+    public function __construct(private Container $container, private string $baseDomain) {}
+
+    public function resolve(Request $request): ?Tenant
+    {
+        $host = strtolower((string) preg_replace('/:\d+$/', '', (string) $request->getHeader('host')));
+        $suffix = '.' . $this->baseDomain;
+        if (!str_ends_with($host, $suffix)) {
+            return null; // another domain, or the base domain itself
+        }
+        $label = substr($host, 0, -strlen($suffix));
+        if (preg_match('/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/D', $label) !== 1) {
+            return null; // one DNS label only: a.b.app.example.com has no tenant
+        }
+
+        return $this->container->get(ArcanoManager::class)
+            ->select('company')->where('subdomain', $label)->fetchOne();
+    }
+}
+```
+
+Register the database, protect the `order` role, and give the tenant middleware a name that the tenant's routes use:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use App\Tenancy\SubdomainResolver;
+use Nimbus\App;
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Database\ArcanoSchemaCompiler;
+use Nimbus\Database\ArcanoServiceProvider;
+use Nimbus\Database\DatabaseConfig;
+use Nimbus\Middleware\ResolveTenantMiddleware;
+use Nimbus\Tenancy\ArcanoTenancy;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ArcanoServiceProvider(
+    new DatabaseConfig('default', ['default' => [
+        'driver' => 'sqlite',
+        'database' => $root . '/storage/database.sqlite',
+    ]]),
+    new ArcanoSchemaCompiler($root . '/app/Models', $root . '/storage/cache/arcano-schema.php'),
+    migrations: $root . '/database/migrations',
+));
+
+$container = $app->container();
+ArcanoTenancy::protect($container->get(ArcanoManager::class), 'order'); // the tenant_id column
+$app->aliasMiddleware('tenant', static fn ($container): ResolveTenantMiddleware => new ResolveTenantMiddleware(
+    new SubdomainResolver($container, 'app.example.com'),
+    $container,
+));
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+```bash test
+pam bin/nimbus migrate
+```
+
+The routes of the `tenant` group never mention the tenant, and still only see its orders. Routes outside the group, such as the template's `api/ping`, keep working without a tenant:
+
+```php title="routes.php" test append=routes.php
+use App\Models\Order;
+use Nimbus\Database\ArcanoManager;
+use Nimbus\RouteRegistrar;
+use Nimbus\Tenancy\Tenant;
+use Pam\Http\Request;
+
+$router->middleware('tenant')->group(static function (RouteRegistrar $router): void {
+    $router->get('api/orders', static fn (ArcanoManager $arcano, Tenant $tenant): array => [
+        'tenant' => $tenant->identifier(),
+        'orders' => array_map(static fn (Order $order): string => $order->item, $arcano->select('order')->fetchAll()),
+    ]);
+
+    $router->post('api/orders', static function (Request $request, ArcanoManager $arcano): array {
+        $order = new Order();
+        $order->item = (string) ($request->json()['item'] ?? '');
+        $arcano->entityManager()->persist($order)->run();
+
+        return ['id' => $order->id, 'tenant' => $order->tenantId];
+    });
+});
+```
+
+This test creates two companies and checks that neither sees the other's orders:
+
+```php title="tests/TenancyTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use App\Models\Company;
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Testing\RefreshDatabase;
+
+final class TenancyTest extends TestCase
+{
+    use RefreshDatabase; // migrates, and rolls each test back
+
+    public function test_each_company_sees_only_its_orders(): void
+    {
+        $arcano = $this->application()->container()->get(ArcanoManager::class);
+        foreach (['acme', 'globex'] as $subdomain) {
+            $company = new Company();
+            $company->subdomain = $subdomain;
+            $arcano->entityManager()->persist($company)->run();
+        }
+
+        $this->withHeader('host', 'acme.app.example.com')->postJson('/api/orders', ['item' => 'Anvil'])->assertOk();
+        $this->withHeader('host', 'globex.app.example.com')->postJson('/api/orders', ['item' => 'Gizmo'])->assertOk();
+
+        $this->withHeader('host', 'acme.app.example.com')->getJson('/api/orders')
+            ->assertOk()->assertJsonPath('orders', ['Anvil']);
+        $this->withHeader('host', 'globex.app.example.com')->getJson('/api/orders')
+            ->assertOk()->assertJsonPath('orders', ['Gizmo']);
+
+        // No company behind the host: 404, before any query.
+        $this->withHeader('host', 'initech.app.example.com')->getJson('/api/orders')->assertNotFound();
+        $this->withHeader('host', 'acme.app.example.com.evil.test')->getJson('/api/orders')->assertNotFound();
+
+        // Outside a request there is no tenant, so a protected query throws.
+        $this->expectException(\LogicException::class);
+        $arcano->select('order')->fetchAll();
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+## Resolving the Tenant
+
+`Nimbus\Middleware\ResolveTenantMiddleware` calls the resolver and registers the tenant in the request scope, as `Tenant` and as `TenantContext`. Without a tenant it answers `404` as `application/problem+json` (`Tenant was not found.`). With `required: false` the request goes on without one, which suits public routes such as signup and login:
+
+```php
+use Nimbus\Middleware\ResolveTenantMiddleware;
+
+$public = $app->prefix('api/public')
+    ->middleware(new ResolveTenantMiddleware($resolver, $container, required: false));
+$public->post('signup', [SignupController::class, 'store']);
+```
+
+A global middleware (`$app->middleware()`) runs on every route, health checks and login included; to mix routes with and without a required tenant, register it per group, as the quick start does with a middleware alias. Handlers receive the tenant as a parameter, `Tenant $tenant`, or `?Tenant $tenant = null` on a route where it is optional.
+
+The tenant lives only in the request scope: two concurrent requests of different tenants in the same PAM worker never see each other's tenant, and nothing is left for the next request.
+
+**A subdomain identifies the tenant; it does not authorize the user.** The client sends whatever `Host` it wants, so with its session cookie or token a user of `acme` can ask for `globex.app.example.com`. When a user can belong to more than one tenant, check on authenticated routes that the signed-in user is a member of the resolved tenant, or resolve the tenant from the user instead. Never take the tenant from a header such as `X-Tenant` without that membership check. Behind a proxy, the host is the `Host` header PAM hands to the request: have the proxy pass the client's host, and only accept your own domains, as the resolver above does.
+
+## Protecting Arcano Entities
+
+`ArcanoTenancy::protect($arcano, $role, $column = 'tenant_id')` marks a role as belonging to a tenant. For each protected role:
+
+- every query (`select()`, `repository()` and the relations that load the role) gets `WHERE <column> = <tenant identifier>`;
+- a new entity gets the current tenant in that column when it is saved, and saving it with another tenant is refused;
+- updates and deletes only reach entities of the current tenant, carry the tenant column in their `WHERE`, and refuse to move the entity to another tenant;
+- reads and writes without an active `TenantContext` throw `LogicException`, instead of returning the data of every tenant.
+
+The column must exist in the table, and the entity must map it. The property may have another name (`#[Column(name: 'tenant_id')] public ?string $tenantId`): `protect()` accepts the column name or the property name, and a column the role does not map fails on the first write. A role with its own mapper must extend `Nimbus\Database\ArcanoTenantMapper`. `protect()` needs the `ArcanoManager` that `ArcanoServiceProvider` builds, with the application container. Do not protect the tenant's own role (`company` above): the resolver queries it before there is a tenant.
+
+Use `pushinbr/nimbus-tenancy` 0.8.1 or later, which requires `pushinbr/nimbus` 0.8.2: before them, `select()` did not apply the tenant scope and updates did not check the tenant.
+
+:::danger[What the protection does not cover]
+- **A scope given to a query replaces the tenant scope.** With Arcano 0.2.15 and older, a query has one scope, so `select()->scope(new SoftDeleteScope())`, `select()->scope()` and the `scope` option of `load()` (`load('order', ['scope' => false])`) on a protected role read the rows of every tenant. Add filters with `where()`, which keeps the tenant scope.
+- **Hand-written SQL** (`$arcano->database()`, `query()`, `insert()`, the database query builder) is outside the protection: add `WHERE tenant_id = ?` yourself.
+- **The `exists` and `unique` validation rules** count rows in the table without the tenant scope: `exists:orders,id` accepts an order of another tenant. Put the tenant column in the rule, `Rule::exists('orders', 'id')->where('tenant_id', $tenant->identifier())`, or load the entity through the repository, which applies the scope and returns `null` for another tenant's row.
+:::
+
+## Jobs and Commands
+
+Outside a request (a queued job, a command, `tinker`) there is no `TenantContext`, so protected roles throw. A job of a tenant carries the tenant's identifier in its payload, loads the tenant and runs its work inside a container scope of that tenant. Empty Arcano's identity map when the scope opens and when it ends: a worker that runs jobs of several tenants otherwise keeps the entities of one tenant's job in the map, and a lazy relation of the next tenant's job resolves to them without the tenant condition.
+
+```php
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Tenancy\Tenant;
+use Nimbus\Tenancy\TenantContext;
+
+$company = $arcano->select('company')->wherePK($this->companyId)->fetchOne();
+$container = $arcano->container();
+
+$container->beginScope([Tenant::class => $company, TenantContext::class => new TenantContext($company)]);
+try {
+    $arcano->orm()->getHeap()->clean();
+    // ... queries and writes limited to the company
+} finally {
+    $container->endScope();
+    $arcano->orm()->getHeap()->clean();
+}
+```
+
+`beginScope()` throws `LogicException` when a scope is already active, as inside a request. With `pushinbr/nimbus` 0.8.21, the tick of the task workers (`pam start --task-workers`) runs inside a request scope, so run tenant jobs with `$app->background()->run()` in a separate process (see [Queues & Scheduling](/packages/nimbus/queues/)).
+
+:::note[Next Nimbus release]
+Merged and not yet on Packagist (`pushinbr/nimbus-tenancy` 0.8.3 with `pushinbr/nimbus` 0.8.22):
+
+- ready resolvers over a `TenantRepository`: `SubdomainTenantResolver`, `HeaderTenantResolver` (which cannot be built without a membership check), `PrincipalTenantResolver`, `MemberTenantResolver` and `ChainTenantResolver`;
+- `ArcanoTenancy::run($arcano, $tenant, $work)`, the scope-and-identity-map pattern above in one call, which also works on the task workers;
+- tenant-aware jobs (`TenantJobDispatcher`, `TenantJob`, `TenantJobHandler`) that run a job dispatched in a request inside that request's tenant;
+- `TenantCache`, a cache repository whose keys, tags, locks and counters are namespaced by the current tenant.
+:::
+
+## Testing
+
+In a feature test, send what the resolver reads, as the quick start does with the `host` header:
+
+```php
+$this->withHeader('host', 'acme.app.example.com')->getJson('/api/orders')->assertOk();
+```
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `404` `Tenant was not found.` | the resolver returned `null`: unknown subdomain, a host outside the base domain, or the middleware is `required` on a public route |
+| `A tenant-protected Arcano operation requires an active TenantContext.` | a protected role was used outside a request or outside a tenant scope, or on a route without the middleware |
+| `A tenant-protected entity of another tenant cannot be changed or deleted.` | the entity was loaded under another tenant (or without one) and saved under this one |
+| `A tenant-protected entity cannot be moved to another tenant.` | the code changed the tenant column of a loaded entity |
+| `The tenant column tenant_id is not a column of order.` | the entity does not map the tenant column; give `protect()` the right column or property |
+| `A Nimbus container scope is already active.` | `beginScope()` inside a request, or inside a task-worker tick before `pushinbr/nimbus` 0.8.22 |
+| Another tenant's rows in a query | the query passed its own scope, used hand-written SQL, or validated with `exists`/`unique` without the tenant column (see "What the protection does not cover") |

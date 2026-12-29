@@ -138,11 +138,14 @@ namespace Tests;
 use App\Models\Invoice;
 use Nimbus\Audit\AuditLog;
 use Nimbus\Database\ArcanoManager;
+use Nimbus\Testing\RefreshDatabase;
 
 use function Nimbus\Audit\activity;
 
 final class AuditTest extends TestCase
 {
+    use RefreshDatabase; // migrates, and rolls each test back
+
     public function test_invoice_changes_are_recorded(): void
     {
         $container = $this->application()->container();
