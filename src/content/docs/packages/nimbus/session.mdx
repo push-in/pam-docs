@@ -1,0 +1,235 @@
+---
+title: Session & Cookies
+description: Add server-side sessions, flash data, encrypted cookies and CSRF protection to a Nimbus application with SessionServiceProvider, on file, Redis or database stores.
+---
+
+JSON APIs authenticated with tokens do not need anything on this page. Sessions are for server-rendered pages and for browser clients that keep a cookie. The `web` template (`pam init my-site --template web`) already ships with sessions, CSRF protection, login and views; this page shows how the pieces work and how to add them to an API project.
+
+## Installation
+
+Sessions, cookies and CSRF are part of `pushinbr/nimbus`. Encrypted cookies need an `APP_KEY` in the environment (`base64:` followed by 32 random bytes):
+
+```bash
+echo "APP_KEY=base64:$(head -c 32 /dev/urandom | base64)" >> .env
+```
+
+The `web` template writes this line for you. An API project does not load `.env` by itself: export the variable in your shell or process manager.
+
+## Quick Start
+
+Register the provider in `bootstrap/app.php`:
+
+```php title="bootstrap/app.php"
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Http\CookieCodec;
+use Nimbus\Session\FileSessionStore;
+use Nimbus\Session\SessionConfig;
+use Nimbus\Session\SessionServiceProvider;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new SessionServiceProvider(
+    new FileSessionStore($root . '/storage/sessions'),
+    new SessionConfig(secure: getenv('SESSION_SECURE_COOKIE') !== 'false'),
+    cookies: CookieCodec::fromEnvironment(), // encrypts every cookie with APP_KEY
+));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+Then ask for `Nimbus\Session\Session` in a handler:
+
+```php title="routes.php"
+use Nimbus\Session\Session;
+use Pam\Http\Response;
+
+$router->get('api/visits', static function (Session $session, Response $response): Response {
+    $visits = $session->get('visits', 0) + 1;
+    $session->put('visits', $visits);
+
+    return $response->json(['visits' => $visits, 'csrf' => $session->token()]);
+});
+
+$router->post('api/cart', static function (Session $session, Response $response): Response {
+    $session->put('cart', [...$session->get('cart', []), 42]);
+    $session->flash('status', 'Item added.');
+
+    return $response->json(['cart' => $session->get('cart')]);
+});
+```
+
+```bash
+SESSION_SECURE_COOKIE=false pam start index.php
+
+curl -c jar -b jar http://127.0.0.1:3000/api/visits
+# {"visits":1,"csrf":"21a87a212e860714f432a3e33d9978d06c6751c1"}
+curl -c jar -b jar -X POST http://127.0.0.1:3000/api/cart
+# 419: the CSRF token is missing
+curl -c jar -b jar -X POST -H 'X-CSRF-TOKEN: 21a87a212e860714f432a3e33d9978d06c6751c1' http://127.0.0.1:3000/api/cart
+# {"cart":[42]}
+```
+
+`SESSION_SECURE_COOKIE=false` only matters on plain `http://` during development: the session cookie is `Secure` by default, and browsers drop `Secure` cookies on insecure origins other than `localhost`.
+
+## What the Provider Adds
+
+`SessionServiceProvider` binds the store and the configuration, then adds these global middleware in this order:
+
+1. method override (`_method` field or `X-HTTP-Method-Override` header), so HTML forms can send `PUT` and `DELETE`;
+2. encrypted cookies, when `cookies:` is given;
+3. the session;
+4. the CSRF check.
+
+Pass `middleware: false` to bind everything without adding the middleware, and attach them yourself (for example, only to a group of web routes). `csrfExcept: ['/webhooks/*']` skips the CSRF check for paths under a prefix.
+
+`SessionConfig` options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `cookie` | `nimbus_session` | Name of the session cookie. |
+| `lifetime` | `7200` | Seconds a session lives without activity. |
+| `expireOnClose` | `false` | Session cookie without `Max-Age`, deleted when the browser closes. |
+| `path`, `domain` | `/`, none | Cookie scope. |
+| `secure` | `true` | `Secure` cookie attribute. |
+| `sameSite` | `Lax` | `SameSite` attribute. |
+| `lottery` | `[2, 100]` | Chance that a request deletes expired sessions from the store. |
+
+A session is written, and its cookie sent, only when it already existed or the request changed it. A request that never touches the session costs nothing and gets no cookie. Session data is stored as JSON, never with `unserialize()`.
+
+## Stores
+
+| Store | Use it for |
+| --- | --- |
+| `Nimbus\Session\FileSessionStore($directory)` | one server; files are created with mode `0600` in a `0700` directory |
+| `Nimbus\Redis\RedisSessionStore($redis)` | several workers or servers ([Redis](/packages/nimbus/redis/)) |
+| `Nimbus\Session\DatabaseSessionStore($databases)` | a `sessions` table, created by `Nimbus\Session\SessionTablesMigration` |
+| `Nimbus\Session\MemorySessionStore` | tests; it belongs to one worker |
+
+All of them implement `Nimbus\Session\SessionStore` (`read`, `write`, `destroy`, `gc`).
+
+## Using the Session
+
+| Method | Behavior |
+| --- | --- |
+| `get($key, $default = null)`, `has($key)`, `all()` | Read. |
+| `put($key, $value)`, `put([...])` | Write one key or several. |
+| `forget(...$keys)`, `pull($key, $default = null)`, `flush()` | Remove keys; `pull()` reads first. |
+| `flash($key, $value = true)` | Value available in the next request only. |
+| `now($key, $value)` | Flash value for the current request only. |
+| `reflash(...$keys)` | Keep flash data one more request. |
+| `flashInput($input)`, `old($key = null, $default = null)` | The previous form input. |
+| `flashErrors($errors)`, `errors()` | Validation errors, as an `ErrorBag` (`has`, `first`, `get`, `all`, `any`). |
+| `token()`, `regenerateToken()` | The CSRF token. |
+| `regenerate()` | New session ID with the same data. Call it after a login. |
+| `invalidate()` | Empty session with a new ID. Call it on logout. |
+
+A `ValidationException` thrown during a request that does not ask for JSON becomes a redirect back with the errors and the old input in the session, so a view can show them with `@error` and `old()`. The flashed input never carries credential-like fields (`password`, `token`, `secret`, `api_key`, `_token` and similar names, at any depth), because the session keeps flash data in clear text.
+
+For a page login, `Nimbus\Auth\SessionAuthenticator` stores the user in the session: `login($user)` regenerates the session ID, `logout()` invalidates the session. The `web` template shows the full wiring in `app/Providers/AppServiceProvider.php`.
+
+## Redirects
+
+```php
+use Nimbus\Http\Redirect;
+
+return Redirect::to('/dashboard');
+return Redirect::back($request, fallback: '/');
+```
+
+`Redirect::back()` follows the `Referer` only when it has the same host as the request. Any other referer, or a path such as `//evil.test`, goes to the fallback, so the redirect cannot send users off the site.
+
+## Cookies
+
+With `cookies:` set, inject `RequestCookies` to read and `CookieJar` to write:
+
+```php
+use Nimbus\Http\CookieJar;
+use Nimbus\Http\RequestCookies;
+use Pam\Http\Response;
+
+$router->get('api/theme', static function (RequestCookies $cookies, CookieJar $jar, Response $response): Response {
+    $theme = $cookies->get('theme', 'light');
+    $jar->make('theme', 'dark', maxAge: 31_536_000);
+
+    return $response->json(['theme' => $theme]);
+});
+```
+
+- Cookies are `Secure`, `HttpOnly` and `SameSite=Lax` by default. `$jar->queue(new Cookie(...))` sets other attributes; `$jar->forget('legacy')` deletes one.
+- `CookieCodec` encrypts each value with a key derived from `APP_KEY` and binds it to the cookie name. A cookie that does not decrypt (written by someone else, or moved to another name) is dropped, so `$cookies->get()` returns the default.
+- Keys listed in `APP_PREVIOUS_KEYS` still decrypt, so `APP_KEY` can be rotated without logging everyone out.
+- The session cookie and `XSRF-TOKEN` are not encrypted: the session ID is random, and JavaScript must be able to read the XSRF token.
+
+## CSRF Protection
+
+`VerifyCsrfTokenMiddleware` answers `419` (`CsrfTokenMismatch`) when a state-changing request does not carry the session token. It accepts:
+
+- the `_token` form field;
+- the `X-CSRF-TOKEN` header;
+- the `X-XSRF-TOKEN` header, with the value of the `XSRF-TOKEN` cookie it sends to JavaScript clients (Axios does this by itself).
+
+`GET`, `HEAD` and `OPTIONS` pass, and so do requests with a bearer token in `Authorization` (they are authenticated by the token, not by an ambient cookie), and paths in `csrfExcept`. In a form, Blade-style views use `@csrf`, and `csrf_token()` returns the token anywhere.
+
+```blade
+<form method="POST" action="/products">
+    @csrf
+    @method('PUT')
+    ...
+</form>
+```
+
+## Testing
+
+Use the memory store in tests, and set `APP_KEY` in `phpunit.xml` when the provider encrypts cookies:
+
+```xml title="phpunit.xml"
+<php>
+    <env name="SESSION_DRIVER" value="memory" force="true"/>
+    <env name="APP_KEY" value="base64:dGVzdC1rZXktdGVzdC1rZXktdGVzdC1rZXktdGVzdDE=" force="true"/>
+</php>
+```
+
+```php title="bootstrap/app.php"
+$sessions = getenv('SESSION_DRIVER') === 'memory'
+    ? new MemorySessionStore()
+    : new FileSessionStore($root . '/storage/sessions');
+```
+
+`withCookiesFrom()` carries the cookies of one response into the next request:
+
+```php title="tests/SessionTest.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class SessionTest extends TestCase
+{
+    public function test_a_post_without_the_csrf_token_is_rejected(): void
+    {
+        $this->postJson('/api/cart', [])->assertStatus(419);
+    }
+
+    public function test_the_session_survives_between_requests(): void
+    {
+        $first = $this->getJson('/api/visits')->assertOk()->assertJsonPath('visits', 1);
+
+        $this->client()->withCookiesFrom($first)->getJson('/api/visits')->assertJsonPath('visits', 2);
+    }
+}
+```
+
+## Troubleshooting
+
+- **Every request starts a new session in the browser.** The cookie is `Secure` and the page is served over plain `http://` from a host other than `localhost`. Set `SESSION_SECURE_COOKIE=false` in development, or serve HTTPS.
+- **`419` on every form.** The form has no `@csrf`, or the request does not send the session cookie (a `fetch()` without `credentials: 'same-origin'`).
+- **Sessions are lost between workers or servers.** `MemorySessionStore` belongs to one worker, and `FileSessionStore` to one disk. Use `RedisSessionStore` or `DatabaseSessionStore`.
+- **Cookies written by another app or before an `APP_KEY` change are ignored.** They do not decrypt with the current key. Add the old key to `APP_PREVIOUS_KEYS` while users migrate.
+- **`Crypt` complains about the key at boot.** `CookieCodec::fromEnvironment()` needs `APP_KEY` as `base64:` plus 32 bytes.
