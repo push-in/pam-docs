@@ -1,0 +1,360 @@
+---
+title: Queues & Scheduling
+description: Run Nimbus jobs outside the request on a database or Redis queue, with retries, failed jobs and a scheduler, on PAM's task workers or in a separate process.
+---
+
+A job is work that should not hold up the response: an email, a report, a call to a slow API. Nimbus queues it in a database table or in Redis, and a worker runs it later, with retries and a record of failures. Inside PAM, the worker and the scheduler run on the task workers of `pam start`, so there is no cron and no extra process to supervise. Queues ship with `pushinbr/nimbus`.
+
+## Installation
+
+Nothing to install for the database queue: `pam init --template api` already brings Nimbus and Arcano. The Redis queue and the Redis scheduler lock are in `pushinbr/nimbus-redis`, and the scheduler parses cron expressions with `dragonmantank/cron-expression`:
+
+```bash
+pam composer require pushinbr/nimbus-redis          # RedisJobQueue, RedisSchedulerLock
+pam composer require dragonmantank/cron-expression  # only for the scheduler
+```
+
+## Quick Start
+
+This guide queues a welcome email when someone signs up, on SQLite. Create the directories it uses:
+
+```bash test
+mkdir -p app/Jobs app/Models database/migrations storage
+```
+
+A job that crosses processes implements `Nimbus\Jobs\SerializableJob`: a stable name, a payload of plain values, and a way back from the payload. `handle()` receives its dependencies from the container:
+
+```php title="app/Jobs/SendWelcomeEmail.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Jobs;
+
+use Nimbus\Jobs\SerializableJob;
+use Psr\Log\LoggerInterface;
+
+final readonly class SendWelcomeEmail implements SerializableJob
+{
+    public function __construct(public string $email) {}
+
+    public static function jobName(): string
+    {
+        return 'send-welcome-email';
+    }
+
+    public function toJobPayload(): array
+    {
+        return ['email' => $this->email];
+    }
+
+    public static function fromJobPayload(array $payload): self
+    {
+        return new self((string) $payload['email']);
+    }
+
+    public function handle(LoggerInterface $logger): void
+    {
+        // Stands in for the mailer.
+        $logger->info('Welcome email sent', ['email' => $this->email]);
+    }
+}
+```
+
+Register the database, the queue and its worker in `bootstrap/app.php`. The code that dispatches jobs asks for `JobDispatcher`; the worker reads the same queue:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use App\Jobs\SendWelcomeEmail;
+use Nimbus\App;
+use Nimbus\Database\ArcanoDatabaseProvider;
+use Nimbus\Database\ArcanoSchemaCompiler;
+use Nimbus\Database\ArcanoServiceProvider;
+use Nimbus\Database\DatabaseConfig;
+use Nimbus\Jobs\DatabaseJobQueue;
+use Nimbus\Jobs\InvokableJobHandler;
+use Nimbus\Jobs\JobCodec;
+use Nimbus\Jobs\JobDispatcher;
+use Nimbus\Jobs\JobWorker;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ArcanoServiceProvider(
+    new DatabaseConfig('default', ['default' => [
+        'driver' => 'sqlite',
+        'database' => $root . '/storage/database.sqlite',
+    ]]),
+    new ArcanoSchemaCompiler($root . '/app/Models', $root . '/storage/cache/arcano-schema.php'),
+    migrations: $root . '/database/migrations',
+));
+
+// Only the job classes listed here can be queued and decoded.
+$codec = new JobCodec([SendWelcomeEmail::class]);
+$app->container()->singleton(
+    DatabaseJobQueue::class,
+    static fn ($container): DatabaseJobQueue => new DatabaseJobQueue($container->get(ArcanoDatabaseProvider::class), $codec),
+);
+$app->container()->singleton(JobDispatcher::class, static fn ($container) => $container->get(DatabaseJobQueue::class));
+
+// Runs on the task workers of `pam start --task-workers 1`, or in `pam worker.php`.
+$app->background()->queue(new JobWorker(
+    $app->container()->get(DatabaseJobQueue::class),
+    new InvokableJobHandler($app->container()), // calls handle() with its dependencies
+));
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+The queue keeps its jobs in three tables (`jobs`, `failed_jobs`, `scheduler_locks`). Copy Nimbus's migration into the project once, then run it:
+
+```bash test
+pam bin/nimbus tinker --execute='$app->container()->get(\Nimbus\Database\ArcanoMigrationManager::class)->publish("create_queue_tables", \Nimbus\Jobs\QueueTablesMigration::class);'
+pam bin/nimbus migrate
+```
+
+Dispatch the job from a route:
+
+```php test append=routes.php
+use App\Jobs\SendWelcomeEmail;
+use Nimbus\Jobs\JobDispatcher;
+use Pam\Http\Request;
+
+$router->post('api/signups', static function (Request $request, JobDispatcher $queue): array {
+    $queue->dispatch(new SendWelcomeEmail((string) ($request->json()['email'] ?? '')));
+
+    return ['queued' => true];
+});
+```
+
+```bash test
+curl -X POST http://127.0.0.1:3000/api/signups -H 'content-type: application/json' -d '{"email":"ana@example.com"}'
+```
+
+```json
+{"queued":true}
+```
+
+The response does not wait for the email. Start the server with one task worker and the job runs within a second, on the task worker:
+
+```bash
+pam start index.php --workers 4 --task-workers 1
+```
+
+```text
+{"level":"info","message":"Welcome email sent","context":{"email":"ana@example.com"},"worker":"2",...}
+```
+
+Without task workers (another container, a plain process), run the same background loop from a script. `maximumTicks` stops it after that many ticks; leave it out to run until `SIGTERM` or `SIGINT`:
+
+```php title="worker.php" test
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+/** @var \Nimbus\App $app */
+$app = require __DIR__ . '/bootstrap/app.php';
+
+$app->background()->run(intervalSeconds: 1.0, maximumTicks: isset($argv[1]) ? (int) $argv[1] : null);
+```
+
+```bash test
+pam worker.php 1
+```
+
+```text
+{"level":"info","message":"Welcome email sent","context":{"email":"ana@example.com"},"worker":"standalone",...}
+```
+
+## Jobs
+
+`handle()` may return a `Nimbus\Jobs\JobOutcome`:
+
+| Outcome | What the worker does |
+| --- | --- |
+| `JobOutcome::Complete` | removes the job; so does any other return value |
+| `JobOutcome::Retry` | queues the job again after the retry delay |
+| `JobOutcome::DeadLetter` | moves the job to the failed jobs without retrying |
+
+An exception counts as a failed attempt and is retried until `maximumAttempts`.
+
+`JobCodec` encodes only the classes it was given, in a versioned JSON envelope of at most 64 KiB and 16 levels of nesting. It never calls `unserialize()` and never takes a class name from the payload, so a row edited in the database cannot make the worker instantiate another class.
+
+Dispatch options:
+
+```php
+$queue->dispatch(new SendWelcomeEmail('ana@example.com'), maximumAttempts: 5, delaySeconds: 60);
+```
+
+## Durable Queues
+
+| Queue | Package | Storage |
+| --- | --- | --- |
+| `Nimbus\Jobs\DatabaseJobQueue` | `pushinbr/nimbus` | the `jobs` and `failed_jobs` tables. PostgreSQL and MySQL reserve a job with `SELECT … FOR UPDATE SKIP LOCKED`, so workers never wait for each other; SQLite and SQL Server use a compare-and-swap update |
+| `Nimbus\Jobs\RedisJobQueue` | `pushinbr/nimbus-redis` | a sorted set ordered by the time a job becomes available, so delays and retries need nothing else; a reservation moves the job to a set of leases. Each transition is a Lua script, and the keys share the `{queue}` hash tag, so it works on Redis Cluster |
+
+Both take the same codec and a queue name:
+
+```php
+use Nimbus\Jobs\RedisJobQueue;
+use Nimbus\Redis\RedisPool;
+
+$queue = new RedisJobQueue(RedisPool::fromEnvironment(), $codec, queue: 'default');
+```
+
+`JobWorker` reserves a job for `leaseSeconds` (30 by default) and retries failures after `retryDelaySeconds` (5), or after the delay of a retry policy:
+
+```php
+use Nimbus\Jobs\ExponentialBackoff;
+
+$worker = new JobWorker(
+    $queue,
+    new InvokableJobHandler($app->container()),
+    leaseSeconds: 60,
+    retryPolicy: new ExponentialBackoff(baseSeconds: 5, maximumSeconds: 3_600),
+);
+```
+
+`ExponentialBackoff` doubles the delay after each failed attempt up to the ceiling. With jitter (the default), the delay is drawn between half of it and all of it, so jobs that failed together do not come back together.
+
+### Guarantees
+
+- **At least once.** A job can run again, so `handle()` must be idempotent.
+- **A worker that dies frees its job.** When the lease expires, the job goes back to the queue. A late worker cannot complete or release a job that another worker took, because every transition checks the attempt number.
+- **Failures keep no message.** A job whose last attempt failed, a job sent to dead-letter and a payload that no longer decodes go to the failed jobs with the exception's class only, never its message, which may contain application data.
+
+### Failed Jobs
+
+Both queues implement `Nimbus\Jobs\FailedJobRepository`:
+
+```php
+foreach ($queue->failed(limit: 100) as $failed) {
+    // $failed->id, $failed->queue, $failed->attempts, $failed->failureClass, $failed->failedAt
+}
+
+$queue->retryFailed($id);  // back to the queue
+$queue->forgetFailed($id); // deleted
+```
+
+### Inspecting a Queue
+
+`DatabaseJobQueue` and `RedisJobQueue` (nimbus-redis 0.8.3) implement `Nimbus\Jobs\InspectableQueue`, which reads the queue without reserving or changing anything, for dashboards and metrics:
+
+```php
+use Nimbus\Jobs\QueuedJobState;
+
+$counts = $queue->counts(time()); // ->pending, ->delayed, ->running, ->failed
+
+foreach ($queue->jobs(QueuedJobState::Pending, time(), limit: 50) as $job) {
+    // $job->id, $job->name, $job->attempts, $job->maximumAttempts, $job->availableAt, $job->leaseUntil
+}
+```
+
+| State | Meaning |
+| --- | --- |
+| `Pending` | available now and waiting for a worker; includes reservations whose lease expired |
+| `Delayed` | scheduled for later (a delay or a retry backoff) |
+| `Running` | reserved by a worker whose lease is still valid |
+
+`jobs()` returns at most `$limit` jobs (1 to 1,000), oldest first, and reads only the first 192 bytes of each payload: the job name comes from the head of the envelope (`JobCodec::nameOf()`), without loading the job class. On Redis, a `Running` job has `availableAt` 0, because Redis does not keep that time after the reservation.
+
+## Testing
+
+`fakeQueue()` replaces the `JobDispatcher` with a fake that records jobs instead of queueing them:
+
+```php title="tests/SignupTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use App\Jobs\SendWelcomeEmail;
+
+final class SignupTest extends TestCase
+{
+    public function test_a_signup_queues_the_welcome_email(): void
+    {
+        $queue = $this->fakeQueue();
+
+        $this->postJson('/api/signups', ['email' => 'ana@example.com'])->assertOk();
+
+        $queue->assertPushed(SendWelcomeEmail::class, fn (SendWelcomeEmail $job): bool => $job->email === 'ana@example.com');
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+The fake also has `assertPushedTimes()`, `assertNotPushed()`, `assertNothingPushed()` and `pushed()`. To run jobs in a test, `Nimbus\Jobs\MemoryJobDispatcher` has the life cycle of a durable queue in memory, with a bounded size:
+
+```php
+use Nimbus\Jobs\JobOutcome;
+use Nimbus\Jobs\JobWorker;
+use Nimbus\Jobs\MemoryJobDispatcher;
+
+$queue = new MemoryJobDispatcher();
+$queue->dispatch(new SendWelcomeEmail('ana@example.com'), maximumAttempts: 3);
+
+$worker = new JobWorker($queue, static fn (object $job): JobOutcome => JobOutcome::Complete);
+$worker->runOne();
+```
+
+## Scheduling
+
+The scheduler queues jobs or runs closures on a calendar:
+
+```php
+use Nimbus\Scheduling\Schedule;
+use Nimbus\Scheduling\Scheduler;
+use Nimbus\Scheduling\DatabaseSchedulerLock;
+
+$schedule = new Schedule($queue, timezone: 'America/Sao_Paulo', container: $app->container());
+
+$schedule->job(SendDailyReport::class)->dailyAt('07:00');
+$schedule->job(new PruneSessions())->hourly();
+$schedule->call(fn () => $cache->prune())->everyFiveMinutes()->withoutOverlapping()->name('prune-cache');
+
+$app->background()->scheduler(new Scheduler($schedule, new DatabaseSchedulerLock($database)));
+```
+
+- `job()` queues the job when it is due; `call()` runs the closure directly.
+- Frequencies: `cron()`, `everyMinute()`, `everyTwoMinutes()`, `everyFiveMinutes()`, `everyTenMinutes()`, `everyFifteenMinutes()`, `everyThirtyMinutes()`, `hourly()`, `hourlyAt()`, `daily()`, `dailyAt()`, `weekly()`, `weeklyOn()`, `monthly()` and `monthlyOn()`, plus `timezone()` per task.
+- Each due task first reserves the key (task, minute) in the `SchedulerLock`, so it runs once a minute however many workers or servers run the scheduler. With more than one process, use `DatabaseSchedulerLock` or `RedisSchedulerLock` (`pushinbr/nimbus-redis`); `MemorySchedulerLock`, the default, covers one process.
+- `withoutOverlapping()` skips a run while the previous one still holds the lock.
+- Jobs are identified by their `jobName()`, closures by their file and line. Give a closure a `name()` when that is not stable.
+
+`bin/nimbus schedule:list` prints the scheduled tasks.
+
+## Running Inside PAM
+
+```bash
+pam start index.php --workers 4 --task-workers 1
+```
+
+The PAM master sends one tick per second to the task worker pool, authenticated by the cluster's token and never two at once. Nimbus answers it with `Background::tick()`: the scheduler runs, then the queue for at most 100 jobs or 0.8 seconds, so the next tick is not delayed. HTTP workers never run background work, and the tick header coming from public traffic is ignored.
+
+In a separate process, `$app->background()->run()` ticks every `intervalSeconds`. Inside PAM it sleeps with `Pam\Async\delay()`, and it stops on `SIGTERM` or `SIGINT`.
+
+:::note[Next Nimbus release]
+Merged after 0.8.21, and shipping in the first Nimbus release after it: the tick runs outside the request scope of the container, and `Background::afterEachJob()` registers resets that run after every job and every scheduled task. `ArcanoServiceProvider` uses it to clear Arcano's identity map, roll back a transaction a job left open and return the connection to the pool, as at the end of a request. Until then, a job that loads entities should not rely on what an earlier job loaded on the same worker.
+:::
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `dispatch()` throws `The job type is not registered in this codec.` | the job's class is not in the `JobCodec` list |
+| A job goes straight to the failed jobs with `UnexpectedValueException` | the process that runs it decodes with another `JobCodec` list (`Encoded job type is not registered.`), or the job's `jobName()` changed since it was queued |
+| Jobs stay pending under `pam start` | no `--task-workers`, or the queue was not added with `$app->background()->queue()` |
+| A job runs twice | at-least-once delivery: its lease expired while it was still running (raise `leaseSeconds`), or a worker died; make `handle()` idempotent |
+| `Entity directory …/app/Models does not exist` | `ArcanoSchemaCompiler` needs the models directory, even when it is empty |
