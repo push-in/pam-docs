@@ -1,0 +1,188 @@
+---
+title: Translation
+description: Translate a Nimbus application from a lang/ directory with placeholders, plurals and fallbacks, and pick each request's locale from the query, the session or Accept-Language.
+---
+
+Nimbus translates strings from a `lang/` directory, on top of `symfony/translation`. The catalogues are loaded once per worker, and the locale is never global state: it belongs to the request, so concurrent requests in different languages on the same [PAM worker](/packages/arcano/nimbus/) never mix.
+
+## Installation
+
+Translation is part of `pushinbr/nimbus`; it needs `symfony/translation`:
+
+```bash test
+pam composer require symfony/translation
+```
+
+Register `TranslationServiceProvider` with the directory, the default locale and the locales a request may pick:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Translation\TranslationServiceProvider;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new TranslationServiceProvider(
+    $root . '/lang',
+    getenv('APP_LOCALE') ?: 'en',   // the default locale
+    fallbackLocales: ['en'],
+    supportedLocales: ['en', 'pt_BR'],
+));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+Without `supportedLocales`, a request may pick any locale that has files in the directory.
+
+## Quick Start
+
+Each locale has a directory of PHP files, whose keys are prefixed with the file name (`messages.welcome`), and optionally a JSON file whose keys are whole sentences:
+
+```php title="lang/en/messages.php" test
+<?php
+
+return [
+    'welcome' => 'Hello, :name',
+    'apples' => '{0} No apples|{1} One apple|[2,*] :count apples',
+    'farewell' => 'Goodbye',
+];
+```
+
+```php title="lang/pt_BR/messages.php" test
+<?php
+
+return [
+    'welcome' => 'Olá, :name',
+    'apples' => '{0} Nenhuma maçã|{1} Uma maçã|[2,*] :count maçãs',
+    // no 'farewell': the fallback locale answers
+];
+```
+
+A route that uses them:
+
+```php test append=routes.php
+use Nimbus\Translation\Translator;
+use Pam\Http\Request;
+
+$router->get('api/greeting', static function (Request $request, Translator $translator): array {
+    $count = (int) ($request->query()['apples'] ?? 0);
+
+    return [
+        'locale' => $translator->locale(),
+        'welcome' => __('messages.welcome', ['name' => 'Ada']),
+        'apples' => trans_choice('messages.apples', $count),
+        'farewell' => __('messages.farewell'),
+    ];
+});
+```
+
+```bash test
+curl -s -H 'Accept-Language: pt-BR,pt;q=0.9,en;q=0.8' 'http://127.0.0.1:3000/api/greeting?apples=3' | grep -F '"apples":"3 maçãs"'
+```
+
+```json
+{"locale":"pt_BR","welcome":"Olá, Ada","apples":"3 maçãs","farewell":"Goodbye"}
+```
+
+This test pins how the locale is chosen:
+
+```php title="tests/TranslationTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class TranslationTest extends TestCase
+{
+    public function test_the_request_picks_its_locale(): void
+    {
+        $this->withHeader('accept-language', 'pt-BR,pt;q=0.9')->getJson('/api/greeting?apples=1')
+            ->assertOk()
+            ->assertHeader('content-language', 'pt-BR')
+            ->assertExactJson(['locale' => 'pt_BR', 'welcome' => 'Olá, Ada', 'apples' => 'Uma maçã', 'farewell' => 'Goodbye']);
+
+        // ?lang= wins over the header
+        $this->withHeader('accept-language', 'pt-BR')->getJson('/api/greeting?lang=en&apples=0')
+            ->assertJsonPath('welcome', 'Hello, Ada')
+            ->assertJsonPath('apples', 'No apples');
+
+        // A locale outside supportedLocales falls back to the default
+        $this->withHeader('accept-language', 'fr-FR')->getJson('/api/greeting')->assertJsonPath('locale', 'en');
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+## Choosing the Locale
+
+The provider registers `Nimbus\Translation\LocaleMiddleware` on every route. It picks each request's locale in this order:
+
+1. the `lang` query parameter (`?lang=pt_BR`);
+2. the `locale` key of the [session](/packages/nimbus/session/), when the request has one;
+3. the `Accept-Language` header, with its q-values, where `pt-BR` also matches a supported `pt`;
+4. the default locale.
+
+Only supported locales are accepted; anything else moves on to the next step. The response gets `Content-Language` and `Vary: Accept-Language`. The locale is stored in the request scope as `Nimbus\Translation\Locale`, which `Translator::locale()` reads.
+
+To let users switch languages through the session, as the `web` template does, store the choice under `locale`:
+
+```php
+$router->get('locale/{locale}', static function (Request $request, Session $session): Redirect {
+    $locale = (string) $request->route('locale');
+    if (in_array($locale, ['en', 'pt_BR'], true)) {
+        $session->put('locale', $locale);
+    }
+
+    return Redirect::to('/');
+});
+```
+
+To register the middleware yourself (on a route group only, or with another query parameter), pass `middleware: false` to the provider and use the `LocaleMiddleware` instance it puts in the container, or build one: `new LocaleMiddleware($translator, $container, queryParameter: null)` ignores the query.
+
+## Translation Files
+
+```text
+lang/
+├── en/
+│   ├── auth.php
+│   └── messages.php
+├── pt_BR/
+│   └── messages.php
+└── pt_BR.json          whole sentences as keys
+```
+
+- In `lang/<locale>/<file>.php`, nested arrays become dotted keys: `['login' => ['title' => 'Sign in']]` in `messages.php` is `messages.login.title`.
+- `lang/<locale>.json` maps whole strings to translations: `{"Save changes": "Salvar alterações"}` makes `__('Save changes')` work in `pt_BR`.
+- Directory and file names may use `pt_BR` or `pt-BR`.
+
+## Translating
+
+```php
+__('messages.welcome', ['name' => $user->name]);     // "Hello, Ada"
+__('messages.welcome', ['name' => 'Ada'], 'pt_BR');  // another locale for this call
+trans_choice('messages.apples', 5);                  // "5 apples"
+```
+
+- Placeholders: `:name` (`:Name` and `:NAME` change the case of the value), `{name}` and `%name%`.
+- Plurals use the Laravel and Symfony form, `{0} None|{1} One|[2,*] :count items`; `:count` is filled in.
+- A key missing in the request's locale is looked up in the fallback locales; missing everywhere, the key itself is returned.
+- In [views](/packages/nimbus/views/): `{{ __('messages.welcome', ['name' => $name]) }}` or `@lang('messages.login.title')`.
+- `Translator` is injectable: `get()`, `choice()`, `has()`, `locale()`, `supportedLocales()`.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `Translations require symfony/translation` | the package is missing: `pam composer require symfony/translation` |
+| `__()` returns the key | the key is in no catalogue of the locale or its fallbacks; check the file name prefix (`messages.`) and the directory name |
+| The header is ignored | the locale is not in `supportedLocales`, or `?lang=` or the session chose first |
+| Translations do not change after editing a file | catalogues are loaded once per worker: restart the workers |

@@ -120,6 +120,7 @@ export default [
           item('OpenAPI', 'packages/nimbus/openapi'),
           item('Performance', 'packages/nimbus/performance'),
           item('Views', 'packages/nimbus/views'),
+          item('Translation', 'packages/nimbus/translation'),
         ]),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),
