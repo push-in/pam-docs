@@ -13,7 +13,7 @@ Nimbus replaces `pushinbr/pam-http`, which is frozen at 2.2.x. The routing API i
 
 A new API project keeps its routes in `routes.php`. The file receives the router as `$router`:
 
-```php title="routes.php"
+```php title="routes.php" test
 <?php
 
 declare(strict_types=1);
@@ -30,7 +30,7 @@ $router->get('/greeting', fn () => 'Hello World');
 
 `bootstrap/app.php` builds the application and loads that file; `index.php` starts the listener:
 
-```php title="bootstrap/app.php"
+```php title="bootstrap/app.php" test
 <?php
 
 declare(strict_types=1);
@@ -43,7 +43,7 @@ $app->routes(dirname(__DIR__) . '/routes.php');
 return $app;
 ```
 
-```php title="index.php"
+```php title="index.php" test
 <?php
 
 declare(strict_types=1);
@@ -60,8 +60,11 @@ Start the development server and call the route:
 pam dev
 ```
 
-```bash
-$ curl http://127.0.0.1:3000/greeting
+```bash test
+curl http://127.0.0.1:3000/greeting
+```
+
+```text
 Hello World
 ```
 
@@ -135,21 +138,24 @@ A closure that declares only `(Request $request, Response $response)` skips the 
 
 Capture a path segment with braces. The value is passed to the parameter of the same name:
 
-```php
+```php test append=routes.php
 $router->get('/posts/{post}/comments/{comment}', fn (string $post, string $comment) => [
     'post' => $post,
     'comment' => $comment,
 ]);
 ```
 
-```bash
-$ curl http://127.0.0.1:3000/posts/1/comments/2
+```bash test
+curl http://127.0.0.1:3000/posts/1/comments/2
+```
+
+```json
 {"post":"1","comment":"2"}
 ```
 
 You can also read parameters from the request:
 
-```php
+```php test append=routes.php
 use Pam\Http\Request;
 use Pam\Http\Response;
 
@@ -168,7 +174,7 @@ Some rules to keep in mind:
 
 Nimbus has no optional parameter syntax. Register two routes that share a handler instead:
 
-```php
+```php test append=routes.php
 $listPosts = fn (?string $category = null) => ['category' => $category ?? 'all'];
 
 $router->get('/posts', $listPosts);
@@ -400,21 +406,29 @@ The Laravel-style string aliases work too: `->middleware('throttle:60,1')`.
 Define reusable limiters on the application with `rateLimiter()->for()`. The callback receives the request and returns one `Nimbus\RateLimit\Limit` or a list of them:
 
 ```php title="bootstrap/app.php"
+use Nimbus\Auth\AuthContext;
+use Nimbus\Http\ClientIpResolver;
 use Nimbus\RateLimit\Limit;
 use Pam\Http\Request;
 
-$app->rateLimiter()->for('api', fn (Request $request) =>
-    Limit::perMinute(60)->by($request->getHeader('authorization') ?? 'guest')
-);
+$app->rateLimiter()->for('api', static function (Request $request) use ($app): Limit {
+    $auth = $app->container()->scopedValue(AuthContext::class);
+
+    return Limit::perMinute(60)->by($auth instanceof AuthContext
+        ? 'user:' . $auth->principal->identifier()
+        : 'ip:' . (new ClientIpResolver())->rateLimitKey($request));
+});
 ```
 
 ```php title="routes.php"
-$router->prefix('api')->rateLimit('api')->group(function (RouteRegistrar $router): void {
+$router->prefix('api')->auth()->rateLimit('api')->group(function (RouteRegistrar $router): void {
     $router->get('orders', [OrderController::class, 'index']);
 });
 ```
 
 `Limit` offers `perSecond()`, `perMinute()`, `perMinutes()`, `perHour()`, `perDay()` and `none()`, plus `by()` to choose the key and `response()` to replace the `429` body.
+
+Key by an identity you have verified: the authenticated principal (the group calls `auth()` first) or the client address. A raw header such as `Authorization` lets a client pick a fresh bucket per request.
 
 :::caution[Limits are per worker by default]
 Counters live in the application's cache repository. Without one, Nimbus uses an in-memory store inside each worker, so with `--workers 4` a client effectively gets four times the limit. Bind a shared cache (Redis) for limits that must hold across workers and machines; see [Shared Memory & Caching](/runtime/cache/).

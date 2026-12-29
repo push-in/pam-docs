@@ -151,7 +151,7 @@ Every response carries `x-ratelimit-limit` and `x-ratelimit-remaining`. A reject
 
 By default the key is `REMOTE_ADDR` and buckets live in a bounded in-memory store (`maxBuckets: 65_536`,
 idle buckets evicted after `idleTtlSeconds: 300`). Memory buckets are **per worker**. For limits shared by all
-workers and nodes, pass a store backed by Redis or another atomic system, and choose the key:
+workers and nodes, pass a store backed by Redis or another atomic system:
 
 ```php
 use Pam\Api\RateLimit\RateLimitDecision;
@@ -169,10 +169,11 @@ $app->middleware(new RateLimitMiddleware(
     requestsPerSecond: 20,
     burst: 40,
     store: new RedisRateLimitStore($redis),
-    keyResolver: static fn (Request $request): string =>
-        'token:' . hash('sha256', $request->getHeader('authorization', 'anonymous')),
 ));
 ```
+
+Key by an identity you have verified. A global middleware runs before authentication, so a raw header such as
+`Authorization`, hashed or not, lets a client pick a fresh bucket per request.
 
 Behind a reverse proxy, use `Pam\Api\Http\ClientIpResolver` in the key resolver. It trusts `x-forwarded-for` only
 when `REMOTE_ADDR` is one of the proxies you list:

@@ -1,0 +1,278 @@
+---
+title: HTTP Client
+description: Call external APIs from Nimbus with a fluent, immutable client that suspends only the current request inside PAM, with retries, parallel requests and a fake for tests.
+---
+
+`Nimbus\Http\Client` calls external APIs. Inside PAM, a request suspends only the Fiber of the current request, and the worker keeps serving other requests while it waits. Outside PAM (a script, PHPUnit without the runtime), the same code goes through `symfony/http-client`. It ships with `pushinbr/nimbus`.
+
+## Installation
+
+Nothing to install inside PAM. For code that also runs outside it:
+
+```bash
+pam composer require symfony/http-client
+```
+
+Without either, the first request throws `LogicException` (`No HTTP transport: run inside PAM or composer require symfony/http-client.`).
+
+## Quick Start
+
+A route that reads a GitHub profile:
+
+```php test append=routes.php
+use Nimbus\Http\Client\Http;
+use Pam\Http\Response;
+
+$router->get('api/github/{login}', static function (string $login, Response $response): Response {
+    $reply = Http::baseUrl(getenv('GITHUB_API') ?: 'https://api.github.com/')
+        ->acceptJson()
+        ->timeout(5)
+        ->get('users/' . rawurlencode($login));
+
+    if ($reply->status() === 404) {
+        return $response->json(['error' => 'Unknown GitHub user.'], 404);
+    }
+    $user = $reply->throw()->array(); // any other 4xx/5xx throws RequestException
+
+    return $response->json(['login' => $user['login'], 'name' => $user['name'], 'repos' => $user['public_repos']]);
+});
+```
+
+```bash
+curl http://127.0.0.1:3000/api/github/octocat
+```
+
+```json
+{"login":"octocat","name":"The Octocat","repos":8}
+```
+
+Test it without the network: `fakeHttp()` answers by URL pattern and records every request.
+
+```php title="tests/GithubTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use Nimbus\Http\Client\Http;
+use Nimbus\Http\Client\OutgoingRequest;
+
+final class GithubTest extends TestCase
+{
+    public function test_it_reads_the_github_profile(): void
+    {
+        $http = $this->fakeHttp([
+            'api.github.com/users/octocat' => ['login' => 'octocat', 'name' => 'The Octocat', 'public_repos' => 8],
+        ]);
+        $http->preventStrayRequests();
+
+        $this->getJson('/api/github/octocat')
+            ->assertOk()
+            ->assertJsonPath('name', 'The Octocat');
+
+        $http->assertSent(fn (OutgoingRequest $request): bool => $request->method() === 'GET'
+            && $request->url() === 'https://api.github.com/users/octocat'
+            && $request->hasHeader('accept', 'application/json'));
+        $http->assertSentCount(1);
+    }
+
+    public function test_a_missing_user_is_a_404(): void
+    {
+        $this->fakeHttp(['api.github.com/*' => Http::response(['message' => 'Not Found'], 404)]);
+
+        $this->getJson('/api/github/nobody')->assertNotFound()->assertJsonPath('error', 'Unknown GitHub user.');
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+## Making Requests
+
+```php
+use Nimbus\Http\Client\Http;
+
+$response = Http::withToken($token)
+    ->acceptJson()
+    ->timeout(5)
+    ->post('https://api.example.com/orders', ['sku' => 'A1', 'quantity' => 2]);
+
+if ($response->successful()) {
+    $orderId = $response->json('data.id');
+}
+```
+
+The methods are `get($url, $query)`, `head($url, $query)`, `post($url, $data)`, `put()`, `patch()`, `delete()` and `send($method, $url, $data, $query)`. The `$data` of `post`, `put`, `patch` and `delete` is sent as JSON by default.
+
+## Configuring a Request
+
+Every method returns a copy (`PendingRequest` is immutable), so a configured request can live in a service and be used by concurrent requests:
+
+```php
+use Nimbus\Http\Client\Http;
+use Nimbus\Http\Client\PendingRequest;
+
+final readonly class GithubApi
+{
+    private PendingRequest $http;
+
+    public function __construct(string $token)
+    {
+        $this->http = Http::baseUrl('https://api.github.com/')
+            ->withToken($token)
+            ->withHeaders(['x-github-api-version' => '2022-11-28'])
+            ->acceptJson()
+            ->timeout(10)
+            ->retry(3, 200);
+    }
+
+    public function user(string $login): array
+    {
+        return $this->http->get('users/' . rawurlencode($login))->throw()->array();
+    }
+}
+```
+
+| Method | Effect |
+| --- | --- |
+| `baseUrl($url)` | prefix of relative URLs |
+| `withHeaders([...])`, `withHeader($name, $value)` | headers |
+| `withToken($token, $type = 'Bearer')`, `withBasicAuth($user, $password)` | `Authorization` |
+| `withUserAgent($agent)`, `accept($type)`, `acceptJson()` | common headers |
+| `withQueryParameters([...])` | a query string added to every request |
+| `asJson()` (the default), `asForm()` | a JSON or `application/x-www-form-urlencoded` body |
+| `withBody($body, $contentType)` | a raw body; the call's `$data` is ignored |
+| `timeout($seconds)` | total time of each attempt, redirects included (30 by default, at most 3,600) |
+| `withoutRedirecting()`, `maxRedirects($count)` | redirects (5 by default) |
+| `withoutVerifying()` | skips TLS certificate validation; for development only |
+| `retry(...)` | more attempts, below |
+| `throw()` | every 4xx/5xx response of this request throws `RequestException` |
+
+`Http::request()` returns an unconfigured `PendingRequest`. The `Http` facade has static shortcuts for the common methods (`baseUrl`, `withHeaders`, `withToken`, `withBasicAuth`, `acceptJson`, `asJson`, `asForm`, `withBody`, `timeout`, `retry`, the HTTP verbs and `pool`).
+
+## Responses
+
+`Nimbus\Http\Client\Response`:
+
+| Method | Returns |
+| --- | --- |
+| `status()`, `body()` | the status and the raw body |
+| `json()`, `json('data.items.0.id', $default)` | the decoded JSON, or the value at a dotted key |
+| `array()` | the JSON object or list; `[]` for any other body |
+| `header($name)`, `headers()` | headers |
+| `successful()` (2xx), `ok()` (200), `redirect()` (3xx) | |
+| `failed()`, `clientError()` (4xx), `serverError()` (5xx) | |
+| `throw()` | throws `RequestException` on 4xx/5xx; otherwise returns the response |
+
+4xx and 5xx responses are returned, not thrown, until you call `throw()`. `RequestException` carries the response in `$exception->response`. When no response arrives (DNS, connection, TLS, timeout), the call throws `Nimbus\Http\Client\ConnectionException`:
+
+```php
+use Nimbus\Http\Client\ConnectionException;
+use Nimbus\Http\Client\RequestException;
+
+try {
+    $charge = Http::withToken($key)->post('https://pay.example.com/charges', $payload)->throw()->json();
+} catch (RequestException $error) {
+    $log->warning('charge.rejected', ['status' => $error->response->status()]);
+    throw $error;
+} catch (ConnectionException $error) {
+    // no response: try again later
+}
+```
+
+## Retries
+
+```php
+Http::retry(3, 100)->get($url);                               // 3 attempts in total, 100 ms apart
+Http::retry(4, [100, 500, 2_000])->get($url);                 // a wait per attempt
+Http::retry(5, fn (int $attempt) => 100 * 2 ** $attempt)->get($url);
+```
+
+By default `retry()` tries again on a connection failure, a 5xx and a 429. The third argument replaces that rule; it receives the response (or the `ConnectionException`) and the `OutgoingRequest`:
+
+```php
+use Nimbus\Http\Client\ConnectionException;
+use Nimbus\Http\Client\OutgoingRequest;
+use Nimbus\Http\Client\Response;
+
+Http::retry(3, 200, fn (Response|ConnectionException $outcome, OutgoingRequest $request): bool =>
+    $outcome instanceof ConnectionException || $outcome->status() === 503
+)->get($url);
+```
+
+When the attempts run out, an error response throws `RequestException`; with `throw: false` the last response is returned. Inside PAM the wait suspends only the request's Fiber. Retry only what can run twice without a duplicate effect: a `GET`, or a `POST` with the called service's idempotency key.
+
+## Parallel Requests
+
+```php
+use Nimbus\Http\Client\Http;
+use Nimbus\Http\Client\Pool;
+
+$responses = Http::pool(fn (Pool $pool) => [
+    $pool->as('user')->get('https://api.example.com/users/7'),
+    $pool->as('orders')->with(fn ($request) => $request->withToken($token))->get('https://api.example.com/orders', ['user' => 7]),
+]);
+
+$user = $responses['user']->json();
+```
+
+Responses come back under their `as()` keys, or in order without `as()`. `with()` configures only the next request of the pool. A request that got no response is a `ConnectionException` in the array, not a thrown one. Inside PAM each request runs in a sibling Fiber; with Symfony they are multiplexed.
+
+## Transport
+
+`Http` keeps one `Nimbus\Http\Client\Factory` per worker, with the detected transport: `PamTransport` inside PAM (HTTP/1.1, responses up to 16 MiB) and `SymfonyTransport` outside it. To inject the client instead of using the facade:
+
+```php
+use Nimbus\Http\Client\Factory;
+use Nimbus\Http\Client\Http;
+
+$app->container()->instance(Factory::class, Http::factory());
+
+final readonly class Weather
+{
+    public function __construct(private Factory $http) {}
+
+    public function today(string $city): array
+    {
+        return $this->http->request()->get('https://weather.example.com/today', ['city' => $city])->throw()->array();
+    }
+}
+```
+
+`new Factory($transport)` takes any `Nimbus\Http\Client\Transport`, and `Http::swap($factory)` replaces the facade's factory (`null` goes back to the detected one).
+
+## Testing
+
+`fakeHttp($stubs)` (or `Http::fake()`) swaps the transport for an `HttpFake` that records requests and answers with stubs. In a `Nimbus\Testing\TestCase`, prefer `fakeHttp()`: it also replaces the `Factory` registered in the container, and the test case restores the facade after each test.
+
+Stubs, by URL pattern (`*` matches any part, and a leading `*` is implied):
+
+- an array: a JSON body with status 200;
+- a string: a raw body;
+- `Http::response($body, $status, $headers)`;
+- `Http::sequence()`: responses in order (`push()`, `pushStatus()`, `pushResponse()`, `pushFailedConnection()`, `whenEmpty()`);
+- `Http::failedConnection($message)`: throws `ConnectionException`;
+- a closure: receives the `OutgoingRequest` and returns one of the above. A closure alone, without an array, answers every URL.
+
+```php
+$http = $this->fakeHttp([
+    'api.example.com/flaky' => Http::sequence()->pushStatus(503)->push(['ok' => true]),
+    'api.example.com/down' => Http::failedConnection(),
+    '*' => Http::response('', 404),
+]);
+```
+
+A URL without a stub gets an empty `200`, or throws after `preventStrayRequests()`. Assertions: `assertSent()`, `assertNotSent()`, `assertSentCount()` and `assertNothingSent()`; `recorded()` lists the requests and responses. In the callbacks, `OutgoingRequest` has `method()`, `url()`, `body()`, `header($name)`, `hasHeader($name, $value)` and `data()` (the JSON or form body as an array).
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `No HTTP transport: run inside PAM or composer require symfony/http-client.` | the code runs outside PAM without `symfony/http-client` |
+| `HTTP timeout must be between 0 and 3600 seconds.` | `timeout()` out of range |
+| A test calls the real API | the request was configured before `fakeHttp()`, through a `Factory` built by hand; or the test does not use `fakeHttp()` |
+| `ConnectionException: HTTP request failed: …` on a large download inside PAM | `PamTransport` reads at most 16 MiB per response (`new PamTransport(maxResponseBytes: …)` in a `Factory` changes it) |
+| `Attempted request to [<url>] without a matching fake.` | `preventStrayRequests()` is on and no stub matches the URL |

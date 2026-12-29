@@ -74,6 +74,7 @@ $app->listen((int) (getenv('PAM_PORT') ?: 3000));
 
 - [Routing](/basics/routing/), [Middleware](/basics/middleware/), [Controllers](/basics/controllers/), [Requests](/basics/requests/), [Responses](/basics/responses/), [Validation](/basics/validation/), [Error Handling](/basics/errors/) and [Logging](/basics/logging/) on this site.
 - Data: [Cache](/packages/nimbus/cache/), [Redis](/packages/nimbus/redis/), [Session & Cookies](/packages/nimbus/session/), [File Storage](/packages/nimbus/storage/) and [Factories & Seeders](/packages/nimbus/factories/).
+- Messaging: [Queues & Scheduling](/packages/nimbus/queues/), [Email](/packages/nimbus/email/), [Events](/packages/nimbus/events/), [Notifications](/packages/nimbus/notifications/) and the [HTTP Client](/packages/nimbus/http-client/).
 - The rest of the framework guide, including the database, queues, authentication and deployment, still lives in [`docs/nimbus/`](https://github.com/push-in/pam/tree/main/docs/nimbus) of the PAM monorepo, in Portuguese.
 - Optional features ship as `pushinbr/nimbus-*` packages (admin, Redis, OpenAPI, tenancy, OpenTelemetry...), so the core stays small. [Packagist](https://packagist.org/packages/pushinbr/nimbus) lists every release.
 
