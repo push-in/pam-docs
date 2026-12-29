@@ -1,0 +1,84 @@
+---
+title: Arcano ORM
+description: Arcano (pushinbr/arcano) is a data mapper ORM for PHP 8.4+ and PAM workers, derived from Cycle ORM, with attribute entities, relations, scopes and migrations.
+---
+
+Arcano (`pushinbr/arcano`) is a data mapper ORM for PHP 8.4 and newer. Your entities are plain PHP classes with
+attributes; repositories read them, and an entity manager writes the changes in one unit of work. It is the ORM of
+[Nimbus](/packages/nimbus/), and it also runs on its own in any PHP script or long-lived PAM worker.
+
+```php title="src/Entities/Author.php"
+#[Entity(role: 'author', table: 'authors')]
+class Author
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(120)')]
+    public string $name = '';
+
+    /** @var list<Post> */
+    #[HasMany(target: Post::class, collection: 'array')]
+    public array $posts = [];
+}
+```
+
+```php
+$author = $orm->getRepository(Author::class)->select()->load('posts')->wherePK(1)->fetchOne();
+```
+
+## Where It Comes From
+
+Arcano is derived from [Cycle ORM](https://cycle-orm.dev) 2.18.1 and Cycle Database 2.23.3, with the schema builder,
+attribute entities and migrations of the matching Cycle packages. The API stays Cycle-compatible under the
+`Arcano\` namespaces, so the [Cycle documentation](https://cycle-orm.dev/docs) applies with the namespace changed.
+The hot paths (hydration, the identity map, eager loading and the unit of work) were rewritten, and Arcano adds
+features of its own, such as [required scopes](/packages/arcano/scopes/#required-scopes) for tenant isolation.
+
+| Cycle package | Arcano namespace |
+| --- | --- |
+| `cycle/orm` | `Arcano\ORM` |
+| `cycle/database` | `Arcano\Database` |
+| `cycle/schema-builder` | `Arcano\Schema` |
+| `cycle/annotated` | `Arcano\Annotated` |
+| `cycle/migrations`, `cycle/schema-migrations-generator` | `Arcano\Migrations`, `Arcano\Schema\Generator\Migrations` |
+
+## When to Use It
+
+- **With Nimbus.** `pam init --template api` already requires Arcano. Register `Nimbus\Database\ArcanoServiceProvider`
+  and Nimbus gives each request its own connections and identity map, runs migrations from `bin/nimbus` and backs the
+  `exists`/`unique` validation rules. See [Nimbus & PAM Workers](/packages/arcano/nimbus/).
+- **On its own.** In a plain script, a queue worker or another framework, build the ORM yourself, as the
+  [Quick Start](/packages/arcano/quick-start/) does.
+- **Not with Laravel.** A Laravel application on PAM keeps Eloquent; see [Laravel](/laravel/overview/).
+
+Arcano keeps an identity map (the *heap*) and a change snapshot of every entity it loads, so an update writes only the
+columns that changed. Eloquent keeps neither. The cost is memory per loaded entity, and in a long-lived worker you
+clean the heap between requests (Nimbus does it for you).
+
+## Installation
+
+```bash
+pam composer require pushinbr/arcano
+```
+
+| Requirement | Version |
+| --- | --- |
+| PHP | 8.4 or newer with `ext-pdo` (PAM's runtime ships PHP 8.5 with PDO for SQLite, MySQL and PostgreSQL) |
+| Databases | SQLite, MySQL, PostgreSQL and SQL Server, through PDO |
+| Arcano | 0.2.15 is the latest release; [required scopes](/packages/arcano/scopes/#required-scopes) and `Database::afterCommit()` need 0.2.16 or later |
+
+Arcano is on the 0.x line: a minor release (0.2 → 0.3) may include breaking changes, each one listed in the
+[changelog](https://github.com/push-in/arcano/blob/main/CHANGELOG.md), and fixes ship as patches of the latest minor.
+Constrain it with `^0.2`, the way `pam init` does. See [Release Notes](/project/release-notes/#support-policy) for the
+policy of the whole ecosystem.
+
+## Next Steps
+
+- [Quick Start](/packages/arcano/quick-start/): an entity, a repository and a query on SQLite in five minutes.
+- [Entities & Relations](/packages/arcano/entities/): columns, types, relations and how they load.
+- [Queries & Writes](/packages/arcano/queries/): repositories, selects, pagination, the entity manager and transactions.
+- [Scopes](/packages/arcano/scopes/): filters for every query of a role, and required scopes for tenants.
+- [Migrations](/packages/arcano/migrations/): generate migrations from your entities and run them.
+- [Nimbus & PAM Workers](/packages/arcano/nimbus/): the Nimbus provider and the rules of a persistent worker.
+- [Source and issues](https://github.com/push-in/arcano) on GitHub.
