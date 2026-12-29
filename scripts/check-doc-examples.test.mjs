@@ -123,3 +123,12 @@ test('an appended snippet drops <?php, declare() and imports the file has', () =
     file + "\n\nuse Pam\\Http\\Response;\n$router->get('/b', fn () => 2);\n",
   );
 });
+
+test('appending to a file with a top-level return fails instead of adding dead code', () => {
+  assert.throws(
+    () => appendSnippet("<?php\n\n$app = new App();\n\nreturn $app;\n", '$app->routes(__DIR__);'),
+    /top-level return/,
+  );
+  // A return inside a closure or a method is indented: appending is fine.
+  assert.doesNotThrow(() => appendSnippet("<?php\n$router->get('/', function () {\n    return 1;\n});\n", '$x = 1;'));
+});

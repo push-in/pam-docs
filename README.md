@@ -129,7 +129,9 @@ and fails the pull request.
   run in page order:
   - ` ```php title="routes.php" test ` writes that file;
   - ` ```php test append=routes.php ` appends a snippet to it (without
-    `<?php`, `declare()` and the `use` lines the file already has);
+    `<?php`, `declare()` and the `use` lines the file already has). A file
+    with a top-level `return`, such as `bootstrap/app.php`, cannot take a
+    snippet: show the whole file instead;
   - ` ```bash test ` runs the commands in the application with
     `set -euo pipefail`. `curl` fails on an HTTP error status, and
     `127.0.0.1:3000` or `localhost:3000` reach the application, started with

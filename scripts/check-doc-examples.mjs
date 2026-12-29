@@ -134,6 +134,10 @@ export function phpSource(code) {
  * (an alias imported twice is a fatal error).
  */
 export function appendSnippet(file, code) {
+  if (/^return\b/m.test(file)) {
+    // bootstrap/app.php ends with `return $app;`: what comes after it never runs.
+    throw new Error('the file has a top-level return, so an appended snippet would never run: show the whole file with title= instead');
+  }
   const present = new Set(file.split('\n').map((line) => line.trim()).filter((line) => /^use\s/.test(line)));
   const kept = code
     .split('\n')
@@ -334,7 +338,14 @@ async function checkPage(path, workspace, report) {
             fail(block.line, `append="${name}": the application has no such file`);
             continue;
           }
-          writeFileSync(target, appendSnippet(current, block.code));
+          let appended;
+          try {
+            appended = appendSnippet(current, block.code);
+          } catch (error) {
+            fail(block.line, `append="${name}": ${error.message}`);
+            continue;
+          }
+          writeFileSync(target, appended);
           written.set(target, block);
           dirty = true;
           continue;
