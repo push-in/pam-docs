@@ -1,0 +1,239 @@
+---
+title: Redis
+description: Connect Nimbus to Redis with pushinbr/nimbus-redis, then share the cache, rate limits, response cache, idempotency keys, sessions, queues and scheduler locks across workers and servers.
+---
+
+`pushinbr/nimbus-redis` holds the Redis connection and the Redis drivers of Nimbus. Until Nimbus 0.7 this code was part of `pushinbr/nimbus`; since 0.8 it is a separate package with the same namespaces, so an application only adds the package.
+
+Use it when a Nimbus application runs more than one worker or server: the in-memory stores of Nimbus belong to a single worker.
+
+## Installation
+
+```bash
+pam composer require pushinbr/nimbus-redis
+```
+
+The connection uses the non-blocking Redis client built into the PAM runtime (`Pam\Redis\Client`), so no PHP extension is needed. It reads these variables:
+
+| Variable | Default |
+| --- | --- |
+| `REDIS_HOST` | `127.0.0.1` |
+| `REDIS_PORT` | `6379` |
+| `REDIS_PASSWORD` | none |
+| `REDIS_DB` | `0` |
+
+## Quick Start
+
+Create the pool once in `bootstrap/app.php` and make it the store of the application cache:
+
+```php title="bootstrap/app.php"
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Cache\Cache;
+use Nimbus\Cache\Repository;
+use Nimbus\Health\HealthEndpoints;
+use Nimbus\Health\HealthRegistry;
+use Nimbus\Redis\RedisCacheStore;
+use Nimbus\Redis\RedisHealthCheck;
+use Nimbus\Redis\RedisPool;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+
+$redis = RedisPool::fromEnvironment(); // REDIS_HOST, REDIS_PORT, REDIS_PASSWORD, REDIS_DB
+$cache = new Repository(new RedisCacheStore($redis));
+
+$app->container()
+    ->instance(RedisPool::class, $redis)
+    ->instance(Repository::class, $cache);
+Cache::useRepository($cache);
+
+// GET /health (liveness) and GET /ready (readiness, PINGs Redis)
+(new HealthEndpoints((new HealthRegistry())->add('redis', new RedisHealthCheck($redis))))->register($app);
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+Every worker now reads and writes the same cache, and throttled routes count in Redis:
+
+```php title="routes.php"
+use Nimbus\Cache\Repository;
+use Pam\Http\Response;
+
+$router->get('api/report', static function (Repository $cache, Response $response): Response {
+    return $response->json($cache->remember('report:daily', 60, static fn (): array => [
+        'generatedAt' => date(DATE_ATOM),
+        'worker' => getmypid(),
+    ]));
+});
+
+$router->post('api/login', static fn (Response $response): Response => $response->json(['ok' => true]))
+    ->throttle(3, 1); // 3 attempts per minute, for all workers together
+```
+
+```bash
+pam start index.php --workers 4
+
+curl http://127.0.0.1:3000/ready
+# {"status":"ok","checks":{"redis":{"state":1,"details":{"latency_ms":0.758}}}}
+
+for i in 1 2 3 4 5; do curl -s -o /dev/null -w '%{http_code} ' -X POST http://127.0.0.1:3000/api/login; done
+# 200 200 200 429 429
+```
+
+The `report:daily` key is computed once, by whichever worker gets the first request, and served by all four.
+
+## The Connection
+
+`Nimbus\Redis\RedisPool` hands each command an idle connection, so the Fibers of two concurrent requests never share a socket in the middle of a command. At most `maxIdle` connections (16 by default) stay open between requests; a connection whose command failed is dropped, and the next command opens a new one.
+
+```php
+$redis = RedisPool::fromEnvironment(maxIdle: 32);
+
+$redis->command(['SET', 'greeting', 'hello', 'EX', '60']);
+$value = $redis->command(['GET', 'greeting']); // "hello"
+```
+
+`RedisPool` implements `Nimbus\Redis\Connection` (`command(array $arguments): mixed`), the type every Redis store below accepts. To connect differently (TLS, a sentinel, a test double), pass your own factory: `new RedisPool(static fn (): Connection => ...)`.
+
+## Redis Drivers
+
+| Class | Package | Used by |
+| --- | --- | --- |
+| `Nimbus\Redis\RedisCacheStore` | nimbus-redis | the [application cache](/packages/nimbus/cache/), its tags and locks, and `throttle()` |
+| `Nimbus\Redis\RedisResponseCacheStore` | nimbus-redis | `ResponseCacheMiddleware` |
+| `Nimbus\Redis\RedisRateLimitStore` | nimbus-redis | `RateLimitMiddleware` (token bucket) |
+| `Nimbus\Redis\RedisIdempotencyStore` | nimbus-redis | `IdempotencyMiddleware` |
+| `Nimbus\Redis\RedisSessionStore` | nimbus-redis | [sessions](/packages/nimbus/session/) |
+| `Nimbus\Redis\RedisTokenRevocationStore` | nimbus-redis | revoked API tokens |
+| `Nimbus\Redis\RedisHealthCheck` | nimbus-redis | the readiness endpoint |
+| `Nimbus\Jobs\RedisJobQueue` | nimbus-redis | queued jobs |
+| `Nimbus\Scheduling\RedisSchedulerLock` | nimbus-redis | the scheduler, so a task runs on one server |
+| `Nimbus\Broadcasting\RedisBroadcaster` | `pushinbr/nimbus-broadcasting` | broadcasting over pub/sub |
+| `Nimbus\Redis\RedisOAuthStateStore` | `pushinbr/nimbus-socialite` | the state of social logins |
+
+Each driver takes the connection first and a key prefix second (`nimbus:cache:`, `nimbus:response:`, `nimbus:rate:`, `nimbus:idempotency:`, `nimbus:session:`, `nimbus:queue:`, `nimbus:lock:` by default), so several applications can share one Redis database with their own prefixes.
+
+The in-memory counterparts (`MemoryStore`, `MemoryResponseCacheStore`, `MemoryRateLimitStore`, `MemoryIdempotencyStore`, `MemorySessionStore`) are bounded and only cover one worker: use them in development and tests.
+
+## Rate Limiting
+
+Named limiters and the `throttle()` shortcut, described in [Routing](/basics/routing/#rate-limiting), count in the cache repository bound in the container. With the quick start above, a limit holds across every worker and server. Each request adds to the counter and is allowed only if the value it got back is within the limit, in one Lua script, so a burst of concurrent requests cannot pass the check before being counted.
+
+For a token bucket per client, use `RateLimitMiddleware` with the Redis store:
+
+```php
+use Nimbus\Middleware\RateLimitMiddleware;
+use Nimbus\Redis\RedisRateLimitStore;
+use Pam\Http\Request;
+
+$app->middleware(new RateLimitMiddleware(
+    requestsPerSecond: 20,
+    burst: 40,
+    store: new RedisRateLimitStore($redis),
+    keyResolver: static fn (Request $request): string =>
+        'token:' . $request->getHeader('authorization', 'anonymous'),
+));
+```
+
+Each consumption is one atomic Lua script. Without `keyResolver`, the key is the client address: the IPv4 address, or the IPv6 /56 network.
+
+## Response Cache
+
+`ResponseCacheMiddleware` stores successful `GET` and `HEAD` responses and serves them until the TTL ends. Answers carry `x-cache: MISS` or `x-cache: HIT`.
+
+```php
+use Nimbus\Middleware\ResponseCacheMiddleware;
+use Nimbus\Redis\RedisPool;
+use Nimbus\Redis\RedisResponseCacheStore;
+
+$router->get('api/catalog', [CatalogController::class, 'index'])
+    ->middleware(new ResponseCacheMiddleware(new RedisResponseCacheStore(RedisPool::fromEnvironment()), ttlSeconds: 30));
+```
+
+- The default key is the method, path and query string plus a digest of the `Authorization` and `Cookie` headers, so a signed-in user is never served another user's response.
+- Responses outside 2xx, responses that set a cookie, responses with `Cache-Control: private`, `no-store` or `no-cache`, and responses with `Vary: *` are never stored.
+- The third argument, `keyResolver`, replaces the whole key. If you write one, include everything the response depends on.
+
+## Idempotency Keys
+
+`IdempotencyMiddleware` reads the `Idempotency-Key` header. A retry with the same key gets the stored response instead of running the handler again, which protects payments and orders from a client that sends twice.
+
+```php
+use Nimbus\Middleware\IdempotencyMiddleware;
+use Nimbus\Redis\RedisIdempotencyStore;
+
+$router->post('api/payments', [PaymentController::class, 'store'])
+    ->middleware(new IdempotencyMiddleware(new RedisIdempotencyStore($redis), ttlSeconds: 86_400));
+```
+
+```bash
+curl -X POST -H 'Idempotency-Key: order-77' http://127.0.0.1:3000/api/payments
+# 201 {"payment":"92cae39c"}
+curl -i -X POST -H 'Idempotency-Key: order-77' http://127.0.0.1:3000/api/payments
+# 201, idempotency-replayed: true, {"payment":"92cae39c"}
+```
+
+- With `required: true` (the default), a request without the header gets `422`.
+- The same key with another method, path, query string, `Content-Type` or body gets `409`, so a client cannot reuse a key for another operation.
+- While the first request with a key runs, the key is reserved: a retry that arrives meanwhile gets `409` with `Retry-After: 1` and does not run the handler. The reservation is a lease of `lockSeconds` (60 by default), so a worker that dies mid-request frees the key when the lease ends. Choose a value longer than the slowest handler of the route.
+- If the handler throws, the reservation is released and nothing is stored.
+- `RedisIdempotencyStore` reserves with `SET NX EX` and releases only its own lease, across every worker and server.
+
+When the handler calls a payment provider, pass the same `Idempotency-Key` to the provider too: it is what protects a retry that arrives after the lease ended.
+
+## Custom Stores
+
+The middleware above take their store by interface. To keep the data elsewhere, implement:
+
+| Interface | Methods |
+| --- | --- |
+| `Nimbus\Cache\Store` | `get`, `put`, `add`, `increment`, `forget`, `flush` |
+| `Nimbus\RateLimit\RateLimitStore` | `consume(string $key, int $requestsPerSecond, int $capacity, float $now): RateLimitDecision` |
+| `Nimbus\Cache\ResponseCacheStore` | `get(string $key, int $now): ?CacheRecord`, `put(string $key, CacheRecord $record)`, `forget(string $key)` |
+| `Nimbus\Idempotency\IdempotencyStore` | `get(string $key, int $now): ?IdempotencyRecord`, `put(string $key, IdempotencyRecord $record)` |
+| `Nimbus\Idempotency\IdempotencyLock` (optional, same store) | `acquire(string $key, int $leaseSeconds): ?string`, `release(string $key, string $token)` |
+
+`consume()` must be atomic across workers: a `get` followed by a `put` lets extra requests through under concurrency. A cache store counts atomically for `throttle()` only if it also implements `Nimbus\Cache\WindowCounter`. An idempotency store without `IdempotencyLock` still works, without the reservation, and the middleware logs a warning when it is created.
+
+## Testing
+
+Tests do not need a Redis server if they bind the in-memory stores. In `tests/TestCase.php`, after the application is created:
+
+```php
+use Nimbus\Cache\MemoryStore;
+use Nimbus\Cache\Repository;
+
+$app->container()->instance(Repository::class, new Repository(new MemoryStore()));
+```
+
+To run the suite against a real Redis, point the variables at a test database: `REDIS_DB=15 pam test`.
+
+## Troubleshooting
+
+- **`Unable to write to stream: Connection refused`** in the log and `500` answers: Redis is not reachable at `REDIS_HOST`:`REDIS_PORT`. `GET /ready` answers `503` with `"redis":{"state":3,...}` at the same time, so the balancer stops sending traffic.
+- **Two applications see each other's keys.** They share a Redis database and the default prefixes. Give each one its own `REDIS_DB` or pass a prefix to each store.
+- **`Refusing to flush a Redis cache store without a key prefix.`** `flush()` deletes keys by prefix with `SCAN`; a store created with `prefix: ''` would delete the whole database, so it refuses.
+- **A limit is per worker instead of global.** The `Repository` bound in the container is not the Redis one, or none is bound and `Cache::repository()` fell back to memory.
+
+## Reference
+
+| Class | Constructor |
+| --- | --- |
+| `RedisPool` | `new RedisPool(Closure $connect, int $maxIdle = 16)`, `RedisPool::fromEnvironment(int $maxIdle = 16)` |
+| `RedisCacheStore` | `(Connection $redis, string $prefix = 'nimbus:cache:', bool\|array $allowedClasses = false)` |
+| `RedisResponseCacheStore` | `(Connection $redis, string $prefix = 'nimbus:response:')` |
+| `RedisRateLimitStore` | `(Connection $redis, string $prefix = 'nimbus:rate:')` |
+| `RedisIdempotencyStore` | `(Connection $redis, string $prefix = 'nimbus:idempotency:')` |
+| `RedisSessionStore` | `(Connection $redis, string $prefix = 'nimbus:session:')` |
+| `RedisSchedulerLock` | `(Connection $redis, string $prefix = 'nimbus:lock:')` |
+| `RedisJobQueue` | `(Connection $redis, JobCodec $codec, string $queue = 'default', string $prefix = 'nimbus:queue:')` |
+| `RedisHealthCheck` | `(Connection $redis)` |
+
+For Redis outside Nimbus (the runtime client, pub/sub, pipelines), see [Redis](/runtime/redis/) in the runtime docs.

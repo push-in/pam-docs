@@ -88,7 +88,14 @@ export default [
         item('API Reference', 'packages/http/api-reference'),
       ]),
       group('Server Packages', [
-        item('Nimbus', 'packages/nimbus'),
+        group('Nimbus', [
+          item('Overview', 'packages/nimbus'),
+          item('Cache', 'packages/nimbus/cache'),
+          item('Redis', 'packages/nimbus/redis'),
+          item('Session & Cookies', 'packages/nimbus/session'),
+          item('File Storage', 'packages/nimbus/storage'),
+          item('Factories & Seeders', 'packages/nimbus/factories'),
+        ]),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),
         item('Slim and Mezzio', 'packages/psr-frameworks'),
