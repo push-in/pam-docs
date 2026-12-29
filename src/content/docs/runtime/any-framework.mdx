@@ -70,7 +70,7 @@ $kernel = new Kernel();
 Server::createNative(static function (Response $response) use ($kernel): void {
     // Runs once per request.
     $kernel->handle();
-})->listen((int) (getenv('PAM_PORT') ?: 3000));
+})->listen((int) (getenv('PAM_PORT') ?: 3000), options: ['maxConcurrentRequests' => 1]);
 ```
 
 ```bash test
@@ -80,6 +80,12 @@ curl -s 'http://127.0.0.1:3000/hello?name=Ada'
 ```json
 {"method":"GET","name":"Ada","handled by this worker":1}
 ```
+
+`maxConcurrentRequests: 1` gives each worker one request at a time, as under PHP-FPM and FrankenPHP: a framework's
+kernel and container are not safe for a second request that starts while the first one waits on PAM (a
+`Pam\Async\delay()`, a `Pam\Http\Client` call). Raise it only for code written for concurrent requests, such as
+Nimbus or `Pam\Http\Server` handlers that keep request state in the request scope. Add workers to serve more
+requests at once.
 
 Run it in production with `pam start index.php --workers 4`, and while you work on it with `pam dev index.php`. The
 counter grows on every request a worker serves, because the `Kernel` lives in the worker: that is the state rule of
@@ -104,7 +110,7 @@ Pam\Http\Server::createNative(static function () use ($app): void {
     $response = $app->handle($request);
     $response->send();       // header() + echo
     $app->terminate($request, $response);
-})->listen((int) (getenv('PAM_PORT') ?: 3000));
+})->listen((int) (getenv('PAM_PORT') ?: 3000), options: ['maxConcurrentRequests' => 1]);
 ```
 
 Check these points in the framework before you rely on it:
@@ -174,7 +180,8 @@ path with two real frameworks, and [PSR Interoperability](/packages/psr/) descri
 
 ## State Between Requests
 
-A worker serves many requests, and several can be in flight in the same worker while one of them waits on I/O. PAM
+A worker serves many requests, one after another. With `maxConcurrentRequests` above 1, several can be in flight in
+the same worker while one of them waits on PAM, and the objects your boot code created are shared between them. PAM
 resets what belongs to a request; everything else stays in the worker.
 
 **Reset after every request** (also after an exception, a timeout or a client disconnect), as in PAM 2.2.43
