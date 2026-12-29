@@ -103,6 +103,7 @@ export default [
           item('Authentication', 'packages/nimbus/authentication'),
           item('Authorization', 'packages/nimbus/authorization'),
           item('Roles & Permissions', 'packages/nimbus/permissions'),
+          item('Two-Factor Authentication', 'packages/nimbus/two-factor'),
           item('Security', 'packages/nimbus/security'),
         ]),
         item('PAM Socket', 'packages/socket'),
