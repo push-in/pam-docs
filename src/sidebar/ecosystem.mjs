@@ -97,6 +97,7 @@ export default [
           item('Factories & Seeders', 'packages/nimbus/factories'),
           item('Queues & Scheduling', 'packages/nimbus/queues'),
           item('Email', 'packages/nimbus/email'),
+          item('Events', 'packages/nimbus/events'),
           item('Notifications', 'packages/nimbus/notifications'),
         ]),
         item('PAM Socket', 'packages/socket'),
