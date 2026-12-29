@@ -19,6 +19,7 @@
     "check:version-badge": "node scripts/check-version-badge.mjs",
     "check:repositories": "node scripts/check-repository-coverage.mjs",
     "check:native-ui-reference": "node scripts/sync-native-ui-reference.mjs --check",
+    "check:doc-examples": "node --test scripts/check-doc-examples.test.mjs && node scripts/check-doc-examples.mjs",
     "validate": "npm run check:pam-syntax && npm run check:repositories && npm run check:native-ui-reference && npm run check:mobile-ui-evidence && npm run check && npm run build && npm run check:version-badge && npm run check:links && npm run check:llms-txt && npm run check:accessibility && npm run check:seo"
   },
   "dependencies": {

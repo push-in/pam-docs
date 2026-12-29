@@ -210,7 +210,7 @@ $ curl -H 'x-tenant: acme' http://127.0.0.1:3000/whoami
 
 With `put()`, a handler can type-hint the object directly. A typed value in the context wins over a route segment with the same name:
 
-```php
+```php nolint
 // In middleware
 $context->put($account);
 
