@@ -10,7 +10,7 @@ PAM adds two database tools of its own:
 - **`pam-pg`**, a native PostgreSQL client exposed as `pam_pg_*` functions and used by Nimbus with `DB_DRIVER=pam-pg`;
 - **`Pam\Database\IsolatedPdoPool`**, which runs blocking PDO queries in child processes so the request Fiber can suspend instead of blocking the worker.
 
-Most applications use an ORM on top: Nimbus ships with the [Arcano ORM](https://github.com/push-in/nimbus#arcano-orm-optional) and Laravel applications keep Eloquent. This page focuses on what the runtime provides and how persistent workers affect any of them.
+Most applications use an ORM on top: Nimbus ships with the [Arcano ORM](/packages/arcano/) and Laravel applications keep Eloquent. This page focuses on what the runtime provides and how persistent workers affect any of them.
 
 ## Persistent Connections
 
@@ -183,4 +183,4 @@ Every query starts a new process and a new connection, so there are no transacti
 
 - [Redis](/runtime/redis/): a cooperative Redis client.
 - [Memory & State](/runtime/memory-and-state/): what survives between requests.
-- [Nimbus](https://github.com/push-in/nimbus#arcano-orm-optional): the Arcano ORM, migrations and transactions.
+- [Arcano ORM](/packages/arcano/): entities, queries, migrations and transactions, with Nimbus or on its own.

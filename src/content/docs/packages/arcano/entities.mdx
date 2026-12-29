@@ -1,0 +1,272 @@
+---
+title: Entities & Relations
+description: Map Arcano entities with attributes - columns and types, nullable and default values, embedded value objects, has-one, has-many, belongs-to, many-to-many and how relations load.
+---
+
+An Arcano entity is a plain PHP class: no base class, no magic properties. Attributes from `Arcano\Annotated\Annotation`
+map the class to a table, and the schema compiler reads them (see [Build the ORM](/packages/arcano/quick-start/#build-the-orm)).
+Everything on this page follows [Cycle's annotated entities](https://cycle-orm.dev/docs/annotated-entity) with the
+`Arcano\Annotated` namespace.
+
+## Entities
+
+```php title="src/Entities/Post.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Entities;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+use Arcano\Annotated\Annotation\Relation\BelongsTo;
+
+#[Entity(role: 'post', table: 'posts')]
+class Post
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(200)')]
+    public string $title = '';
+
+    #[Column(type: 'text', nullable: true)]
+    public ?string $body = null;
+
+    #[Column(type: 'datetime', name: 'published_at', nullable: true)]
+    public ?\DateTimeImmutable $publishedAt = null;
+
+    #[BelongsTo(target: Author::class)]
+    public Author $author;
+}
+```
+
+`#[Entity]` takes these options:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `role` | the class name without namespace, lowercase | the name the ORM, relations and `getRepository()` use |
+| `table` | the plural of the role | the table |
+| `repository` | `Arcano\ORM\Select\Repository` | your repository class (see [Add a Repository](/packages/arcano/quick-start/#add-a-repository)) |
+| `scope` | none | a scope applied to every query of the role (see [Scopes](/packages/arcano/scopes/)) |
+| `database` | the default database | another database of the `DatabaseManager` |
+| `mapper`, `typecast` | the default mapper and typecast | your own mapper or typecast handler |
+| `readonlySchema` | `false` | `true` keeps the schema tools from creating or changing the table |
+
+## Columns
+
+`#[Column]` maps a property. The column name is the property name unless you give `name`, and in queries you always use
+the **property** name (`where('publishedAt', ...)`); Arcano writes the column name.
+
+| Option | Meaning |
+| --- | --- |
+| `type` | the abstract type, below; `string(200)` and `decimal(10,2)` take the size in parentheses |
+| `name` | the column name, when it differs from the property |
+| `nullable` | `true` allows `NULL` |
+| `default` | the default value of the column |
+| `primary` | `true` makes the column part of the primary key (for keys that are not `primary`/`bigPrimary`) |
+| `typecast` | a cast rule instead of the one from the column type: `'int'`, `'bool'`, `'float'`, `'datetime'`, `'date'`, `'time'`, `'json'` or a callable |
+
+Types, in all four drivers: `primary`, `bigPrimary` (auto-increment keys), `boolean`, `integer`, `tinyInteger`,
+`smallInteger`, `bigInteger`, `string`, `text`, `tinyText`, `longText`, `float`, `double`, `decimal`, `datetime`,
+`date`, `time`, `timestamp`, `binary`, `tinyBinary`, `longBinary`, `json`, `enum`, `uuid`, `ulid`, `snowflake` and
+`bit`. PostgreSQL adds its own (`jsonb`, `timestamptz`, `inet`, ranges, geometric types), and SQL Server adds
+`datetime2`.
+
+`GenerateTypecast` gives every column a cast by its type, used when Arcano reads a row: boolean columns become
+`bool`, integer columns `int`, `float` and `double` columns `float`, and `datetime`, `timestamp`, `date` and `time`
+columns `DateTimeImmutable`. A `datetime` or `timestamp` value is an instant, converted to the connection's time zone
+(UTC by default); a `date` or `time` value is a calendar value, stored as the day or the time of day it shows. The
+[Arcano README](https://github.com/push-in/arcano#dates-and-times) has the details.
+
+## Embedded Value Objects
+
+An `#[Embeddable]` class has no table of its own: its columns live in the table of the entity that embeds it, with a
+prefix.
+
+```php title="src/Entities/Address.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Entities;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Embeddable;
+
+#[Embeddable(columnPrefix: 'address_')]
+class Address
+{
+    #[Column(type: 'string(120)')]
+    public string $city = '';
+
+    #[Column(type: 'string(2)')]
+    public string $country = '';
+}
+```
+
+```php
+#[Embedded(target: Address::class)]
+public Address $address;   // columns address_city and address_country of the authors table
+```
+
+## Relations
+
+Relations are attributes from `Arcano\Annotated\Annotation\Relation`. Arcano creates the key columns, the index and
+the foreign key unless you turn them off (`fkCreate: false`, `indexCreate: false`).
+
+| Relation | The property holds | Key column, by default |
+| --- | --- | --- |
+| `BelongsTo` | one parent entity | `{relation}_id` on this table: `author_id` for a property `$author` |
+| `HasOne` | one child entity, or `null` with `nullable: true` | `{role}_id` on the child's table: `author_id` |
+| `HasMany` | a list of child entities | `{role}_id` on the child's table |
+| `ManyToMany` | a list of entities, through a pivot entity | `{role}_id` of each side on the pivot table |
+| `RefersTo` | one entity, like `BelongsTo`, for links that can form a cycle (an author's `lastPost`) | `{relation}_id` on this table |
+| `Embedded` | an `#[Embeddable]` object | none |
+
+Polymorphic relations (`BelongsToMorphed`, `MorphedHasOne`, `MorphedHasMany`, in the `Relation\Morphed` namespace) and
+single-table or joined-table inheritance (`Annotation\Inheritance`) work as in
+[Cycle](https://cycle-orm.dev/docs/relation-morphed).
+
+```php title="src/Entities/Author.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Entities;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+use Arcano\Annotated\Annotation\Relation\Embedded;
+use Arcano\Annotated\Annotation\Relation\HasMany;
+use Arcano\Annotated\Annotation\Relation\HasOne;
+
+#[Entity(role: 'author', table: 'authors')]
+class Author
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(120)')]
+    public string $name = '';
+
+    #[Embedded(target: Address::class)]
+    public Address $address;
+
+    #[HasOne(target: Profile::class, nullable: true)]
+    public ?Profile $profile = null;
+
+    /** @var list<Post> */
+    #[HasMany(target: Post::class, orderBy: ['publishedAt' => 'DESC'])]
+    public array $posts = [];
+
+    public function __construct()
+    {
+        $this->address = new Address();
+    }
+}
+```
+
+```php title="src/Entities/Profile.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Entities;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'profile', table: 'profiles')]
+class Profile
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'text')]
+    public string $bio = '';
+}
+```
+
+### Many to Many
+
+A many-to-many relation goes through a pivot entity, which you declare like any other. Arcano adds the two key columns
+to it.
+
+```php title="src/Entities/Tag.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Entities;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'tag', table: 'tags')]
+class Tag
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(40)')]
+    public string $name = '';
+}
+```
+
+```php title="src/Entities/PostTag.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Entities;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'post_tag', table: 'post_tags')]
+class PostTag
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+}
+```
+
+```php
+#[ManyToMany(target: Tag::class, through: PostTag::class)]
+public array $tags = [];   // on Post: pivot columns post_id and tag_id
+```
+
+### Options of Every Relation
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `load` | `'lazy'` (`'eager'` for `Embedded`) | `'eager'` loads the relation with every query of the entity |
+| `cascade` | `true` | persisting the entity also persists the related entities |
+| `nullable` | `false` | the key column and the property accept `null` |
+| `innerKey`, `outerKey` | the keys in the table above | the columns that link the two tables |
+| `fkAction`, `fkOnDelete` | `'CASCADE'`, same as `fkAction` | `'CASCADE'`, `'SET NULL'` or `'NO ACTION'` for the foreign key |
+| `where`, `orderBy` | none | `HasMany` and `ManyToMany`: conditions and order of the loaded list |
+| `collection` | a PHP array | `HasMany` and `ManyToMany`: a Doctrine, Illuminate or loophp collection class instead |
+
+## How Relations Load
+
+A lazy relation is not read with the entity. A to-one relation (`BelongsTo`, `HasOne`, `RefersTo`) and a list are
+resolved the first time you read the property, with one query for that entity. That is fine for one entity and slow
+for a loop over many (one query per entity), so load what you need with `load()`:
+
+```php
+$posts = $orm->getRepository(Post::class)
+    ->select()
+    ->load('author')              // one extra query, or a JOIN, for all the posts
+    ->load('tags')
+    ->load('author.profile')      // nested relations use dots
+    ->fetchAll();
+```
+
+See [Loading Relations](/packages/arcano/queries/#loading-relations) for the options of `load()` and `with()`.
+
+## Next Steps
+
+- [Queries & Writes](/packages/arcano/queries/): select entities, filter by relations and save changes.
+- [Migrations](/packages/arcano/migrations/): turn these attributes into tables.

@@ -1,0 +1,201 @@
+---
+title: Queries & Writes
+description: Read Arcano entities with repositories and selects (conditions, relation filters, eager loading, pagination, aggregates), write them with the entity manager, and use the query builder and transactions.
+---
+
+You read entities through a **repository** or a **select**, and you write them through the **entity manager**, which
+saves every change you hand it in one unit of work. The examples use the entities of
+[Entities & Relations](/packages/arcano/entities/) (`Author`, `Post`, `Tag`).
+
+## Repositories
+
+`$orm->getRepository(Post::class)` returns the repository of a role (the class name and the role name both work). In
+Nimbus, `ArcanoManager::repository()` returns the same object.
+
+```php
+$posts = $orm->getRepository(Post::class);
+
+$post   = $posts->findByPK(42);                                  // or null
+$draft  = $posts->findOne(['title' => 'Draft']);                 // first match, or null
+$recent = $posts->findAll(['author.name' => 'Ada'], ['publishedAt' => 'DESC']);
+```
+
+`findOne()` and `findAll()` take conditions in the array form of `where()` and, for `findAll()`, an order. Anything
+more goes through `select()`, which returns a new `Select` every time. A repository is immutable: `forUpdate()`
+returns a copy whose selects add `FOR UPDATE`.
+
+## Selects
+
+```php
+$posts = $orm->getRepository(Post::class)->select()
+    ->where('publishedAt', '>', new \DateTimeImmutable('-7 days'))
+    ->where('author.name', 'Ada')             // a condition on a relation joins it
+    ->orderBy('publishedAt', 'DESC')
+    ->limit(20)
+    ->fetchAll();
+```
+
+Conditions use the **property** names of the entity, and `relation.property` for related entities.
+
+| Form | SQL |
+| --- | --- |
+| `where('title', 'Hello')` | `title = ?` |
+| `where('id', '>', 10)` | `id > ?`; any operator Arcano knows: `=`, `!=`, `<>`, `<`, `<=`, `>`, `>=`, `like`, `ilike`, `in`, `between`, `is`, their `not` forms, `regexp` and the PostgreSQL operators such as `@>` |
+| `where('publishedAt', null)` | `published_at IS NULL` |
+| `where('id', [1, 2, 3])` | `id IN (?, ?, ?)`; an empty list compiles to `1=0` |
+| `where(['title' => 'Hello', 'id' => ['>' => 10]])` | `title = ? AND id > ?` |
+| `where(fn (QueryBuilder $q) => $q->where('a', 1)->orWhere('b', 2))` | `(a = ? OR b = ?)` |
+| `orWhere(...)`, `andWhere(...)` | the same forms joined with `OR` or `AND` |
+| `whereJson('settings->theme', 'dark')` and the other `whereJson*()` | conditions on a JSON column |
+
+Values always go to the database as bound parameters. Raw SQL goes in an `Arcano\Database\Injection\Fragment` (with
+its own parameters) or an `Expression`, never in a string with user input.
+
+### Reading Results
+
+| Method | Returns |
+| --- | --- |
+| `fetchAll()` | a list of entities |
+| `fetchOne()` | the first entity, or `null` |
+| `wherePK(1)`, `wherePK(1, 2, 3)` | the select, limited to those primary keys |
+| `count()` | the number of matching entities (`COUNT(DISTINCT pk)` when a join can repeat rows) |
+| `fetchPage($limit, $offset)` | `[$entities, $total]`, for a page and the total count of the query |
+| `avg()`, `min()`, `max()`, `sum()` | the aggregate of a column |
+| `cursor($chunkSize)` | a generator that hydrates entities chunk by chunk (Postgres, SQLite and SQL Server, inside a transaction) |
+| `fetchData()` | the rows as arrays, typecast, without creating entities |
+| `sqlStatement()` | the SQL, for debugging |
+
+```php
+[$page, $total] = $orm->getRepository(Post::class)->select()
+    ->orderBy('id')
+    ->fetchPage(limit: 20, offset: 40);
+```
+
+## Loading Relations
+
+`load()` reads relations together with the entities, so a loop over the results does not run one query per entity.
+`with()` only joins a relation, to filter or sort by it, and loads nothing.
+
+```php
+$authors = $orm->getRepository(Author::class)->select()
+    ->load('posts', ['where' => ['publishedAt' => ['!=' => null]], 'orderBy' => ['publishedAt' => 'DESC']])
+    ->load('posts.tags')
+    ->fetchAll();
+
+$withTaggedPosts = $orm->getRepository(Author::class)->select()
+    ->distinct()
+    ->with('posts.tags')
+    ->where('posts.tags.name', 'php')
+    ->fetchAll();
+```
+
+`HasOne` loads with a `JOIN` in the same query. `BelongsTo`, `HasMany` and `ManyToMany` load with one more query per
+relation, for all the parents at once. The typed options classes in `Arcano\ORM\Select\Options` (`HasManyLoadOptions`,
+`BelongsToLoadOptions`, `ManyToManyLoadOptions` and the others) take the same settings as the array, with
+`method: LoadMethod::SingleQuery` to load a list with a `JOIN` instead.
+
+:::caution[An entity already in the heap keeps its relations]
+The heap (identity map) holds one object per row. When a select returns an entity that is already there, Arcano gives
+you the same object, and a relation it already has is not replaced: a `load('posts', ['where' => ...])` after an
+earlier query that loaded every post of the author still shows every post. Clean the heap
+(`$orm->getHeap()->clean()`) between unrelated units of work; Nimbus does it at the end of every request.
+:::
+
+## Writing Entities
+
+`Arcano\ORM\EntityManager` collects changes and writes them when you call `run()`.
+
+```php
+use Arcano\ORM\EntityManager;
+
+$em = new EntityManager($orm);
+
+$post = new Post();
+$post->title = 'Hello';
+$post->author = $orm->getRepository(Author::class)->findByPK(1);
+$em->persist($post);
+
+$old = $orm->getRepository(Post::class)->findByPK(7);
+$old->title = 'Renamed';
+$em->persist($old);                  // UPDATE posts SET title = ? WHERE id = ?
+
+$em->delete($orm->getRepository(Post::class)->findByPK(8));
+
+$em->run();                          // one transaction for all three
+```
+
+- `persist()` inserts a new entity and updates a loaded one, with the columns that changed only. With `cascade: true`
+  (the default of every relation), it also saves the related entities you attached.
+- `delete()` deletes the row; the foreign keys decide what happens to the children (`CASCADE` by default).
+- `run()` writes everything in one transaction per database and throws if a statement fails, rolling back. The
+  entity manager is empty again after `run()`, so you can reuse it.
+- `persistState()` queues the entity with its values at that moment: changes made after the call are not saved by
+  this `run()`.
+
+## Query Builder
+
+For SQL that does not map to entities (reports, bulk updates), use the database layer directly. It has no scopes, no
+heap and no typecast.
+
+```php
+$db = $dbal->database();          // Arcano\Database\DatabaseManager; in Nimbus: $arcano->database()
+
+$db->insert('audit_log')->values(['action' => 'login', 'user_id' => 1])->run();
+
+$rows = $db->select('id', 'title')
+    ->from('posts')
+    ->where('published_at', '>', new \DateTimeImmutable('-1 day'))
+    ->orderBy('id')
+    ->fetchAll();
+
+$db->update('posts', ['title' => 'Renamed'], ['id' => 7])->run();
+$db->delete('posts', ['id' => 8])->run();
+```
+
+Here conditions use **column** names (`published_at`), not property names.
+
+## Transactions
+
+```php
+$dbal->database()->transaction(function (Arcano\Database\DatabaseInterface $db) use ($orm, $order): void {
+    (new EntityManager($orm))->persist($order)->run();
+    $db->update('stock', ['reserved' => 1], ['sku' => $order->sku])->run();
+});
+```
+
+`transaction()` commits when the callback returns and rolls back and rethrows when it throws. An entity manager `run()`
+inside it joins the open transaction (as a savepoint) instead of committing on its own. `begin()`, `commit()` and
+`rollback()` are there for manual control.
+
+From Arcano 0.2.16, `$db->afterCommit($callback)` runs a callback once the writes made so far are committed: right away
+outside a transaction, else after the outermost transaction commits. A rollback drops it. Use it to send mail, index or
+broadcast only what was committed.
+
+## Untrusted Input
+
+- Values are always bound parameters, and `where` operators must be known SQL operators.
+- `orderBy()` and `groupBy()` accept a plain string only when it is a column name, `table.column` or a JSON path, so a
+  sort key read from the query string cannot inject SQL. Still map it to an allowlist: an unknown column is a database
+  error.
+- Column names given to `where()`, `columns()` and joins are trusted input and may contain expressions. Never pass user
+  input there.
+- **A request value must be a string or an integer before it reaches a condition.** An array does not fail, it changes
+  the condition: `where('code', $value)` with a list becomes `code IN (...)`, so one request with
+  `{"code": ["000000", …, "029999"]}` tests 30,000 one-time codes. In the array form (`where(['code' => $value])`,
+  `findOne()`, `findAll()`), a map such as `{"!=": ""}` becomes the operator and matches any row.
+
+```php
+$code = $body['code'] ?? null;          // decoded JSON: may be a list or a map
+if (!\is_string($code)) {
+    throw new InvalidArgumentException('code must be a string');   // answer 422
+}
+$otp = $orm->getRepository(OtpCode::class)->findOne(['code' => $code]);
+```
+
+A cast is not a check: `(string) $array` is `'Array'` with a warning. In Nimbus, a `string` or `integer` validation
+rule does the check; see [Validation](/basics/validation/).
+
+## Next Steps
+
+- [Scopes](/packages/arcano/scopes/): conditions that every query of a role gets.
+- [Nimbus & PAM Workers](/packages/arcano/nimbus/): the heap, connections and transactions across requests.
