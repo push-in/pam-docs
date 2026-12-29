@@ -178,7 +178,7 @@ const targets = [
   },
   {
     name: 'Desktop apps',
-    body: 'Native windows on Linux, macOS and Windows, without an embedded browser.',
+    body: 'Native platform views on Linux, macOS and Windows, with no browser in the rendering path.',
     command: 'pam init my-app --template desktop',
     code: `Column::make(
     Text::make("Count: {$this->count}"),
@@ -215,12 +215,12 @@ $bot->run();`,
 const proof = [
   {
     value: '1.76×',
-    label: "FrankenPHP's requests per second, Symfony JSON route",
+    label: 'the requests per second of FrankenPHP worker mode on a Symfony JSON route',
     href: 'https://github.com/push-in/pam-symfony-runtime#performance',
   },
   {
     value: '1.03–1.16×',
-    label: "FrankenPHP's requests per second on 3 Laravel routes (0.97× on Blade)",
+    label: 'the requests per second of FrankenPHP on 3 Laravel routes; 0.97× on the Blade route',
     href: path('/runtime/benchmarks/#laravel-pam-2243-vs-frankenphp-and-openswoole-december-2026'),
   },
   {
@@ -346,7 +346,7 @@ const footer = [
           }
         </ul>
         <p class="hero-upstream">
-          Fix sent upstream and merged: <a href="https://github.com/symfony/symfony/pull/70554">symfony/symfony#70554</a>
+          Merged upstream: <a href="https://github.com/symfony/symfony/pull/70554">symfony/symfony#70554</a>
         </p>
 
         <ul class="hero-meta" aria-label="Platforms">
