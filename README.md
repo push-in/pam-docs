@@ -110,6 +110,38 @@ cannot start, as in containers).
 
 The site is built with Astro Starlight; content lives in `src/content/docs/`. The [`Documentation health`](.github/workflows/docs-health.yml) workflow runs `npm run validate` on every pull request and, weekly, also compares the docs with the latest PAM release (`npm run check:freshness`).
 
+### Examples that run
+
+`npm run check:doc-examples` checks the code blocks of `getting-started/` and
+`basics/` against a real `pam` (the one on `PATH`, or `PAM_BIN`; pass pages or
+directories to check others). The `doc-examples` job of
+[`Documentation health`](.github/workflows/docs-health.yml) runs it with the
+release in `src/components/pam-version.ts`. A failure prints the page and line
+and fails the pull request.
+
+- Every ` ```php ` block is linted with `pam -l`. `<?php` is added when the
+  block has none; an excerpt of class members (`public function …`,
+  `#[Email] public string $email;`) is checked inside a class, and array
+  entries (`'email' => ['required'],`) inside an array. A block that mixes
+  contexts (a middleware line and a controller method) says `nolint`.
+- `test` runs a block in a `pam init` application made for the page (the
+  `api` template, or `examples: { template: … }` in the frontmatter). Blocks
+  run in page order:
+  - ` ```php title="routes.php" test ` writes that file;
+  - ` ```php test append=routes.php ` appends a snippet to it (without
+    `<?php`, `declare()` and the `use` lines the file already has);
+  - ` ```bash test ` runs the commands in the application with
+    `set -euo pipefail`. `curl` fails on an HTTP error status, and
+    `127.0.0.1:3000` or `localhost:3000` reach the application, started with
+    `pam index.php` (`examples: { server: … }`) and started again when an
+    earlier block changed it.
+- At the end of a page, every file the `test` blocks wrote must still lint.
+
+Mark a block `test` only when it runs as written: no long-running commands
+(`pam dev`, `pam start`), no console transcripts (`$ curl …` followed by its
+output; put the output in a ` ```text ` block below), and no command that is
+expected to fail.
+
 A PAM release touches these pages in the same pull request: the new `project/release-X-Y-Z.mdx`, a `## Upgrading to X.Y.Z From …` section in `project/upgrade.mdx` (only what someone who upgrades must check or change, with the "Likelihood of impact"; when nothing changes, one line that says so, with the link to the release page), `project/release-notes.mdx`, the archive list in `project.mdx`, `src/components/pam-version.ts` and `getting-started/installation.mdx`. `check:freshness` fails when the release page, the upgrade section or a version marker is missing.
 
 <a id="evaluated-packages"></a>

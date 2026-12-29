@@ -32,7 +32,7 @@ cd hello-api
 
 The interesting files are small. `index.php` loads the application and starts listening:
 
-```php title="index.php"
+```php title="index.php" test
 <?php
 
 declare(strict_types=1);
@@ -45,7 +45,7 @@ $app->listen((int) (getenv('PAM_PORT') ?: 3000));
 
 `bootstrap/app.php` builds the application without starting a listener, so tests and the `bin/nimbus tinker` shell can reuse it:
 
-```php title="bootstrap/app.php"
+```php title="bootstrap/app.php" test
 <?php
 
 declare(strict_types=1);
@@ -78,7 +78,7 @@ pam: serving http://127.0.0.1:3000
 
 In another terminal, call the starter route:
 
-```bash
+```bash test
 curl -i http://127.0.0.1:3000/api/ping
 ```
 
@@ -102,7 +102,7 @@ PAM_PORT=8080 pam dev index.php
 
 Routes live in `routes.php`, which receives the router as `$router`. Add a route with a parameter:
 
-```php title="routes.php"
+```php title="routes.php" test
 <?php
 
 declare(strict_types=1);
@@ -119,11 +119,11 @@ $router->get('api/hello/{name}', [GreetingController::class, 'show']);
 
 Generate the controller class with the API generator. It creates `app/Controllers/GreetingController.php` with an `index` action; replace it with a `show` action:
 
-```bash
+```bash test
 pam make:controller GreetingController
 ```
 
-```php title="app/Controllers/GreetingController.php"
+```php title="app/Controllers/GreetingController.php" test
 <?php
 
 declare(strict_types=1);
@@ -149,7 +149,7 @@ final readonly class GreetingController
 
 Save the files. `pam dev` reloads on its own, so you can call the new route right away:
 
-```bash
+```bash test
 curl http://127.0.0.1:3000/api/hello/Alice
 ```
 
@@ -201,7 +201,7 @@ Never cache request data (the current user, headers, input) in statics or single
 
 The template ships a PHPUnit suite that boots the application in memory, without opening a socket. Add a test for the new route:
 
-```php title="tests/GreetingTest.php"
+```php title="tests/GreetingTest.php" test
 <?php
 
 declare(strict_types=1);
@@ -228,7 +228,7 @@ final class GreetingTest extends TestCase
 
 Run the suite inside PAM's embedded PHP:
 
-```bash
+```bash test
 pam test
 ```
 
@@ -267,7 +267,7 @@ The control plane answers `/live`, `/ready`, `/startup` and `/metrics`. Send `SI
 
 `pam build` copies the project, the `pam` binary and its PHP library into a new directory with an integrity manifest:
 
-```bash
+```bash test
 pam build
 ```
 
