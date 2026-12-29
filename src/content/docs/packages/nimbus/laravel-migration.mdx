@@ -1,0 +1,102 @@
+---
+title: Migrating from Laravel
+description: Port a Laravel application to Nimbus, starting with the pushinbr/nimbus-rector rules for the mechanical part, then routes, controllers, validation, Arcano entities, auth, queues and tests.
+---
+
+Nimbus follows Laravel's folder layout and many of its method names, but it is not code-compatible: production code has no facades, the ORM is a data mapper instead of Active Record, and the routes live in one file. To run a Laravel application on PAM without rewriting it, use PAM as the server of Laravel itself ([Laravel on PAM](/laravel/overview/)). This page is for porting the code to Nimbus.
+
+## What Changes
+
+- **Persistent workers.** The application stays loaded between requests. Keep no user state in a singleton or a static property: use request-scoped bindings or pass it through the `Request`. See [Nimbus & PAM Workers](/packages/arcano/nimbus/).
+- **No facades.** Dependencies arrive through the constructor or the action's parameters. The few static helpers (`Http`, `Cache`, `Hash`) are per worker and keep no request state.
+- **Data mapper.** Entities are plain classes; `ArcanoManager` reads and writes them, not the entity itself.
+- **Routes in one file.** `routes.php` receives `$router`; there is no `Route::`. Groups are closures, or registrars kept in a variable.
+- **Errors as problem+json**, with a stable integer `code`. To keep the clients of the Laravel service working, `$app->renderErrorsWith(new LaravelErrorRenderer())` answers `{"message": ...}`, and `$app->jsonEncoding(JsonEncoding::LARAVEL)` writes the same bytes as Laravel's `JsonResponse`.
+- **Everything is registered at boot.** Providers, the container and the routes are built once per worker in `bootstrap/app.php`; then the application is frozen.
+
+## Automatic Conversion with Rector
+
+`pushinbr/nimbus-rector` is a set of [Rector](https://getrector.com) rules for the mechanical part of the port. Install it as a development dependency of the application you are porting:
+
+```bash test
+pam composer require --dev pushinbr/nimbus-rector
+```
+
+Point Rector at the code to convert. This guide converts one Laravel controller kept in `legacy/`:
+
+```php title="rector.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\Rector\Set\NimbusSetList;
+use Rector\Config\RectorConfig;
+
+return RectorConfig::configure()
+    ->withPaths([__DIR__ . '/legacy'])    // in a Laravel app: app/ and routes/
+    ->withSets([NimbusSetList::LARAVEL_TO_NIMBUS])
+    ->withImportNames(importShortClasses: false, removeUnusedImports: true);
+```
+
+```php title="legacy/OrderController.php" test
+<?php
+
+namespace App\Http\Controllers;
+
+use Illuminate\Http\Request;
+
+final class OrderController
+{
+    public function show(Request $request, int $id)
+    {
+        abort_if($id < 1, 404, 'Order not found.');
+
+        return response()->json(['id' => $id, 'expand' => $request->query('expand')], 200);
+    }
+}
+```
+
+```bash test
+pam vendor/bin/rector process --dry-run || test $? -eq 2   # shows the diff; exits with 2 when files would change
+pam vendor/bin/rector process             # applies it
+grep -F '$response->json([' legacy/OrderController.php
+grep -F 'throw new HttpException(404, ProblemCode::NotFound' legacy/OrderController.php
+```
+
+`--dry-run` exits with `2` when it would change a file, so it also works as a CI check that nothing is left to convert. The controller after the run:
+
+```php
+<?php
+
+namespace App\Http\Controllers;
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Nimbus\Http\HttpException;
+use Nimbus\Http\ProblemCode;
+
+final class OrderController
+{
+    public function show(Request $request, int $id, Response $response)
+    {
+        if ($id < 1) {
+            throw new HttpException(404, ProblemCode::NotFound, 'Order not found.');
+        }
+
+        return $response->json(['id' => $id, 'expand' => $request->getQuery('expand')], 200);
+    }
+}
+```
+
+What the set rewrites:
+
+| Rule | Laravel | Nimbus |
+| --- | --- | --- |
+| `RenameClassRector` | `Illuminate\Http\Request`, `JsonResponse`, `Response`, `FormRequest`, `JsonResource`, `ResourceCollection`, the `Http`, `Cache` and `Hash` facades and the HTTP client classes | `Pam\Http\Request`, `Pam\Http\Response`, `Nimbus\Validation\FormRequest`, `Nimbus\Http\JsonResource`, `Nimbus\Http\ResourceCollection`, `Nimbus\Http\Client\Http`, `Nimbus\Cache\Cache`, `Nimbus\Security\Hash` |
+| `LaravelRequestCallToNimbusRector` | `$request->query('x')`, `header('x')`, `header()`, `getContent()`, `method()` | `getQuery('x')`, `getHeader('x')`, `headers()`, `body()`, `->method` |
+| | `$request->input()`, `all()`, `has()`, `filled()`, `only()`, `bearerToken()`, `json('x')` | `Nimbus\Http\RequestData::input($request, ...)` and the matching helpers |
+| `ResponseHelperToResponseParameterRector` | `response()->json($d, 201)`, `response()->noContent()` | `$response->json($d, 201)`, `$response->status(204)`, adding a `Response $response` parameter to the action |
+| `RouteFacadeToRouterRector` | `Route::get(...)`, `Route::prefix('v1')->group(function () {...})`, `->middleware('auth:sanctum')` | `$router->get(...)`, `->group(function (RouteRegistrar $router) {...})`, `->auth()` |
+| `AbortToHttpExceptionRector` | `abort(404, 'x')`, `abort_if()`, `abort_unless()` | `throw new HttpException(404, ProblemCode::NotFound, 'x')` |
+
+Left for a manual review: `response()->json()` with headers or options, `response()` inside a Laravel middleware, `Route::group([...])` with an array, `Route::controller()`, `abort()` with a status that has no `ProblemCode` (402, for instance), and the entities, queries, jobs, validation and authentication the sections below cover. Laravel prefixes `routes/api.php` with `api` on its own and Nimbus does not: wrap the converted file in `$router->prefix('api')->group(...)`.
