@@ -1,0 +1,244 @@
+---
+title: Admin Panel
+description: List, search, create, edit and delete Arcano entities in a server-rendered admin panel with pushinbr/nimbus-admin, behind the Gate and without credential fields.
+examples:
+  template: web
+---
+
+`pushinbr/nimbus-admin` adds an admin panel over your Arcano entities: a dashboard, and for each resource a list with search, sorting and filters, a form to create and edit, and bulk actions. The pages are rendered on the server from the package's own templates, so the application needs no Node or build step. The panel is closed until the application defines who may open it, and credential fields never reach it.
+
+## Requirements
+
+The panel runs on what the `web` template of `pam init` already has: `ArcanoServiceProvider`, `SessionServiceProvider` (which also checks CSRF tokens) and an `Auth\Authenticator` such as `SessionAuthenticator`. A request without them fails with a `LogicException` that names the missing piece.
+
+```bash test
+pam composer require pushinbr/nimbus-admin
+```
+
+## Quick Start
+
+An entity to manage, with a field that holds a secret:
+
+```php title="app/Models/Product.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'product', table: 'products')]
+class Product
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(120)')]
+    public string $name = '';
+
+    #[Column(type: 'integer', name: 'price_in_cents')]
+    public int $priceInCents = 0;
+
+    #[Column(type: 'string(64)', name: 'webhook_secret')]
+    public string $webhookSecret = '';
+}
+```
+
+```php title="database/migrations/20261229.000000_0_create_products.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Migration;
+
+use Arcano\Migrations\Migration;
+
+class CreateProducts extends Migration
+{
+    protected const DATABASE = 'default';
+
+    public function up(): void
+    {
+        $this->table('products')
+            ->addColumn('id', 'primary')
+            ->addColumn('name', 'string', ['nullable' => false, 'size' => 120])
+            ->addColumn('price_in_cents', 'integer', ['nullable' => false, 'defaultValue' => 0])
+            ->addColumn('webhook_secret', 'string', ['nullable' => false, 'size' => 64])
+            ->create();
+    }
+
+    public function down(): void
+    {
+        $this->table('products')->drop();
+    }
+}
+```
+
+A resource adjusts the fields the panel reads from the entity. Here the price gets a label and a help text, and the name becomes searchable:
+
+```php title="app/Admin/ProductAdmin.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Admin;
+
+use App\Models\Product;
+use Nimbus\Admin\AdminResource;
+
+final class ProductAdmin extends AdminResource
+{
+    protected string $entity = Product::class;
+
+    public function fields(array $fields): array
+    {
+        $fields['name']->searchable()->sortable();
+        $fields['priceInCents']->label('Price (cents)')->help('Whole cents: 1990 is 19.90.');
+
+        return $fields;
+    }
+}
+```
+
+Register the panel and the `viewAdmin` ability in a service provider. Without `viewAdmin` the panel answers `403` to everyone:
+
+```php title="app/Providers/AdminProvider.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Providers;
+
+use App\Admin\ProductAdmin;
+use App\Models\User;
+use Nimbus\Admin\Admin;
+use Nimbus\App;
+use Nimbus\Auth\Principal;
+use Pam\Contracts\Http\ApplicationInterface;
+use Pam\Contracts\Package\ServiceProviderInterface;
+
+final readonly class AdminProvider implements ServiceProviderInterface
+{
+    public function register(ApplicationInterface $application): void
+    {
+        if (! $application instanceof App) {
+            throw new \InvalidArgumentException('AdminProvider requires Nimbus\\App.');
+        }
+        Admin::panel($application, '/admin', loginUrl: '/login')->resource(ProductAdmin::class);
+
+        $application->gate()->define(
+            'viewAdmin',
+            static fn (Principal $user): bool => $user instanceof User && $user->email === 'admin@example.com',
+        );
+    }
+
+    public function boot(ApplicationInterface $application): void
+    {
+    }
+}
+```
+
+```bash test
+sed -i 's|^\$app->provider(new AppServiceProvider());|&\n$app->provider(new \\App\\Providers\\AdminProvider());|' bootstrap/app.php
+pam exec bin/migrate
+```
+
+This test signs in as a guest, a user and the admin:
+
+```php title="tests/Feature/AdminTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\Product;
+use Database\Factories\UserFactory;
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+final class AdminTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_only_the_admin_opens_the_panel_and_secrets_stay_out(): void
+    {
+        $product = new Product();
+        $product->name = 'Anvil';
+        $product->priceInCents = 1990;
+        $product->webhookSecret = 'whsec_live_123';
+        $this->application()->container()->get(ArcanoManager::class)->entityManager()->persist($product)->run();
+
+        $this->get('/admin/products')->assertRedirect('/login?redirect=%2Fadmin%2Fproducts');
+
+        UserFactory::new()->create(['email' => 'ana@example.com']);
+        $user = $this->browser();
+        $user->post('/login', ['email' => 'ana@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
+        $user->get('/admin/products')->assertForbidden();
+
+        UserFactory::new()->create(['email' => 'admin@example.com']);
+        $admin = $this->browser();
+        $admin->post('/login', ['email' => 'admin@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
+        $admin->get('/admin/products')
+            ->assertOk()
+            ->assertHeader('x-frame-options', 'DENY')
+            ->assertSee('Anvil')
+            ->assertSee('Price (cents)')
+            ->assertDontSee('whsec_live_123')
+            ->assertDontSee('Webhook Secret');
+    }
+}
+```
+
+```bash test
+pam test --filter AdminTest
+```
+
+## Resources
+
+`->resource()` takes an `AdminResource` subclass, or an entity class for the defaults: every column, labeled from its name. The URL segment comes from the class name (`BlogPost` is `/admin/blog-posts`). A subclass can override:
+
+| Method | What it changes |
+| --- | --- |
+| `fields(array $fields)` | the fields of the list and the form, keyed by property: change, reorder, `unset()` or add `AdminField`s |
+| `query(Select $select, Request $request)` | the rows the panel sees, for instance only the signed-in user's |
+| `saving(object $entity, bool $creating)` | the entity just before it is saved |
+| `input()` | an `Input` class that validates the form instead of the field rules |
+| `actions()` | bulk actions (`AdminAction`) besides `delete` |
+| `perPage()`, `defaultSort()`, `title(object $entity)`, `label()` | page size (25), sorting (primary key, newest first), how a record is named, the menu label |
+
+Fields are `Nimbus\Admin\AdminField`s, built from the entity and changed fluently: `label()`, `required()`, `nullable()`, `maxLength()`, `rules()`, `options()`, `help()`, `readonly()`, `onList()`, `onForm()`, `hidden()`, `sortable()`, `searchable()`, `filterable()` and `format()` for the text shown in the list. To add one, use `AdminField::text()`, `textarea()`, `email()`, `number()`, `decimal()`, `boolean()`, `date()`, `datetime()`, `select()` (options or a backed enum) or `belongsTo()`.
+
+## Access
+
+- Every route of the panel needs the `viewAdmin` ability. The panel stays closed until the application defines it (or a Gate `before()` hook decides): a principal's own `can()` or a token's scope is not enough.
+- Guests are sent to `loginUrl` with `?redirect=`; without `loginUrl` they get `401`.
+- When the entity has a Gate policy, or the Gate defines the ability, the list also needs `viewAny`, the form `create` or `update`, and removal `delete`, checked against the entity.
+- A `belongsTo` field offers and accepts only the rows the target resource's `query()` returns, and none without `viewAny` on the target, so a scoped admin cannot see or link records outside the scope.
+- Every response carries `Cache-Control: no-store, private`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and a `Content-Security-Policy` that allows only the panel's own scripts and styles and no framing.
+- Writes go through the session's CSRF check.
+
+## Secrets
+
+Fields whose property or column is a credential (`Nimbus\Database\EntityFields::SECRETS`: `password`, `password_hash`, `remember_token`, `api_token`, `token_hash`, `secret`, `two_factor_secret` and the rest, in any spelling such as `apiToken`) never reach the panel, whatever the resource says. Other fields whose name contains a secret part (`token`, `secret`, `password`, `apikey`, `credential`, `session`... the rule of the [audit log](/packages/nimbus/audit/)) are hidden by default when they hold text; numbers, booleans and dates under such names (`tokenExpiresAt`) stay shown. A resource can show one of them again with `onForm()`, and saving the form keeps its value.
+
+## Texts and Templates
+
+`->locale('pt_BR')` switches the built-in texts (`en` by default), and `->messages([...])` replaces some of them by key. The `views` argument of `Admin::panel()` is a directory whose `.nim.php` files replace the built-in templates of the same name (`layout`, `dashboard`, `index`, `form`, `field`, `error`).
+
+:::note[Next Nimbus release]
+Merged and not yet on Packagist (`pushinbr/nimbus-admin` 0.8.8): the panel becomes a Vue 3 application that ships prebuilt inside the package, over a JSON API under `/admin/api`, with file and image fields, `hasMany` children and tools such as the queue dashboard. The application still needs no Node or build step.
+:::
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `403` for every user | the application has not defined `viewAdmin`, or it returns `false` for this user |
+| `The admin panel requires Nimbus\Session\SessionServiceProvider.` | the application has no session middleware (the `api` template); use the `web` template or register it |
+| `The admin panel requires an Auth\Authenticator such as SessionAuthenticator.` | no `Authenticator` bound in the container |
+| A column is missing from the list | it has a credential or secret name; show it again with `onList()`/`onForm()` only if it is not a secret |
+| `Invalid admin resource slug` or `already registered` | two resources map to the same URL segment, or the class name gives an invalid one |

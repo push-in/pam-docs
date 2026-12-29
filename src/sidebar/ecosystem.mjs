@@ -125,6 +125,7 @@ export default [
           item('Performance', 'packages/nimbus/performance'),
           item('Views', 'packages/nimbus/views'),
           item('Translation', 'packages/nimbus/translation'),
+          item('Admin Panel', 'packages/nimbus/admin'),
         ]),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),
