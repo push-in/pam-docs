@@ -104,6 +104,7 @@ export default [
           item('Session & Cookies', 'packages/nimbus/session'),
           item('File Storage', 'packages/nimbus/storage'),
           item('Factories & Seeders', 'packages/nimbus/factories'),
+          item('Retries & Deadlines', 'packages/nimbus/resilience'),
         ]),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),
