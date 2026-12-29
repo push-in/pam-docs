@@ -793,8 +793,9 @@ const footer = [
   .hero-pill-tag {
     padding: 0.1rem 0.5rem;
     border-radius: 999px;
-    background: var(--pam-accent);
-    color: #fff;
+    /* 5.6:1 in the light theme, 8.3:1 in the dark one (white on the accent was 3.96 and 3.11) */
+    background: var(--pam-accent-text);
+    color: var(--pam-bg);
     font-size: 0.6875rem;
     font-weight: 700;
     letter-spacing: 0.02em;
