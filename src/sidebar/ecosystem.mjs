@@ -99,6 +99,7 @@ export default [
       group('Server Packages', [
         group('Nimbus', [
           item('Overview', 'packages/nimbus'),
+          item('First-Party Packages', 'packages/nimbus/packages'),
           item('Cache', 'packages/nimbus/cache'),
           item('Redis', 'packages/nimbus/redis'),
           item('Session & Cookies', 'packages/nimbus/session'),
