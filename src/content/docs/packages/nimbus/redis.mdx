@@ -131,18 +131,31 @@ For a token bucket per client, use `RateLimitMiddleware` with the Redis store:
 ```php
 use Nimbus\Middleware\RateLimitMiddleware;
 use Nimbus\Redis\RedisRateLimitStore;
-use Pam\Http\Request;
 
 $app->middleware(new RateLimitMiddleware(
     requestsPerSecond: 20,
     burst: 40,
     store: new RedisRateLimitStore($redis),
-    keyResolver: static fn (Request $request): string =>
-        'token:' . $request->getHeader('authorization', 'anonymous'),
 ));
 ```
 
-Each consumption is one atomic Lua script. Without `keyResolver`, the key is the client address: the IPv4 address, or the IPv6 /56 network.
+Each consumption is one atomic Lua script. Without `keyResolver`, the key is the client address: the IPv4 address, or the IPv6 /56 network. Behind a proxy, key by `ClientIpResolver::rateLimitKey()` with the proxy addresses you trust:
+
+```php
+use Nimbus\Http\ClientIpResolver;
+use Pam\Http\Request;
+
+$clientIp = new ClientIpResolver(trustedProxies: ['10.0.0.0/8']);
+
+$app->middleware(new RateLimitMiddleware(
+    requestsPerSecond: 20,
+    burst: 40,
+    store: new RedisRateLimitStore($redis),
+    keyResolver: static fn (Request $request): string => $clientIp->rateLimitKey($request),
+));
+```
+
+Key by an identity you have verified: a raw header such as `Authorization` lets a client pick a fresh bucket per request, and would store the token in Redis key names. For a limit per user, add the middleware to a route group that runs after authentication and key by the user's id.
 
 ## Response Cache
 

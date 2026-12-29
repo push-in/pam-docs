@@ -1,0 +1,157 @@
+---
+title: Scopes
+description: Add conditions to every Arcano query of a role with scopes, keep them safe from orWhere(), and use required scopes (Arcano 0.2.16+) for tenant isolation that no query can drop.
+---
+
+A scope adds conditions to every query of a role: hide soft-deleted rows, keep a default order, or limit a tenant to
+its own rows. Arcano has two kinds. A plain **scope** is a default that a query may replace. A **required scope**
+(Arcano 0.2.16 and later) applies to every query of the role, and only an explicit `withoutRequiredScope()` lifts it.
+
+## Writing a Scope
+
+A scope implements `Arcano\ORM\Select\ScopeInterface`. Its `apply()` receives the query builder of the select, after
+the conditions of the query were registered, and uses **property** names, like `where()`.
+
+```php title="src/Scopes/NotDeletedScope.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Scopes;
+
+use Arcano\ORM\Select\QueryBuilder;
+use Arcano\ORM\Select\ScopeInterface;
+
+final class NotDeletedScope implements ScopeInterface
+{
+    public function apply(QueryBuilder $query): void
+    {
+        $query->wrapWhere();                 // puts the query's own conditions in parentheses
+        $query->where('deletedAt', null);
+    }
+}
+```
+
+Start `apply()` with `wrapWhere()`. Without it, a query `where('id', 1)->orWhere('id', 2)` compiles to
+`id = 1 OR id = 2 AND deleted_at IS NULL`, and SQL reads that as `id = 1 OR (id = 2 AND deleted_at IS NULL)`: row 1
+comes back even when it is deleted. With it, the SQL is `(id = 1 OR id = 2) AND deleted_at IS NULL`. `wrapWhere()`
+does nothing when there are no conditions yet.
+
+For simple conditions, `Arcano\ORM\Select\QueryScope` is a ready-made scope:
+
+```php
+use Arcano\ORM\Select\QueryScope;
+
+$select->scope(new QueryScope(['deletedAt' => null], ['publishedAt' => 'DESC'], wrapWhere: true));
+```
+
+## Applying a Scope
+
+Give the class to the entity, and every select of the role created by its repository applies it:
+
+```php
+#[Entity(role: 'post', table: 'posts', scope: NotDeletedScope::class)]
+class Post
+```
+
+A query can replace a plain scope or drop it:
+
+```php
+$posts->select()->scope(new OtherScope());   // OtherScope instead of NotDeletedScope
+$posts->select()->scope();                   // no scope: deleted rows too
+$authors->select()->load('posts', ['scope' => false]);   // the loaded posts without their scope
+```
+
+Arcano builds the scope class with the container of its `Factory` (a `Spiral\Core\Container` unless you pass your own
+as `new Factory($dbal, factory: $container)`), so its constructor can ask for services, as below.
+
+## Required Scopes
+
+:::note
+`RequiredScopeInterface` and `withoutRequiredScope()` are in Arcano 0.2.16 and later. With 0.2.15, every scope is a
+plain scope.
+:::
+
+For a filter that must hold, such as the tenant of a multi-tenant application, implement
+`Arcano\ORM\Select\RequiredScopeInterface`. It has the same `apply()` method.
+
+```php title="src/Scopes/TenantScope.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Scopes;
+
+use Arcano\ORM\Select\QueryBuilder;
+use Arcano\ORM\Select\RequiredScopeInterface;
+
+final class TenantScope implements RequiredScopeInterface
+{
+    public function __construct(private TenantContext $tenant) {}
+
+    public function apply(QueryBuilder $query): void
+    {
+        $query->where('tenantId', $this->tenant->id ?? throw new \LogicException('No tenant for this query.'));
+    }
+}
+```
+
+```php title="src/Scopes/TenantContext.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Blog\Scopes;
+
+final class TenantContext
+{
+    public ?int $id = null;
+}
+```
+
+```php
+use Spiral\Core\Container;
+
+$tenant = new TenantContext();
+$container = new Container();
+$container->bindSingleton(TenantContext::class, $tenant);
+
+$orm = new ORM(new Factory($dbal, factory: $container), new Schema($schema));
+
+$tenant->id = 1;            // set per request, by your tenant middleware
+$orm->getRepository(Article::class)->findAll();   // only the rows of tenant 1
+```
+
+Compared with a plain scope:
+
+- It applies to the root of **every** `Select` of the role, also one built without the repository, and to its joined,
+  post-loaded, pivot and morphed relations.
+- `scope($extra)` and the `scope` option of `load()` apply `$extra` first and the required scope after it, instead of
+  replacing it. `scope()`, `scope(null)` and `'scope' => false` remove only that extra scope.
+- The conditions registered before it are always put in parentheses, so `orWhere()` cannot bypass it, whether or not
+  `apply()` calls `wrapWhere()`.
+- SQL written with the database layer (`$dbal->database()->select()`, `query()`) is not covered.
+
+### Reading Every Tenant
+
+`withoutRequiredScope()` reads the rows of the role, and of the relations that select loads, outside their required
+scopes. Keep it to administration jobs:
+
+```php
+$all = $orm->getRepository(Article::class)->select()->withoutRequiredScope()->fetchAll();
+
+$orm->getHeap()->clean();
+```
+
+The entities it reads stay in the heap. A later lazy relation or reference that points to one of them resolves to it
+without a query, and so without the scope. Clean the heap after the job when the same ORM serves tenant reads
+afterwards.
+
+In a Nimbus application, [`nimbus-tenancy`](https://github.com/push-in/pam/blob/main/packages/nimbus-tenancy/README.md)
+adds the tenant condition to the roles you protect with `ArcanoTenancy::protect()`, so you do not write a tenant scope
+yourself.
+
+## Next Steps
+
+- [Queries & Writes](/packages/arcano/queries/): the conditions a scope can use.
+- [Nimbus & PAM Workers](/packages/arcano/nimbus/): per-request state such as the current tenant.

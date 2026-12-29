@@ -1,0 +1,243 @@
+---
+title: Quick Start
+description: Install Arcano, map two entities with attributes, add a repository method and query an SQLite database with PAM, in one directory.
+---
+
+This page builds a small Arcano project from an empty directory: two entities, a repository with one query method,
+and a script that saves an author with posts and reads them back. It uses SQLite in memory, so it needs nothing but
+[PAM](/getting-started/installation/). In a Nimbus application, the provider does the setup step for you; see
+[Nimbus & PAM Workers](/packages/arcano/nimbus/).
+
+## Create the Project
+
+```bash
+mkdir arcano-demo && cd arcano-demo
+pam composer init --name=acme/arcano-demo --autoload=src/ --no-interaction
+pam composer require pushinbr/arcano
+```
+
+`--autoload=src/` maps the `Acme\ArcanoDemo\` namespace to `src/`. The examples below use that namespace.
+
+## Define the Entities
+
+An entity is a plain class. `#[Entity]` names its *role* (the name the ORM uses for it) and its table, and `#[Column]`
+maps a property to a column. `HasMany` makes `posts` a list of `Post` entities, linked by an `author_id` column that
+Arcano adds to the `posts` table.
+
+```php title="src/Entities/Author.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\ArcanoDemo\Entities;
+
+use Acme\ArcanoDemo\Repositories\AuthorRepository;
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+use Arcano\Annotated\Annotation\Relation\HasMany;
+
+#[Entity(role: 'author', table: 'authors', repository: AuthorRepository::class)]
+class Author
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(120)')]
+    public string $name = '';
+
+    /** @var list<Post> */
+    #[HasMany(target: Post::class, collection: 'array')]
+    public array $posts = [];
+}
+```
+
+```php title="src/Entities/Post.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\ArcanoDemo\Entities;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+
+#[Entity(role: 'post', table: 'posts')]
+class Post
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(200)')]
+    public string $title = '';
+
+    #[Column(type: 'boolean', default: false)]
+    public bool $published = false;
+}
+```
+
+## Add a Repository
+
+Every role has a repository with `findByPK()`, `findOne()`, `findAll()` and `select()`. Name your own class in
+`#[Entity(repository: ...)]` to add query methods next to them:
+
+```php title="src/Repositories/AuthorRepository.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\ArcanoDemo\Repositories;
+
+use Acme\ArcanoDemo\Entities\Author;
+use Arcano\ORM\Select\Repository;
+
+/** @extends Repository<Author> */
+final class AuthorRepository extends Repository
+{
+    /** @return list<Author> */
+    public function withPublishedPosts(): array
+    {
+        return $this->select()
+            ->distinct()
+            ->where('posts.published', true)
+            ->load('posts', ['where' => ['published' => true]])
+            ->orderBy('name')
+            ->fetchAll();
+    }
+}
+```
+
+`where('posts.published', true)` joins the relation to keep only authors with a published post, and the `where` of
+`load()` keeps only those posts in `$author->posts`.
+
+## Build the ORM
+
+The ORM needs a database connection and a schema compiled from your entities. Compiling reads the entity classes, so
+an application does it once and caches the result (Nimbus's `ArcanoSchemaCompiler` does that). `SyncTables` creates
+the tables in this empty database; an application uses [migrations](/packages/arcano/migrations/) instead.
+
+```php title="orm.php"
+<?php
+
+declare(strict_types=1);
+
+use Arcano\Annotated\Embeddings;
+use Arcano\Annotated\Entities;
+use Arcano\Annotated\Locator\TokenizerEmbeddingLocator;
+use Arcano\Annotated\Locator\TokenizerEntityLocator;
+use Arcano\Annotated\MergeColumns;
+use Arcano\Annotated\MergeIndexes;
+use Arcano\Annotated\TableInheritance;
+use Arcano\Database\Config\DatabaseConfig;
+use Arcano\Database\Config\SQLite\MemoryConnectionConfig;
+use Arcano\Database\Config\SQLiteDriverConfig;
+use Arcano\Database\DatabaseManager;
+use Arcano\ORM\Factory;
+use Arcano\ORM\ORM;
+use Arcano\ORM\Schema;
+use Arcano\Schema\Compiler;
+use Arcano\Schema\Generator as G;
+use Arcano\Schema\Registry;
+use Spiral\Tokenizer\Config\TokenizerConfig;
+use Spiral\Tokenizer\Tokenizer;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$dbal = new DatabaseManager(new DatabaseConfig([
+    'default' => 'default',
+    'databases' => ['default' => ['connection' => 'sqlite']],
+    'connections' => [
+        'sqlite' => new SQLiteDriverConfig(connection: new MemoryConnectionConfig()),
+    ],
+]));
+
+$classes = (new Tokenizer(new TokenizerConfig([
+    'directories' => [__DIR__ . '/src/Entities'],
+])))->classLocator();
+
+$schema = (new Compiler())->compile(new Registry($dbal), [
+    new G\ResetTables(),
+    new Embeddings(new TokenizerEmbeddingLocator($classes)),
+    new Entities(new TokenizerEntityLocator($classes)),
+    new TableInheritance(),
+    new MergeColumns(),
+    new G\GenerateRelations(),
+    new G\GenerateModifiers(),
+    new G\ValidateEntities(),
+    new G\RenderTables(),
+    new G\RenderRelations(),
+    new G\RenderModifiers(),
+    new G\ForeignKeys(),
+    new MergeIndexes(),
+    new G\SyncTables(),
+    new G\GenerateTypecast(),
+]);
+
+return new ORM(new Factory($dbal), new Schema($schema));
+```
+
+For a database file, use `new SQLite\FileConnectionConfig(database: __DIR__ . '/database.sqlite')`
+(`Arcano\Database\Config\SQLite\FileConnectionConfig`). MySQL, PostgreSQL and SQL Server use `MySQLDriverConfig`,
+`PostgresDriverConfig` and `SQLServerDriverConfig` with a TCP or DSN connection config, in the same place.
+
+## Save and Query
+
+```php title="quickstart.php"
+<?php
+
+declare(strict_types=1);
+
+use Acme\ArcanoDemo\Entities\Author;
+use Acme\ArcanoDemo\Entities\Post;
+use Arcano\ORM\EntityManager;
+
+/** @var Arcano\ORM\ORM $orm */
+$orm = require __DIR__ . '/orm.php';
+
+$author = new Author();
+$author->name = 'Ada';
+foreach (['Notes on the Analytical Engine' => true, 'Unfinished draft' => false] as $title => $published) {
+    $post = new Post();
+    $post->title = $title;
+    $post->published = $published;
+    $author->posts[] = $post;
+}
+
+// One unit of work: inserts the author, then both posts with its id.
+(new EntityManager($orm))->persist($author)->run();
+
+$authors = $orm->getRepository(Author::class);
+
+$orm->getHeap()->clean();
+$ada = $authors->findByPK($author->id);
+printf("#%d %s, %d posts\n", $ada->id, $ada->name, count($ada->posts));
+
+$orm->getHeap()->clean();
+foreach ($authors->withPublishedPosts() as $found) {
+    printf("%s published: %s\n", $found->name, implode(', ', array_map(fn (Post $p) => $p->title, $found->posts)));
+}
+```
+
+```bash
+pam quickstart.php
+```
+
+```text
+#1 Ada, 2 posts
+Ada published: Notes on the Analytical Engine
+```
+
+`findByPK()` returns the author without its posts and loads them the first time you read `$ada->posts`, because
+relations are lazy by default. `withPublishedPosts()` loads them up front, filtered.
+
+:::note[Why clean the heap?]
+The heap is Arcano's identity map: a row it has already loaded comes back as the same object, with the relations it
+already has. Without `getHeap()->clean()` before `withPublishedPosts()`, the author would come back with the two
+posts that `findByPK()` loaded, not the filtered one. In a web application every request starts with an empty heap;
+see [Persistent Workers](/packages/arcano/nimbus/#persistent-workers).
+:::
+
+## Next Steps
+
+- [Entities & Relations](/packages/arcano/entities/): more column types and the other relations.
+- [Queries & Writes](/packages/arcano/queries/): everything a `Select` and the entity manager do.
+- [Migrations](/packages/arcano/migrations/): replace `SyncTables` with migrations you can review.
