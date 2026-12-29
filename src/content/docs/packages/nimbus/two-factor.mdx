@@ -1,0 +1,238 @@
+---
+title: Two-Factor Authentication
+description: Add TOTP codes, recovery codes and passkeys to the Nimbus login with pushinbr/nimbus-2fa, with a login challenge, step-up for factor changes and lockouts shared by every worker.
+examples:
+  template: web
+---
+
+`pushinbr/nimbus-2fa` adds the second step of the login:
+
+- **TOTP** (RFC 6238, the 6-digit codes of authenticator apps), confirmed with a code before it is turned on;
+- single-use **recovery codes**;
+- **passkeys** (WebAuthn), for the login and as a second factor;
+- a **login challenge**: a user with a second factor gets a `challenge_token` instead of the tokens, and the tokens only come after the code or the passkey.
+
+TOTP uses `spomky-labs/otphp`. QR codes (`bacon/bacon-qr-code`) and passkeys (`web-auth/webauthn-lib`) are optional.
+
+## Installation
+
+```bash test
+pam composer require pushinbr/nimbus-2fa
+```
+
+The package refuses, through Composer's `conflict`, the versions of these libraries that have a published security advisory: `spomky-labs/otphp` before 11.4.5 (or 11.5.2), `web-auth/webauthn-lib` before 5.3.18 and `spomky-labs/cbor-php` before 3.4.3 (3.3.5 on the 3.3 line). If your lock file holds an older one, update it first: `pam composer update web-auth/webauthn-lib -W`.
+
+Publish its three migrations and run them:
+
+```bash test
+pam bin/nimbus tinker --execute='$m = $app->container()->get(\Nimbus\Database\ArcanoMigrationManager::class); $m->publish("create_two_factor_tables", \Nimbus\TwoFactor\TwoFactorTablesMigration::class); $m->publish("add_webauthn_credential_kind", \Nimbus\TwoFactor\WebauthnCredentialKindMigration::class); $m->publish("add_two_factor_lock_count", \Nimbus\TwoFactor\TwoFactorLockCountMigration::class);'
+pam exec bin/migrate
+```
+
+They create `two_factor_credentials`, `two_factor_challenges` and `webauthn_credentials`. The second adds `webauthn_credentials.kind` (`passkey` or `restore`, see [Restore Keys](#restore-keys-android)), and the third `two_factor_credentials.lock_count`, which makes each consecutive lockout last longer. Upgrading from an older 0.8 release, publish the ones you are missing; existing rows stay valid.
+
+The discovered `TwoFactorServiceProvider` registers, unless the application already did:
+
+- `TwoFactorStore`, over the application's `ArcanoDatabaseProvider`;
+- `TwoFactor`, when `APP_KEY` is set (the TOTP secret is encrypted with it). The issuer shown in the authenticator app is `APP_NAME`;
+- `Passkeys`, when `web-auth/webauthn-lib` is installed and `WEBAUTHN_RP_ID` is set (`WEBAUTHN_RP_NAME` defaults to `APP_NAME`; `WEBAUTHN_ORIGINS`, comma-separated, to `https://{WEBAUTHN_RP_ID}`).
+
+## Quick Start
+
+`TwoFactor` is the TOTP engine. This test turns TOTP on for a user, answers with the code an authenticator app would show, and checks that each code and each recovery code works once:
+
+```php title="tests/Feature/TwoFactorTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use Database\Factories\UserFactory;
+use Nimbus\Testing\RefreshDatabase;
+use Nimbus\TwoFactor\TwoFactor;
+use OTPHP\TOTP;
+use Tests\TestCase;
+
+final class TwoFactorTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_totp_is_confirmed_then_each_code_works_once(): void
+    {
+        $user = UserFactory::new()->create(['email' => 'ana@example.com']);
+        $twoFactor = $this->application()->container()->get(TwoFactor::class);
+
+        $enrollment = $twoFactor->enable($user->identifier(), $user->email);
+        self::assertStringStartsWith('otpauth://totp/', $enrollment->uri);
+        self::assertFalse($twoFactor->enabled($user->identifier())); // not before confirm()
+
+        // What the authenticator app shows: the current code of the secret.
+        $code = TOTP::createFromSecret($enrollment->secret)->now();
+        $recoveryCodes = $twoFactor->confirm($user->identifier(), $code);
+        self::assertIsArray($recoveryCodes);
+        self::assertTrue($twoFactor->enabled($user->identifier()));
+
+        self::assertFalse($twoFactor->verify($user->identifier(), $code)); // a code is accepted once
+        self::assertFalse($twoFactor->verify($user->identifier(), '000000'));
+
+        self::assertTrue($twoFactor->useRecoveryCode($user->identifier(), $recoveryCodes[0]));
+        self::assertFalse($twoFactor->useRecoveryCode($user->identifier(), $recoveryCodes[0])); // single use
+    }
+}
+```
+
+```bash test
+pam test --filter TwoFactorTest
+```
+
+In an application, show `$enrollment->uri` as a QR code (`$enrollment->qrSvg()` with `bacon/bacon-qr-code`) or let the user copy `$enrollment->secret`, then call `confirm()` with the first code they type. `confirm()` returns the recovery codes, which you show once, or `null` for a wrong code.
+
+## Login with a Challenge (APIs)
+
+For token-based APIs, the package wraps the application's `TokenPairIssuer` ([Access and refresh tokens](/packages/nimbus/authentication/#access-and-refresh-tokens)) in a `TwoFactorLogin` and registers the `/auth/two-factor/...` routes. These services only exist after the providers boot, and after `$app->boot()` the application accepts no more routes, so this setup runs in a provider. The package ships one, `TwoFactorAppProvider`. Register it in `bootstrap/app.php`, after `ArcanoServiceProvider` and after you build `$pairs`:
+
+```php
+use Nimbus\TwoFactor\TwoFactorAppProvider;
+
+$app->provider(new TwoFactorAppProvider($pairs));
+```
+
+When it boots, it builds the `TwoFactorLogin` around `$pairs` (with `Passkeys` when configured), binds it in the container and registers the two-factor routes, with the same per-client throttle as `AuthRoutes` ([Rate limit per client](/packages/nimbus/authentication/#rate-limit-per-client)). Options: `path` (`/auth`), `label` (the account name in the authenticator app, `fn (string $subject): string`), `throttleStore`, `throttleBurst` and `clientIp`. Without `APP_KEY` or without the database, the boot fails with a message that says what is missing.
+
+The application's login route takes the `TwoFactorLogin` and issues through it, after checking the password:
+
+```php
+use Nimbus\TwoFactor\TwoFactorLogin;
+
+$router->post('auth/login', static function (Request $request, Response $response, TwoFactorLogin $login): Response {
+    // ... find $user by the e-mail address sent
+    if ($user === null || !Hash::check($input->password, $user->password)) {
+        throw new HttpException(401, ProblemCode::Unauthenticated, 'Invalid credentials.');
+    }
+
+    return $response->header('cache-control', 'no-store')->header('pragma', 'no-cache')
+        ->json($login->issueLoginToken('user:' . $user->id, ['orders:read']));
+});
+```
+
+A user without a second factor gets the tokens directly. One with a second factor gets:
+
+```json
+{"two_factor_required": true, "challenge_token": "9f…", "methods": ["totp", "recovery_code"], "expires_in": 300}
+```
+
+`SocialLogin` of `pushinbr/nimbus-socialite` accepts the same `$login` as its `LoginTokenIssuer`, so social logins go through the same challenge.
+
+To change how long a challenge lasts (`challengeSeconds`, 300) or its attempts (`maxAttempts`, 5), or to register the two-factor routes in the same `AuthRoutes` as the other account routes, write your own provider and build the `TwoFactorLogin` in its `boot()`, which runs after the package's provider: `new AuthRoutes(tokens: $pairs, extensions: [new TwoFactorRoutes($login)])`. The same code in `bootstrap/app.php` cannot work: before the boot, `$container->get(TwoFactor::class)` throws `Unable to resolve parameter $database`, and after it, registering routes throws `Pam application configuration is frozen`.
+
+:::note[Next Nimbus release]
+The login routes of the package (`/two-factor/challenge`, `/two-factor/passkey/options` and `/two-factor/passkey`) will answer `Cache-Control: no-store` with `Pragma: no-cache` themselves. In `pushinbr/nimbus-2fa` 0.8.8, the version Composer installs today, only the routes that return secrets do.
+:::
+
+## Routes
+
+All under `{path}/two-factor`, with the per-client throttle of the account routes.
+
+| Route | Authenticated | Body | Answer |
+| --- | --- | --- | --- |
+| `POST /challenge` | no | `challenge_token`, `code` or `recovery_code` | tokens; `422` wrong code; `401` invalid, expired or exhausted challenge; `429` locked subject, with `Retry-After` |
+| `POST /passkey/options` | no | `challenge_token` | `token` and `options` for `navigator.credentials.get()` |
+| `POST /passkey` | no | `challenge_token`, `passkey_token`, `credential` | tokens |
+| `POST /totp` | yes | a current factor if a passkey exists | `201` with `secret`, `otpauth_uri` and `qr_svg` (with bacon/bacon-qr-code); `409` if already on; `403` without a current factor |
+| `POST /totp/confirm` | yes | `code` | `recovery_codes` (shown once) |
+| `POST /totp/disable` | yes | `code` | `204` |
+| `POST /recovery-codes` | yes | `code` | new `recovery_codes` |
+| `GET /passkeys` | yes | | list (`id`, `name`, `created_at`, `last_used_at`, `backed_up`) |
+| `POST /passkeys/options` | yes | a current factor if one exists | `token` and `options` for `navigator.credentials.create()`; `403` without a current factor |
+| `POST /passkeys` | yes | `token`, `credential`, `name` | `201` with the passkey |
+| `DELETE /passkeys/{id}` | yes | a current factor | `204`; `403` without a current factor |
+| `POST /step-up/options` | yes | `action` | `token` and `options` for `navigator.credentials.get()`; `404` without a passkey |
+| `POST /step-up` | yes | `action`, `token`, `credential` | `step_up_token`, `action` and `expires_in` (300); `422` invalid signature |
+
+`credential` is the browser's `PublicKeyCredential` as JSON (`credential.toJSON()`), as an object or a string. The `options` use WebAuthn's JSON format (binary fields in base64url): `PublicKeyCredential.parseCreationOptionsFromJSON()` and `parseRequestOptionsFromJSON()` convert them in the browser.
+
+### Changing Factors Needs a Current Factor
+
+A user who already has a second factor must prove a current one to change factors: start TOTP (`POST /totp`, action `totp.enroll`), add a passkey (`POST /passkeys/options`, `passkey.add`) or remove one (`DELETE /passkeys/{id}`, `passkey.remove`). Otherwise a stolen access token would be enough to remove the last factor or to enroll someone else's. The first factor needs nothing.
+
+The body carries one of:
+
+- `code`: the current TOTP code;
+- `recovery_code`: spends a recovery code;
+- `step_up_token`: a passkey confirmation. Ask `POST /step-up/options` with the `action`, sign it with `navigator.credentials.get()` and send the result to `POST /step-up`. The token is good for **one** change of that action, by that subject, for 5 minutes (`TwoFactorRoutes::STEP_UP_SECONDS`).
+
+Without any of them, the answer is `403`; with a wrong code, `422`; with the subject locked, `429` with `Retry-After`. The `DELETE` also takes a JSON body:
+
+```js
+await fetch(`/auth/two-factor/passkeys/${id}`, {
+    method: 'DELETE',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: JSON.stringify({ step_up_token: stepUp.step_up_token }),
+});
+```
+
+`(new TwoFactorRoutes($login))->allowFactorChangesWithoutCurrentFactor()` restores the old behaviour. **It is unsafe**: use it only if a middleware of those routes checks a current factor itself.
+
+## Security Rules
+
+- The TOTP secret is encrypted with `Nimbus\Security\Crypt` (`APP_KEY`, rotated with `APP_PREVIOUS_KEYS`) and only counts after `confirm()` with a correct code.
+- Each code is accepted once: the accepted time step is stored with a conditional update (`totp_last_step < step`), so two workers never accept the same code, and a code older than the last accepted one is refused too.
+- Codes are compared in constant time, with one 30-second step of clock drift accepted each way (`window`, at most 2).
+- Recovery codes (8 by default, `recoveryCodeCount`) carry 80 random bits (`XXXX-XXXX-XXXX-XXXX`). Only their SHA-256 is stored, and they are spent with a compare-and-swap.
+- Ten wrong codes in a row (TOTP or recovery) lock the subject on every worker (the counter is in the database). The first lockout lasts 15 minutes, and each consecutive one twice as long (30 minutes, 1 hour...) up to 24 hours (`lockSeconds`, `maxLockSeconds`). Only a correct code ends the series. Someone who has the password can thus try at most 70 codes on the first day and 10 a day after that, instead of 960 a day. Passkeys keep working during a lockout.
+- A lockout means that someone who has the password is guessing codes. The `onLocked(string $subject, int $lockedUntil, int $lockCount)` callback of `TwoFactor` runs once per lockout, after it is stored, so the application can warn the owner, who should change the password. Its exceptions are not caught.
+- Each login challenge accepts 5 attempts and expires after 5 minutes. Each attempt is counted before the code is checked, so concurrent requests cannot check more codes than that.
+- The `challenge_token` and the passkey ceremony tokens carry 256 bits; only their SHA-256 is stored, and each is single-use.
+- Passkeys ask for `none` attestation and check the origin (`WEBAUTHN_ORIGINS`), the RP ID, the signature and the counter. Errors of the library never reach the response.
+
+## Restore Keys (Android)
+
+Android's Restore Credentials (the `pushinbr/pam-native-credentials` plugin) keeps a WebAuthn credential in the device backup and signs in without a tap on a new device. That key signs **without user verification** and lives in the cloud, so it must never count as a passkey or a second factor. It has its own kind, `restore`, in the same table:
+
+```php
+use Nimbus\TwoFactor\Passkeys;
+
+// SHA-256 of the app's signing certificate, in base64url
+$restoreKeys = Passkeys::forRestoreKeys($store, 'Acme', 'example.com', ['android:apk-key-hash:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU']);
+
+$options = $restoreKeys->registrationOptions('user:42', 'ada@example.com'); // after the login
+$restoreKeys->register('user:42', $options['token'], $credentialJson);
+
+$options = $restoreKeys->authenticationOptions();                          // on the new device
+$subject = $restoreKeys->authenticate($options['token'], $credentialJson); // or null
+```
+
+- Each `Passkeys` instance only registers, lists, deletes and accepts credentials of its own kind. A restore key never signs in through the login passkeys and never completes a `TwoFactorLogin`, which refuses a `restore` instance.
+- `forRestoreKeys()` only accepts Android app origins (`android:apk-key-hash:…`), never a web origin, and asks for `userVerification: discouraged`.
+- Delete the user's restore keys when they sign out of every device, change their password or have their sessions revoked, so an old backup cannot sign in afterwards: `$restoreKeys->deleteAll('user:42')` deletes them and returns how many there were, and leaves the passkeys.
+- Without the `add_webauthn_credential_kind` migration, a `restore` instance throws `\LogicException` and stores nothing: without the column, a restore key would pass for a passkey.
+
+## Direct Use
+
+```php
+$enrollment = $twoFactor->enable('user:42', 'ada@example.com');
+$enrollment->uri;      // otpauth://totp/Acme:ada%40example.com?secret=…&issuer=Acme
+$enrollment->qrSvg();  // needs bacon/bacon-qr-code
+
+$codes = $twoFactor->confirm('user:42', $code);   // the recovery codes, or null
+$twoFactor->verify('user:42', $code);
+$twoFactor->useRecoveryCode('user:42', 'ABCD-EFGH-JKLM-NPQR');
+$twoFactor->check('user:42', $code);              // CodeCheck::Accepted, Rejected or Locked (not checked)
+$twoFactor->assertNotLocked('user:42');           // TwoFactorLockedException (429, retryAfter) when locked
+$twoFactor->regenerateRecoveryCodes('user:42');
+$twoFactor->disable('user:42');
+```
+
+Expired challenges stay in their table until `pam bin/nimbus two-factor:prune` runs: schedule it daily.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `Unable to resolve parameter $database` | `TwoFactor` was fetched before the boot: build the login in a provider's `boot()` |
+| `Pam application configuration is frozen` | routes were registered after `$app->boot()` |
+| `confirm()` returns `null` | the code is wrong, or the device clock is more than one step off |
+| `429` with `Retry-After` | the subject is locked after ten wrong codes |
+| `403` on `POST /totp` or `/passkeys/options` | the user already has a factor: send `code`, `recovery_code` or a `step_up_token` |
+| A Composer conflict on install | the lock file holds a library version with a known advisory: update it with `-W` |
