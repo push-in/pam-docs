@@ -1,0 +1,309 @@
+---
+title: OpenAPI
+description: Generate the OpenAPI 3.1 document of a Nimbus application from its routes, serve an API reference page, type clients with community generators and catch breaking changes in CI.
+---
+
+`pushinbr/nimbus-openapi` builds the OpenAPI 3.1 document of an application from its registered routes. Optional metadata on each route (a name, a summary, tags, the input and the output) describes the request and the response. The package also serves the document with an interactive reference page, writes minimal client stubs and compares two documents for breaking changes. Up to Nimbus 0.7 this code was part of `pushinbr/nimbus`; the namespaces did not change.
+
+## Installation
+
+```bash test
+pam composer require pushinbr/nimbus-openapi
+```
+
+## Quick Start
+
+Describe an order endpoint. The input is a `Nimbus\Validation\Input`, whose public properties are the accepted fields:
+
+```php title="app/Http/StoreOrder.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http;
+
+use Nimbus\Validation\Attributes\Max;
+use Nimbus\Validation\Attributes\Min;
+use Nimbus\Validation\Input;
+
+final class StoreOrder extends Input
+{
+    #[Max(120)]
+    public string $customer;
+
+    #[Min(1)]
+    public int $quantity;
+}
+```
+
+The output is a `JsonResource`. Its `openApiSchema()` types the `data` of the response, since the generator cannot read what `toArray()` returns:
+
+```php title="app/Http/OrderResource.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http;
+
+use Nimbus\Http\JsonResource;
+use Pam\Http\Request;
+
+final readonly class OrderResource extends JsonResource
+{
+    public static function openApiSchema(): array
+    {
+        return [
+            'type' => 'object',
+            'required' => ['id', 'customer', 'quantity'],
+            'properties' => [
+                'id' => ['type' => 'integer'],
+                'customer' => ['type' => 'string'],
+                'quantity' => ['type' => 'integer'],
+            ],
+        ];
+    }
+
+    public function toArray(Request $request): array
+    {
+        return $this->resource;
+    }
+}
+```
+
+Register the routes with their metadata:
+
+```php title="routes.php" test append=routes.php
+use App\Http\OrderResource;
+use App\Http\StoreOrder;
+use Nimbus\RouteConstraint;
+
+$router->post('api/orders', static fn (StoreOrder $order): OrderResource => new OrderResource([
+    'id' => 42,
+    'customer' => $order->customer,
+    'quantity' => $order->quantity,
+]))->name('orders.store')->summary('Create an order')->tags(['Orders'])->output(OrderResource::class);
+
+$router->get('api/orders/{id}', static fn (int $id): OrderResource => new OrderResource([
+    'id' => $id,
+    'customer' => 'Ada',
+    'quantity' => 1,
+]))->where('id', RouteConstraint::Integer)->name('orders.show')->tags(['Orders'])->output(OrderResource::class);
+```
+
+The `StoreOrder` parameter of the handler is found on its own; `->input(StoreOrder::class)` says the same thing explicitly. Serve the document and the reference page, outside production only:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\OpenApi\OpenApiDocs;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->routes($root . '/routes.php');
+
+if (getenv('PAM_ENV') !== 'production') {
+    OpenApiDocs::register($app, title: 'Orders API', version: '1.0.0'); // GET /docs and GET /docs/openapi.json
+}
+
+return $app;
+```
+
+```bash test
+curl http://127.0.0.1:3000/docs/openapi.json
+```
+
+An excerpt of the answer, with the input and the resource as components:
+
+```json
+{
+    "openapi": "3.1.0",
+    "info": { "title": "Orders API", "version": "1.0.0" },
+    "paths": {
+        "/api/orders": {
+            "post": {
+                "operationId": "orders.store",
+                "responses": {
+                    "200": {
+                        "description": "Successful response",
+                        "content": { "application/json": { "schema": {
+                            "type": "object",
+                            "required": ["data"],
+                            "properties": { "data": { "$ref": "#/components/schemas/OrderResource" } }
+                        } } }
+                    },
+                    "422": { "description": "Validation failed", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ValidationProblemDetails" } } } },
+                    "500": { "description": "Internal server error", "content": { "application/problem+json": { "schema": { "$ref": "#/components/schemas/ProblemDetails" } } } }
+                },
+                "summary": "Create an order",
+                "tags": ["Orders"],
+                "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/StoreOrder" } } } }
+            }
+        }
+    },
+    "components": {
+        "schemas": {
+            "StoreOrder": {
+                "type": "object",
+                "properties": { "customer": { "type": "string", "maxLength": 120 }, "quantity": { "type": "integer", "minimum": 1 } },
+                "required": ["customer", "quantity"],
+                "additionalProperties": false
+            }
+        }
+    }
+}
+```
+
+This test pins the parts a client generator relies on:
+
+```php title="tests/OpenApiTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class OpenApiTest extends TestCase
+{
+    public function test_the_document_describes_the_order_routes(): void
+    {
+        $document = $this->getJson('/docs/openapi.json')->assertOk()->json();
+
+        $store = $document['paths']['/api/orders']['post'];
+        self::assertSame('orders.store', $store['operationId']);
+        self::assertSame(['200', '422', '500'], array_map('strval', array_keys($store['responses'])));
+        self::assertSame(['customer', 'quantity'], $document['components']['schemas']['StoreOrder']['required']);
+
+        $show = $document['paths']['/api/orders/{id}']['get'];
+        self::assertSame(['type' => 'integer', 'minimum' => 0], $show['parameters'][0]['schema']);
+        self::assertArrayNotHasKey('422', $show['responses']); // no input, no validation error
+
+        self::assertArrayNotHasKey('/docs', $document['paths']); // the docs are not part of the API
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+## What the Document Describes
+
+Community generators (`openapi-typescript`, `openapi-generator`, `swift-openapi-generator`) read the document, so it follows what the routes actually do:
+
+- **Path parameters:** a `->where()` with a `Nimbus\RouteConstraint` becomes the parameter's schema. `Integer` is `{"type": "integer", "minimum": 0}`, `Uuid` is a `string` with `format: uuid`, and `Ulid`, `Slug`, `Alpha` and `AlphaNumeric` are a `string` with the constraint's `pattern`. Without a constraint, or with your own expression, the parameter is a `string`.
+- **Request body:** an `Input` becomes the `requestBody` through `Input::schema()`: its public properties, their types and attributes such as `#[Max(120)]`. A field without a default that is not nullable is required.
+- **`JsonResource` responses:** the `200` comes in the `{"data": ...}` envelope that `JsonResource` writes, typed by the resource's `openApiSchema()`. Without it, `data` is `{"type": "object"}` with the class in `x-pam-class`, and a generated client has no fields. An `output()` that is not a `JsonResource` is documented without the envelope.
+- **Errors:** every operation documents `500`, and only an operation with an input documents `422`. Both have an `application/problem+json` body: `components.schemas.ProblemDetails` (RFC 9457, with `type`, `title`, `status` and Nimbus's integer `code`), plus `errors` for the `422` (`ValidationProblemDetails`). That is the format of `ProblemDetailsRenderer`, the default; an application that changes the renderer answers in another format.
+- **Operation ids:** the route name, or the method and path (`get.api.orders.id`) without one. Name the routes: generated clients use the id as the method name.
+
+## Serving the Documentation
+
+```php
+use Nimbus\OpenApi\OpenApiDocs;
+
+OpenApiDocs::register($app);                                            // GET /docs and GET /docs/openapi.json
+OpenApiDocs::register($app, '/api/docs', 'Store API', '2.1.0');         // path, title and version
+OpenApiDocs::register($app, assetUrl: '/assets/scalar/standalone.js');  // Scalar served by the application
+```
+
+`/docs/openapi.json` returns the document, generated on the first request and kept for the life of the worker. The two routes of `OpenApiDocs` are not in it.
+
+`/docs` is an HTML page with the interactive reference of [Scalar](https://github.com/scalar/scalar), one exact version (`OpenApiDocs::SCALAR_VERSION`) from the jsDelivr CDN, checked by the browser against its `integrity` hash: if the file changes, the browser does not run it. The response carries a `Content-Security-Policy` that allows only that script: nothing inline, connections only to the page's origin, and no framing (`frame-ancestors 'none'`). To avoid the CDN, serve `dist/browser/standalone.js` of the npm package `@scalar/api-reference` from the application and pass its path as `assetUrl` (the policy then allows `'self'`). An `https://` URL on another host requires its `assetIntegrity` (`sha384-...`).
+
+:::caution[The document lists every route]
+The document has every route the application registered, internal and admin routes included, and `OpenApiDocs::register()` serves it to anyone who asks. Register it only where the API is public or only outside production, as the quick start does, or write the document to a file at build time (below) and publish that. The page runs on the application's origin: in an application with cookie sessions (the `web` template, the admin panel), prefer serving it in development only or from a separate origin.
+:::
+
+## Generating the Document and Clients
+
+Outside a request, generate the document from the booted application, for instance in CI:
+
+```php title="openapi.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\OpenApi\OpenApiGenerator;
+
+require __DIR__ . '/vendor/autoload.php';
+
+/** @var \Nimbus\App $app */
+$app = require __DIR__ . '/bootstrap/app.php';
+
+file_put_contents(__DIR__ . '/openapi.json', OpenApiGenerator::forApp($app, 'Orders API', '1.0.0')->toJson());
+```
+
+```bash test
+pam openapi.php
+grep -q '"operationId": "orders.show"' openapi.json
+```
+
+`generate()` returns the document as an array, `toJson()` as pretty-printed JSON. `client(ClientLanguage::TypeScript)` (also `Kotlin` and `Swift`) writes a **minimal stub**: one method per operation, which builds the path and hands the method, path and body to a `request` function of yours (HTTP, authentication, decoding). An operation with an input gets a `body` parameter, and the return value is untyped (`unknown`, `Any?`, `Any`):
+
+```ts
+const api = new PamApiClient(async (method, path, body) => {
+  const response = await fetch(`https://store.example${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return response.json();
+});
+await api.orders_store({ customer: 'Ada', quantity: 2 });
+await api.orders_show(42);
+```
+
+Each path parameter becomes **one** segment: everything but letters, digits, `-`, `.`, `_` and `~` is percent-encoded (`/` becomes `%2F`), so `orders_show('1/../../admin')` requests `/api/orders/1%2F..%2F..%2Fadmin` and not another path. An empty value and a lone `.` or `..` are refused.
+
+### Typed Clients
+
+For request and response types, run a community generator on `/docs/openapi.json` or on the file written above. None of them is a dependency of the package.
+
+- **TypeScript:** [`openapi-typescript`](https://openapi-ts.dev/) generates the types and [`openapi-fetch`](https://openapi-ts.dev/openapi-fetch/) makes the typed calls. `openapi-typescript` 7 needs TypeScript 5.
+
+  ```bash
+  npm install --save-dev openapi-typescript@7 typescript@5
+  npm install openapi-fetch
+  npx openapi-typescript openapi.json -o src/api.d.ts
+  ```
+
+  ```ts
+  import createClient from 'openapi-fetch';
+  import type { paths } from './api';
+
+  const api = createClient<paths>({ baseUrl: 'http://localhost:3000' });
+  const { data, error } = await api.GET('/api/orders/{id}', { params: { path: { id: 42 } } });
+  ```
+
+- **Kotlin:** [`openapi-generator`](https://openapi-generator.tech/) with the `kotlin` generator: `npx @openapitools/openapi-generator-cli generate -i openapi.json -g kotlin -o build/api-client` (needs Java 11 or later).
+- **Swift:** [`swift-openapi-generator`](https://github.com/apple/swift-openapi-generator), a SwiftPM plugin that generates the client at build time from the package's `openapi.json`, with `swift-openapi-urlsession` as the transport.
+
+## Catching Breaking Changes
+
+`CompatibilityChecker` compares two documents and lists removed paths and operations, each with a stable integer `CompatibilityChangeCode`. Run it in CI against the document of the last published version:
+
+```php
+use Nimbus\OpenApi\CompatibilityChecker;
+use Nimbus\OpenApi\OpenApiGenerator;
+
+$previous = json_decode(file_get_contents('openapi.released.json'), true, flags: JSON_THROW_ON_ERROR);
+$changes = (new CompatibilityChecker())->breakingChanges($previous, OpenApiGenerator::forApp($app)->generate());
+
+if ($changes !== []) {
+    exit(1);
+}
+```
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `GET /docs` is `404` | `OpenApiDocs::register()` was not called, or the `PAM_ENV` check left it out |
+| A generated client has no response fields | the `JsonResource` has no `public static function openApiSchema(): array` |
+| An operation has no `requestBody` | the handler takes no `Input` parameter and the route has no `->input()` |
+| A path parameter is a `string` in the document | the route has no `->where()` with a `RouteConstraint` |
+| The reference page is blank | the browser refused the script: a changed file under `integrity`, an `assetUrl` that does not match the policy, or a proxy that rewrote the response |
