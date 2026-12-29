@@ -47,7 +47,7 @@ cat > resources/views/components/layout.nim.php <<'TEMPLATE'
 <html>
 <head><meta charset="utf-8"><title>{{ $title }}</title></head>
 <body>
-    <main>{{ $slot }}</main>
+    <div class="content">{{ $slot }}</div>
 </body>
 </html>
 TEMPLATE
@@ -118,7 +118,7 @@ curl 'http://127.0.0.1:3000/products?notice=Low%20stock'
 <html>
 <head><meta charset="utf-8"><title>Products</title></head>
 <body>
-    <main><p class="alert alert-warning">Low stock</p>
+    <div class="content"><p class="alert alert-warning">Low stock</p>
 
     <ul>
 
@@ -126,7 +126,7 @@ curl 'http://127.0.0.1:3000/products?notice=Low%20stock'
 
             <li>2. &lt;script&gt;alert(1)&lt;/script&gt;</li>
 
-    </ul></main>
+    </ul></div>
 </body>
 </html>
 ```
