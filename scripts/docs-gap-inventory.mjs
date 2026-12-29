@@ -86,6 +86,10 @@ const pages = loadPages(docsRoot);
 const items = [];
 
 collectCli();
+// Commands that packages declare in extra.pam.commands (`pam <command>` in a
+// project that requires them), filled by collectPackageCommands().
+const projectCommands = new Set();
+
 const mobileCommands = collectMobileCli();
 collectPackageCommands();
 collectRuntimeApi();
@@ -172,6 +176,9 @@ function collectPackageCommands() {
     const name = composer.name ?? basename(manifest, '.json');
     const area = /pam-native/.test(name) ? 'PAM Native + plugins' : /pam-desktop/.test(name) ? 'Desktop' : /pam-laravel|pam-octane/.test(name) ? 'Laravel on PAM' : /nimbus/.test(name) ? 'Nimbus' : 'Packages';
     for (const command of Object.keys(commands).sort()) {
+      // A project command runs as `pam <command>` even when the inventory
+      // lists it once, under `pam mobile <command>`.
+      projectCommands.add(command);
       if (seen.has(`pam ${command}`) || (name === 'pushinbr/pam-native' && mobileCommands.has(command))) continue;
       seen.add(`pam ${command}`);
       addCommand(area, command, name);
@@ -468,7 +475,7 @@ function language(prose) {
 // opened as a file). Needs --pam-bin. Release notes are skipped.
 function findUnknownCommands() {
   if (!args['pam-bin']) return [];
-  const known = new Set(['help', 'self-update']);
+  const known = new Set(['help', 'self-update', ...projectCommands]);
   for (const item of items) {
     if (item.kind === 'command') known.add(item.name.split(' ')[1]);
   }
