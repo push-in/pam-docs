@@ -168,13 +168,13 @@ registry. Add your own series with `counter()`, `gauge()`, `histogram()` and `ca
 
 ### Who Can Read `/metrics/app`
 
-`MetricsEndpoint` answers only:
+`MetricsEndpoint` checks one of two rules, depending on `NIMBUS_METRICS_TOKEN`:
 
-- peers on loopback or a private network (a Prometheus inside the cluster), and never a request that carries
-  `X-Forwarded-For`, `Forwarded` or `X-Real-IP`, because a reverse proxy on the same host would make every Internet
-  client look local;
-- or, when `NIMBUS_METRICS_TOKEN` is set (16 characters or more), any peer that sends
-  `Authorization: Bearer <token>`.
+- **Without a token**, only peers on loopback or a private network (a Prometheus inside the cluster), and never a
+  request that carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP`, because a reverse proxy on the same host would
+  make every Internet client look local.
+- **With `NIMBUS_METRICS_TOKEN` set** (16 characters or more), only requests that send
+  `Authorization: Bearer <token>`, from any address. A Prometheus on the private network then needs the token too.
 
 Everyone else gets a `404`, as if the route did not exist. Block the path on your public proxy as well. In
 [maintenance mode](/packages/nimbus/operations/#maintenance-mode), `/metrics` and `/metrics/*` stay up.

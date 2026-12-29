@@ -70,7 +70,8 @@ Put the application in maintenance mode, check that requests get `503` while the
 the secret still get through, and bring it back:
 
 ```bash test
-pam exec bin/nimbus down --retry=60 --secret=deploy-2026-12-29-a1b2c3
+(umask 077 && openssl rand -hex 16 > storage/maintenance-secret)
+pam exec bin/nimbus down --retry=60 --secret="$(cat storage/maintenance-secret)"
 # Application is in maintenance mode (/path/to/app/storage/framework/down).
 # Bypass: visit /<secret> or send the X-Maintenance-Bypass header.
 sleep 1
@@ -79,7 +80,7 @@ sleep 1
 ```bash test
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/ping || true
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/health
-curl -s -o /dev/null -w '%{http_code}\n' -H 'X-Maintenance-Bypass: deploy-2026-12-29-a1b2c3' http://127.0.0.1:3000/api/ping
+curl -s -o /dev/null -w '%{http_code}\n' -H "X-Maintenance-Bypass: $(cat storage/maintenance-secret)" http://127.0.0.1:3000/api/ping
 ```
 
 ```text
@@ -237,7 +238,8 @@ secret invalidates the earlier cookies. Comparisons use `hash_equals()`.
 Handle the secret with care:
 
 - Visiting `/<secret>` puts the secret in the URL path, and paths appear in the access logs of PAM and of proxies.
-  Scripts should send the header. Use a new secret for each maintenance window.
+  Automation should send the `X-Maintenance-Bypass` header instead, and run `up` as soon as the work is done. Use a
+  new random secret (`openssl rand -hex 16`) for each maintenance window.
 - `--secret` on the command line is visible in the process list while the command runs and, when typed, in the shell
   history. On a shared server, run `down` from a deploy script, with the value from an environment variable or a file
   with restricted permissions.
