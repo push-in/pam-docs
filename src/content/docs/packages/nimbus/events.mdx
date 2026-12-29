@@ -1,0 +1,201 @@
+---
+title: Events
+description: Decouple Nimbus code with events and listeners that run during dispatch() or on the queue, and test them with the event and queue fakes.
+---
+
+An event says that something happened ("an order shipped"); listeners react to it (write an audit entry, email the customer). The code that ships the order does not need to know who listens. `Nimbus\Events` calls each listener during `dispatch()`, or queues it as a job when the listener asks for it. It ships with `pushinbr/nimbus`.
+
+## Quick Start
+
+An event is a plain object:
+
+```php title="app/Events/OrderShipped.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Events;
+
+final readonly class OrderShipped
+{
+    /** @param list<string> $items */
+    public function __construct(
+        public int $orderId,
+        public array $items = [],
+    ) {}
+}
+```
+
+A listener is a callable, or a class with `__invoke()` resolved by the container, so its constructor receives dependencies:
+
+```php title="app/Listeners/AuditOrder.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Listeners;
+
+use App\Events\OrderShipped;
+use Psr\Log\LoggerInterface;
+
+final readonly class AuditOrder
+{
+    public function __construct(private LoggerInterface $log) {}
+
+    public function __invoke(OrderShipped $event): void
+    {
+        $this->log->info('order.shipped', ['order_id' => $event->orderId]);
+    }
+}
+```
+
+Register a `SyncEventDispatcher` as the application's `EventDispatcher` in `bootstrap/app.php`, before the routes:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use App\Events\OrderShipped;
+use App\Listeners\AuditOrder;
+use Nimbus\App;
+use Nimbus\Events\EventDispatcher;
+use Nimbus\Events\SyncEventDispatcher;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+
+$app->container()->instance(EventDispatcher::class, (new SyncEventDispatcher($app->container()))
+    ->listen(OrderShipped::class, AuditOrder::class)
+    ->listen(OrderShipped::class, static function (OrderShipped $event): void {
+        // a closure works too
+    }));
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+Dispatch where the thing happens, through the `EventDispatcher` contract:
+
+```php test append=routes.php
+use App\Events\OrderShipped;
+use Nimbus\Events\EventDispatcher;
+
+$router->post('api/orders/{order}/ship', static function (string $order, EventDispatcher $events): array {
+    // ... record the shipment
+    $events->dispatch(new OrderShipped((int) $order, ['SKU-1', 'SKU-2']));
+
+    return ['shipped' => (int) $order];
+});
+```
+
+```bash test
+curl -X POST http://127.0.0.1:3000/api/orders/1042/ship
+```
+
+```text
+{"level":"info","message":"order.shipped","context":{"order_id":1042},...}
+```
+
+Listeners run in the order they were registered, in the request's Fiber. An exception in a listener stops the ones after it and reaches the caller of `dispatch()`. `listeners($event)` and `hasListener($event, $listener)` read the registry. After the listeners, the dispatcher calls every `Nimbus\Events\EventHook` registered in the container's `EventHooks`; broadcasting uses this.
+
+## Queued Listeners
+
+A listener that implements `Nimbus\Events\ShouldQueue` becomes a job instead of running during `dispatch()`:
+
+```php
+namespace App\Listeners;
+
+use App\Events\OrderShipped;
+use Nimbus\Events\ShouldQueue;
+
+final class SendShipmentEmail implements ShouldQueue
+{
+    public int $tries = 5;  // attempts, 3 by default
+    public int $delay = 30; // seconds before the first attempt, 0 by default
+
+    public function __construct(private ShipmentMailer $mailer) {}
+
+    public function shouldQueue(OrderShipped $event): bool
+    {
+        return $event->items !== []; // false: no job is created
+    }
+
+    public function __invoke(OrderShipped $event): void
+    {
+        $this->mailer->send($event->orderId);
+    }
+}
+```
+
+`tries`, `delay` and `shouldQueue()` are optional. The dispatcher pushes a `Nimbus\Events\CallQueuedListener` job to the container's `Nimbus\Jobs\JobDispatcher`, so the application needs a [queue](/packages/nimbus/queues/) whose `JobCodec` lists that job:
+
+```php
+use Nimbus\Events\CallQueuedListener;
+use Nimbus\Jobs\JobCodec;
+
+$codec = new JobCodec([CallQueuedListener::class, SendWelcomeEmail::class]);
+```
+
+Without a `JobDispatcher`, `dispatch()` throws `LogicException` (`… is queued: bind a Nimbus\Jobs\JobDispatcher.`). The worker rebuilds the event, resolves the listener from the container and checks that it is still a listener of the event: a job left behind by a listener you removed fails (`… is not a listener of …`) instead of running.
+
+The event crosses the queue as JSON, in one of two ways:
+
+- only public properties that are scalars, arrays or `null`, named like the constructor's parameters (as `OrderShipped` above);
+- or it implements `Nimbus\Jobs\SerializableJob` (`toJobPayload()` and `fromJobPayload()`).
+
+An event with an object in a public property throws `LogicException` in `dispatch()` (`… cannot be queued: implement Nimbus\Jobs\SerializableJob or keep only scalar, array and null public properties.`). Pass the entity's id, not the entity.
+
+## Broadcasting
+
+Sending events to WebSocket clients (PAM's WebSocket rooms, Redis pub/sub, or the Pusher protocol of Pusher, Soketi and Laravel Reverb) is in a separate package since Nimbus 0.8:
+
+```bash
+pam composer require pushinbr/nimbus-broadcasting
+```
+
+An event that implements `Nimbus\Broadcasting\ShouldBroadcast` is sent to its `broadcastOn()` channels when it goes through the `SyncEventDispatcher`. The package's [README](https://github.com/push-in/pam/blob/main/packages/nimbus-broadcasting/README.md) documents the channels, the drivers and channel authorization.
+
+## Testing
+
+```php title="tests/ShippingTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use App\Events\OrderShipped;
+use App\Listeners\AuditOrder;
+
+final class ShippingTest extends TestCase
+{
+    public function test_shipping_dispatches_the_event(): void
+    {
+        $events = $this->fakeEvents([OrderShipped::class]); // only this event is recorded; others still run
+
+        $this->postJson('/api/orders/1042/ship')->assertOk();
+
+        $events->assertDispatched(OrderShipped::class, fn (OrderShipped $event): bool => $event->orderId === 1042);
+        $events->assertListening(OrderShipped::class, AuditOrder::class);
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+- `fakeEvents()` (or `Nimbus\Testing\Event::fake()`) without arguments records every event, and no listener runs. With a list, only those events are recorded. Assertions: `assertDispatched($event, $callback or $times)`, `assertDispatchedTimes()`, `assertNotDispatched()`, `assertNothingDispatched()` and `assertListening($event, $listener)`; `dispatched()` lists the recorded events.
+- With `fakeQueue()`, a queued listener becomes a job on the fake queue: `assertListenerQueued(SendShipmentEmail::class, OrderShipped::class)`, and `assertPushed(CallQueuedListener::class, 1)`.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `… is queued: bind a Nimbus\Jobs\JobDispatcher.` | a `ShouldQueue` listener without a queue in the container |
+| `… cannot be queued: …` | the event of a queued listener has an object in a public property |
+| A queued listener's job fails with `… is not a listener of …` | the listener was removed from the dispatcher after the job was queued |
+| `Event listeners must resolve to callables.` | a listener class without `__invoke()` |

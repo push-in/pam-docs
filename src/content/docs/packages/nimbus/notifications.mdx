@@ -1,0 +1,291 @@
+---
+title: Notifications
+description: Send one Nimbus notification through mail, database, push and webhook channels, now or through the queue, list a user's notifications, and test them with the fake.
+---
+
+A notification is one message to one recipient, delivered through the channels its `via()` method lists: `mail`, `database`, `push`, `webhook`, or your own. "Order shipped" can be an email, a row in the user's inbox and a push to their phone at once. For a one-off email that is not a notification, use the [`Mailer`](/packages/nimbus/email/).
+
+## Installation
+
+`Nimbus\Notifications` ships with `pushinbr/nimbus`, with the `mail` and `database` channels. The other channels are separate packages (since Nimbus 0.8; namespaces and classes did not change):
+
+```bash
+pam composer require symfony/mailer                        # mail channel
+pam composer require pushinbr/nimbus-notifications-push    # push: FCM and APNs
+pam composer require pushinbr/nimbus-notifications-webhook # signed webhooks
+```
+
+## Quick Start
+
+This guide stores an "order shipped" notification in the database and lists it. Create the directories and copy the `notifications` table migration that ships with Nimbus:
+
+```bash test
+mkdir -p app/Models app/Notifications database/migrations storage
+cp vendor/pushinbr/nimbus/database/migrations/20261119.000000_0_create_notifications.php database/migrations/
+```
+
+The recipient implements `Nimbus\Notifications\Notifiable`. The `RoutesNotifications` trait takes the key from an `id` property, the mail address from an `email` property, and any other route from a `routeNotificationFor<Channel>()` method. An Arcano entity uses it the same way:
+
+```php title="app/Models/Customer.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Models;
+
+use Nimbus\Notifications\Notifiable;
+use Nimbus\Notifications\RoutesNotifications;
+
+final class Customer implements Notifiable
+{
+    use RoutesNotifications; // the key is $id, the mail route is $email
+
+    public function __construct(public int $id, public string $email) {}
+}
+```
+
+```php title="app/Notifications/OrderShipped.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Notifications;
+
+use Nimbus\Notifications\Notifiable;
+use Nimbus\Notifications\Notification;
+
+final class OrderShipped extends Notification
+{
+    public function __construct(private readonly int $orderId) {}
+
+    public function via(Notifiable $notifiable): array
+    {
+        return ['database'];
+    }
+
+    public function toDatabase(Notifiable $notifiable): array
+    {
+        return ['order' => $this->orderId, 'message' => "Order #{$this->orderId} has shipped."];
+    }
+}
+```
+
+Register the channels in a `NotificationSender`, and a `Notifier` as the application's `NotificationDispatcher`:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Database\ArcanoDatabaseProvider;
+use Nimbus\Database\ArcanoSchemaCompiler;
+use Nimbus\Database\ArcanoServiceProvider;
+use Nimbus\Database\DatabaseConfig;
+use Nimbus\Notifications\Database\DatabaseChannel;
+use Nimbus\Notifications\Database\DatabaseNotifications;
+use Nimbus\Notifications\NotificationDispatcher;
+use Nimbus\Notifications\NotificationSender;
+use Nimbus\Notifications\Notifier;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ArcanoServiceProvider(
+    new DatabaseConfig('default', ['default' => [
+        'driver' => 'sqlite',
+        'database' => $root . '/storage/database.sqlite',
+    ]]),
+    new ArcanoSchemaCompiler($root . '/app/Models', $root . '/storage/cache/arcano-schema.php'),
+    migrations: $root . '/database/migrations',
+));
+
+$app->container()->singleton(
+    NotificationDispatcher::class,
+    static fn ($container): Notifier => new Notifier(new NotificationSender([
+        'database' => new DatabaseChannel($container->get(ArcanoDatabaseProvider::class)),
+    ])),
+);
+$app->container()->singleton(
+    DatabaseNotifications::class,
+    static fn ($container): DatabaseNotifications => new DatabaseNotifications($container->get(ArcanoDatabaseProvider::class)),
+);
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+```bash test
+pam bin/nimbus migrate
+```
+
+Send it from one route and list the customer's notifications from another:
+
+```php test append=routes.php
+use App\Models\Customer;
+use App\Notifications\OrderShipped;
+use Nimbus\Notifications\Database\DatabaseNotifications;
+use Nimbus\Notifications\NotificationDispatcher;
+
+$router->post('api/orders/{order}/ship', static function (string $order, NotificationDispatcher $notifications): array {
+    $customer = new Customer(7, 'ana@example.com'); // stands in for the order's customer
+    $notifications->send($customer, new OrderShipped((int) $order));
+
+    return ['shipped' => (int) $order];
+});
+
+$router->get('api/notifications', static function (DatabaseNotifications $notifications): array {
+    $customer = new Customer(7, 'ana@example.com'); // stands in for the signed-in user
+
+    return [
+        'unread' => $notifications->unreadCount($customer),
+        'items' => $notifications->latest($customer, limit: 20),
+    ];
+});
+```
+
+```bash test
+curl -X POST http://127.0.0.1:3000/api/orders/1042/ship
+curl http://127.0.0.1:3000/api/notifications
+```
+
+```json
+{"shipped":1042}
+{"unread":1,"items":[{"id":"155ce6c5-79c5-4f48-94ca-84d75a5dc572","type":"App\\Notifications\\OrderShipped","data":{"order":1042,"message":"Order #1042 has shipped."},"read_at":null,"created_at":"2026-12-29T04:15:52+00:00"}]}
+```
+
+## Writing Notifications
+
+One notification class can describe every channel. `via()` picks the channels for each recipient, and each channel calls its `to<Channel>()` method:
+
+```php
+use Nimbus\Notifications\Mail\MailMessage;
+use Nimbus\Notifications\Notifiable;
+use Nimbus\Notifications\Notification;
+use Nimbus\Notifications\Push\PushMessage;
+use Nimbus\Notifications\Webhook\WebhookMessage;
+
+final class InvoicePaid extends Notification
+{
+    public function __construct(private readonly Invoice $invoice) {}
+
+    public function via(Notifiable $notifiable): array
+    {
+        return ['mail', 'push', 'database', 'webhook'];
+    }
+
+    public function toMail(Notifiable $notifiable): MailMessage
+    {
+        return MailMessage::make()
+            ->subject("Invoice {$this->invoice->number} paid")
+            ->greeting('Hello')
+            ->line('We received your payment.')
+            ->action('View invoice', $this->invoice->url);
+    }
+
+    public function toPush(Notifiable $notifiable): PushMessage
+    {
+        return PushMessage::make('Invoice paid', $this->invoice->number)
+            ->data(['invoice' => $this->invoice->id])
+            ->collapseKey('invoices');
+    }
+
+    public function toDatabase(Notifiable $notifiable): array
+    {
+        return ['invoice' => $this->invoice->id, 'amount_in_cents' => $this->invoice->amountInCents];
+    }
+
+    public function toWebhook(Notifiable $notifiable): WebhookMessage
+    {
+        return WebhookMessage::make(['invoice' => $this->invoice->id])->event('invoice.paid');
+    }
+}
+```
+
+`type()` is the name stored with a database notification (the class name by default). `maximumAttempts()` and `delaySeconds()` tune the queued delivery.
+
+## Sending Now or Through the Queue
+
+```php
+$notifier = new Notifier($sender, $queue);
+
+$notifier->send($user, new InvoicePaid($invoice));       // now
+$notifier->sendLater($users, new InvoicePaid($invoice)); // one job per user and channel
+```
+
+For `sendLater()`, the `Notifier` needs a `JobDispatcher` (`sendLater() requires a JobDispatcher.` otherwise), the queue's `JobCodec` must list `Nimbus\Notifications\SendNotificationJob`, and a [queue worker](/packages/nimbus/queues/) runs it with `Nimbus\Notifications\SendNotificationHandler`. The channels render the notification when it is queued, so the job's payload is plain JSON and the worker does not load the recipient again. Failures that can pass (an SMTP error; a timeout, 408, 429 or 5xx from the push or webhook service) come back as `JobOutcome::Retry`; permanent ones (an invalid message, other 4xx) go to the failed jobs. A channel whose payload groups independent deliveries implements `SplitsDeliveries`, so `sendLater()` queues one job per part and a retry repeats only the part that failed: the push channel splits per device.
+
+## Channels
+
+### Mail
+
+Needs `symfony/mailer`. `MailChannel::fromEnvironment()` reads the same variables as the [`Mailer`](/packages/nimbus/email/#configuration-from-the-environment) (`MAILER_DSN`, or `MAIL_MAILER` with `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD`, plus `MAIL_FROM_ADDRESS` and `MAIL_FROM_NAME`), and `$mailer->channel()` reuses a `Mailer`'s transport and sender. The route is an address, a list or an `address => name` map (the `email` property with `RoutesNotifications`).
+
+### Database
+
+Stores rows in the `notifications` table of the migration in `vendor/pushinbr/nimbus/database/migrations/`. `Nimbus\Notifications\Database\DatabaseNotifications` reads them, always limited to one recipient:
+
+| Method | Does |
+| --- | --- |
+| `latest($notifiable, $limit = 50, $unreadOnly = false, $before = null)` | newest first, at most 200; `$before` is the id of the last notification of the previous page |
+| `find($notifiable, $id)` | one notification, or `null` |
+| `unreadCount($notifiable)` | how many are unread |
+| `markAsRead($notifiable, $id)`, `markAsUnread(...)`, `markAllAsRead($notifiable)` | change `read_at` |
+| `delete($notifiable, $id)` | removes one |
+| `prune($before)` | removes every notification older than the date |
+
+Each item is a `DatabaseNotification` (`id`, `type`, `data`, `readAt`, `createdAt`, `read()`), which serializes to the JSON above.
+
+### Push and Webhook
+
+`pushinbr/nimbus-notifications-push` sends to FCM (HTTP v1 with a service account) and APNs (token authentication over HTTP/2), and reports tokens the provider no longer knows to an `onInvalidToken` callback instead of failing the delivery. `pushinbr/nimbus-notifications-webhook` POSTs signed JSON (`Nimbus-Signature`, verified with `WebhookSignature::verify()`) and, by default, delivers only to public addresses. Their READMEs document the options: [push](https://github.com/push-in/pam/blob/main/packages/nimbus-notifications-push/README.md) and [webhook](https://github.com/push-in/pam/blob/main/packages/nimbus-notifications-webhook/README.md).
+
+### Your Own Channel
+
+A class that implements `Nimbus\Notifications\NotificationChannel`, registered under a name in the `NotificationSender`, receives every notification whose `via()` lists that name.
+
+## Testing
+
+`Notifier::fake()` records notifications instead of delivering them. Bind it where the application expects a `NotificationDispatcher`:
+
+```php title="tests/ShippingTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use App\Models\Customer;
+use App\Notifications\OrderShipped;
+use Nimbus\Notifications\NotificationDispatcher;
+use Nimbus\Notifications\Notifier;
+
+final class ShippingTest extends TestCase
+{
+    public function test_shipping_an_order_notifies_the_customer(): void
+    {
+        $notifications = Notifier::fake();
+        $this->application()->container()->instance(NotificationDispatcher::class, $notifications);
+
+        $this->postJson('/api/orders/1042/ship')->assertOk();
+
+        $notifications->assertSentTo(new Customer(7, 'ana@example.com'), OrderShipped::class);
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+The fake also has `assertNotSentTo()`, `assertSentTimes()`, `assertSentLaterTo()` (for `sendLater()`), `assertNothingSent()` and `sent()`. `assertSentTo()` and `assertNotSentTo()` take an optional callback that receives the notification.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `…::$id must be an integer or string; or override notifiableKey().` | the recipient uses `RoutesNotifications` without an `id` property |
+| The mail (or push, or webhook) channel sends nothing to a recipient | its route is `null`: no `email` property or `routeNotificationFor<Channel>()` method; the database channel needs only the key |
+| `sendLater() requires a JobDispatcher.` | the `Notifier` was built without a queue |
+| `no such table: notifications` | the migration was not copied into `database/migrations/` or not run |
