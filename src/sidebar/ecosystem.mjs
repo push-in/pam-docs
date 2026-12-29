@@ -106,6 +106,7 @@ export default [
           item('Factories & Seeders', 'packages/nimbus/factories'),
           item('Retries & Deadlines', 'packages/nimbus/resilience'),
           item('Operations', 'packages/nimbus/operations'),
+          item('Deployment', 'packages/nimbus/deployment'),
         ]),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),
