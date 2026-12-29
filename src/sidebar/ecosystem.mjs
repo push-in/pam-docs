@@ -102,6 +102,7 @@ export default [
           item('HTTP Client', 'packages/nimbus/http-client'),
           item('Authentication', 'packages/nimbus/authentication'),
           item('Authorization', 'packages/nimbus/authorization'),
+          item('Roles & Permissions', 'packages/nimbus/permissions'),
           item('Security', 'packages/nimbus/security'),
         ]),
         item('PAM Socket', 'packages/socket'),
