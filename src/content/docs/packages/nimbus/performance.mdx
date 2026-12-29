@@ -1,0 +1,158 @@
+---
+title: Performance
+description: What makes a Nimbus application fast on PAM workers, how to catch N+1 queries with a query budget, how to paginate large tables, and how to benchmark it fairly.
+---
+
+A Nimbus application runs inside long-lived [PAM workers](/packages/arcano/nimbus/): the work of booting is done once per worker, and each request only runs your routes. This page lists what that buys, the tools Nimbus has to keep requests cheap, and how to measure your own application against another runtime without fooling yourself.
+
+## What a Worker Keeps
+
+- **The booted application.** Routes, the container, the Arcano schema and templates are built once per worker, not per request.
+- **Connections.** Each worker keeps its database and Redis connections open between requests. `ArcanoServiceProvider` keeps up to 8 idle connection sets per worker (`maxIdleConnections`).
+- **Injection plans.** The container reflects a class or a handler once per worker and keeps the compiled parameter plan: no reflection runs on the request path.
+
+The other side of a long-lived worker is state: an object your boot code creates is shared by every request of that worker. [Nimbus & PAM Workers](/packages/arcano/nimbus/) lists what is reset between requests and what is not.
+
+## PostgreSQL Drivers
+
+The `pgsql` connection picks its client from the environment:
+
+| Setting | Client | When |
+| --- | --- | --- |
+| default | blocking PDO | short queries on a nearby database: the fastest |
+| `DB_DRIVER=pam-pg` | the PAM runtime's native PostgreSQL client | inside PAM; outside it, falls back to PDO |
+| `DB_ASYNC=true` | non-blocking `ext-pgsql` sessions that suspend the request while the query runs | long queries or a distant database, where a worker would otherwise sit idle |
+
+Non-blocking sessions are opt-in on purpose: each wait costs a suspension and a resumption of the request, so for short queries on a busy worker the blocking round trip uses less CPU. Measure both with your queries before switching.
+
+## Query Budgets
+
+`Nimbus\Middleware\QueryBudgetMiddleware` counts the queries of each request and their time, and with `failOnViolation: true` turns an N+1 loop into a failing request. `ArcanoServiceProvider` registers the `QueryMonitor` it reads. Turn it on in development and in tests:
+
+```bash test
+mkdir -p app/Models storage
+```
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Database\ArcanoSchemaCompiler;
+use Nimbus\Database\ArcanoServiceProvider;
+use Nimbus\Database\DatabaseConfig;
+use Nimbus\Database\QueryBudget;
+use Nimbus\Database\QueryMonitor;
+use Nimbus\Middleware\QueryBudgetMiddleware;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ArcanoServiceProvider(
+    new DatabaseConfig('default', ['default' => [
+        'driver' => 'sqlite',
+        'database' => $root . '/storage/database.sqlite',
+    ]]),
+    new ArcanoSchemaCompiler($root . '/app/Models', $root . '/storage/cache/arcano-schema.php'),
+));
+
+if (getenv('PAM_ENV') !== 'production') {
+    $app->middleware(new QueryBudgetMiddleware(
+        $app->container()->get(QueryMonitor::class),
+        new QueryBudget(maximumQueries: 20, maximumElapsedMilliseconds: 200.0, maximumDuplicateQueries: 5),
+        failOnViolation: true,
+    ));
+}
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+A route that runs one query per item, the shape of an N+1 loop:
+
+```php title="routes.php" test append=routes.php
+use Nimbus\Database\ArcanoManager;
+use Pam\Http\Request;
+
+$router->get('api/items', static function (Request $request, ArcanoManager $arcano): array {
+    $items = [];
+    foreach (range(1, (int) ($request->query()['count'] ?? 1)) as $id) {
+        $items[] = (int) $arcano->database()->query('SELECT ? AS id', [$id])->fetchAll()[0]['id'];
+    }
+
+    return ['items' => $items];
+});
+```
+
+```php title="tests/QueryBudgetTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class QueryBudgetTest extends TestCase
+{
+    public function test_an_n_plus_one_loop_fails_the_request(): void
+    {
+        $this->getJson('/api/items?count=5')->assertOk()->assertJsonPath('items', [1, 2, 3, 4, 5]);
+
+        // 6 times the same statement: over maximumDuplicateQueries.
+        $this->getJson('/api/items?count=6')->assertStatus(500);
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+`QueryBudget` takes `maximumQueries` (100 by default), `maximumElapsedMilliseconds` (500) and `maximumDuplicateQueries` (10: the same SQL run more than that many times in one request). Over budget, the middleware throws `Nimbus\Database\QueryBudgetExceededException`, whose message lists the violation codes (`QueryBudgetViolation`: `1` query count, `2` elapsed time, `3` duplicate query) and whose `report` property has the count, the time and the duplicated statements. Without `failOnViolation`, the report is discarded and nothing fails, so the middleware is only useful with it on.
+
+## Pagination
+
+`Nimbus\Pagination\Paginator::paginate()` runs a `COUNT` and an `OFFSET` query, which both get slower as the table grows and the page number rises. On large tables, use keyset pagination:
+
+```php
+use Nimbus\Pagination\Paginator;
+
+$router->get('api/products', static fn (Request $request, ArcanoManager $arcano) => Paginator::cursor(
+    $arcano->select('product'),
+    $request,
+    perPage: 20,
+));
+```
+
+`cursor()` orders by a unique, sortable column (the primary key by default), reads `perPage + 1` rows after the `cursor` query parameter, and links to the next page with an opaque cursor. It never counts the table.
+
+## Measuring Your Application
+
+Benchmark numbers only mean something for the application, the hardware and the configuration they were measured with. To compare PAM with another runtime (PHP-FPM, FrankenPHP, RoadRunner, Laravel Octane), keep everything else equal:
+
+- **The same PHP settings.** The worker of `pam start` turns on OPcache with `opcache.jit=tracing`, `opcache.jit_buffer_size=128M` and `opcache.validate_timestamps=0`. Give the other runtime the same, or turn the JIT off on both, and read the effective values from a running worker of each (`ini_get()` in a route), not from the configuration files.
+- **The same PHP version**, or say which version each one ran.
+- **The same work per request**: same routes, same database and data, same number of workers or threads.
+- **Separate CPUs** for the server, the load generator and the database (`taskset`), a warm-up before each run, and the median of several runs.
+- **Zero errors.** A run with errors measures the error path.
+
+A minimal run with [wrk](https://github.com/wg/wrk) against one route:
+
+```bash
+pam start index.php --workers 8 &                         # listens on :3000
+curl -s http://127.0.0.1:3000/api/ping >/dev/null       # first request: warms the worker
+taskset -c 8-11 wrk -t4 -c64 -d10s http://127.0.0.1:3000/api/ping   # warm-up
+taskset -c 8-11 wrk -t4 -c64 -d20s --latency http://127.0.0.1:3000/api/ping
+```
+
+Record requests per second, p50 and p99 latency, and the memory of the workers (`ps -o rss`), and publish the commands and settings with the numbers.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `500` with `Database query budget exceeded; violation codes: 3.` in the log | the same statement ran more than `maximumDuplicateQueries` times: load the relation with the query (`load()`) instead of one query per item |
+| `A query budget is already active for this request Fiber.` | `QueryBudgetMiddleware` was registered twice |
+| Paginated lists get slower on later pages | `paginate()` counts and skips rows: switch to `Paginator::cursor()` |
+| The first request after a deploy is slow | each worker boots and fills OPcache on its first requests; warm the workers before taking traffic |
