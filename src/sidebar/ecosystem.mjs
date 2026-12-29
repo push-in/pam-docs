@@ -96,6 +96,7 @@ export default [
           item('File Storage', 'packages/nimbus/storage'),
           item('Factories & Seeders', 'packages/nimbus/factories'),
           item('Queues & Scheduling', 'packages/nimbus/queues'),
+          item('Email', 'packages/nimbus/email'),
         ]),
         item('PAM Socket', 'packages/socket'),
         item('PSR Interoperability', 'packages/psr'),

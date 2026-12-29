@@ -1,0 +1,207 @@
+---
+title: Email
+description: Send email from Nimbus with Nimbus\Mail\Mailer over Symfony Mailer, from a MailMessage or a Symfony Email, and test it with the mail fake.
+---
+
+`Nimbus\Mail\Mailer` sends email that is not part of a notification: a contact form, a report, a receipt. It sends through [Symfony Mailer](https://symfony.com/doc/current/mailer.html) and takes the same `MailMessage` as [notifications](/packages/nimbus/notifications/) or a `Symfony\Component\Mime\Email` built by hand. To send the same notice by email, push and database, use notifications instead.
+
+## Installation
+
+`Mailer` ships with `pushinbr/nimbus`; the transport comes from Symfony Mailer:
+
+```bash test
+pam composer require symfony/mailer
+```
+
+Other providers (Amazon SES, Postmark, Mailgun…) are Symfony Mailer bridges: install the bridge package and use its DSN.
+
+## Quick Start
+
+Register one `Mailer` in `bootstrap/app.php`. The transport comes from `MAILER_DSN`; without it, `null://null` accepts and drops every message:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Mail\Mailer;
+use Symfony\Component\Mailer\Transport;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+
+// MAILER_DSN, for example smtp://user:pass@smtp.example.com:587; null://null drops every message.
+$app->container()->instance(Mailer::class, new Mailer(
+    Transport::fromDsn(getenv('MAILER_DSN') ?: 'null://null'),
+    'no-reply@example.com',
+    'Example Shop',
+));
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+Send from a route:
+
+```php test append=routes.php
+use Nimbus\Mail\Mailer;
+use Nimbus\Notifications\Mail\MailMessage;
+use Pam\Http\Request;
+
+$router->post('api/contact', static function (Request $request, Mailer $mailer): array {
+    $form = $request->json();
+
+    $mailer->to('support@example.com')->send(
+        MailMessage::make()
+            ->subject('Contact form: ' . ($form['topic'] ?? 'no topic'))
+            ->greeting('New message')
+            ->line((string) ($form['message'] ?? ''))
+            ->replyTo((string) ($form['email'] ?? '')),
+    );
+
+    return ['sent' => true];
+});
+```
+
+```bash test
+curl -X POST http://127.0.0.1:3000/api/contact -H 'content-type: application/json' \
+  -d '{"email":"ana@example.com","topic":"Billing","message":"My invoice is missing."}'
+```
+
+```json
+{"sent":true}
+```
+
+With `MAILER_DSN=smtp://127.0.0.1:1025` and a local SMTP catcher such as [Mailpit](https://mailpit.axllent.org/), the message arrives with a text and an HTML part:
+
+```text
+From: Example Shop <no-reply@example.com>
+To: support@example.com
+Reply-To: ana@example.com
+Subject: Contact form: Billing
+```
+
+## Configuration from the Environment
+
+`Mailer::fromEnvironment()` builds the transport and the sender from the same variables as the notification mail channel:
+
+```php
+$app->container()->instance(Mailer::class, Mailer::fromEnvironment());
+```
+
+| Variable | Use |
+| --- | --- |
+| `MAILER_DSN` | a Symfony Mailer DSN, such as `smtp://user:pass@smtp.example.com:587`; it wins over the others |
+| `MAIL_MAILER` | `smtp`, `sendmail`, `null`, or a DSN. `array` and `log` also become `null://null`: they **drop** the message, they do not record it |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USERNAME`, `MAIL_PASSWORD` | with `MAIL_MAILER=smtp`; `127.0.0.1:587` by default |
+| `MAIL_FROM_ADDRESS` | the default sender; required |
+| `MAIL_FROM_NAME` | the sender's name |
+
+Without `MAILER_DSN` and `MAIL_MAILER`, or without `MAIL_FROM_ADDRESS`, `fromEnvironment()` throws a `RuntimeException`. PAM does not read `.env` files: set the variables in the process environment.
+
+## Sending
+
+`to()` takes an address, a list of addresses or an `address => name` map:
+
+```php
+$mailer->to([$user->email => $user->name])->send(
+    MailMessage::make()
+        ->subject('Your account is ready')
+        ->greeting("Hello, {$user->name}")
+        ->line('You can sign in now.')
+        ->action('Sign in', 'https://app.example.com/login'),
+);
+```
+
+A `MailMessage` becomes an email with a text and an HTML version (`greeting()`, `line()`, `action()`, `salutation()`, or your own `text()` and `html()`). Its `from()`, `cc()`, `bcc()` and `replyTo()` are kept; without `from()`, the email has the `Mailer`'s sender.
+
+For full control of the content, send a Symfony `Email`:
+
+```php
+use Symfony\Component\Mime\Email;
+
+$mailer->to('finance@example.com')->send(
+    (new Email())
+        ->subject('November closing')
+        ->text('The report is attached.')
+        ->attachFromPath('/tmp/closing-2026-11.pdf'),
+);
+
+$mailer->send($email); // an Email that already has its recipients; it gets the default sender if it has none
+```
+
+`send()` talks to the mail server before it returns and throws `Symfony\Component\Mailer\Exception\TransportExceptionInterface` when the server refuses the message. A `MailMessage` without recipients throws `InvalidArgumentException` (`use to()`).
+
+:::note[Next Nimbus release]
+Merged after 0.8.21, and shipping in the first Nimbus release after it: `queue()` and `later()`, with the same shape as `send()`, store the message as a job on the [queue](/packages/nimbus/queues/) (job `Nimbus\Mail\SendQueuedMail`), so a request does not wait for the SMTP conversation. Until then, dispatch your own job that calls `send()`.
+:::
+
+## The Same Transport for Notifications
+
+`$mailer->channel()` returns a `MailChannel` with the `Mailer`'s transport and sender, so notifications and one-off emails share one configuration:
+
+```php
+use Nimbus\Notifications\NotificationSender;
+
+$sender = new NotificationSender(['mail' => $mailer->channel()]);
+```
+
+`$mailer->withTransport($other)` returns a copy with another transport and the same sender, and `$mailer->transport()` returns the current one.
+
+## Testing
+
+`fakeMail()` in a test (or `Nimbus\Testing\Mail::fake()`) replaces the `Mailer` of the container with one over a `MailFake`, which records messages instead of sending them:
+
+```php title="tests/ContactTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+use Symfony\Component\Mime\Email;
+
+final class ContactTest extends TestCase
+{
+    public function test_the_contact_form_emails_support(): void
+    {
+        $mail = $this->fakeMail();
+
+        $this->postJson('/api/contact', [
+            'email' => 'ana@example.com',
+            'topic' => 'Billing',
+            'message' => 'My invoice is missing.',
+        ])->assertOk();
+
+        $mail->assertSentTo('support@example.com', 'Contact form: Billing');
+        $mail->assertSentCount(1);
+        $mail->assertSent(fn (Email $email): bool => str_contains($email->getTextBody() ?? '', 'My invoice is missing.'));
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+| Assertion | Passes when |
+| --- | --- |
+| `assertSent($callback, $times)` | a message (or exactly `$times`) matches the callback |
+| `assertSentTo($address, $subject)` | a message went to the address in To, Cc or Bcc, with that subject when given |
+| `assertNotSent($callback)` | no message matches |
+| `assertSentCount($count)` | that many messages were sent |
+| `assertNothingSent()` | none was sent |
+
+`sent($callback)` lists the recorded `Email` objects. The fake is also bound as the container's Symfony `TransportInterface`, so a `MailChannel` built from `$mailer->channel()` after the fake records the notification emails in the same place. Fake before the services that receive the `Mailer` are resolved.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `Set MAILER_DSN or MAIL_MAILER (smtp, sendmail, null or a DSN).` | `fromEnvironment()` found neither variable in the process environment |
+| `MAIL_FROM_ADDRESS must be set.` | `fromEnvironment()` needs the default sender |
+| Nothing arrives, no error | the transport is `null://null`: `MAIL_MAILER=log` and `array` drop messages |
+| `Class "Symfony\Component\Mailer\Transport" not found` | `symfony/mailer` is not installed |
