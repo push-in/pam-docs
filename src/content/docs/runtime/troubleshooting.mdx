@@ -117,8 +117,10 @@ refused to create them, usually because of a thread or process limit (`ulimit -u
 
 macOS only. PAM keeps its cluster sockets in a private directory, `pam-<uid>` with mode `0700`, under the per-user
 temporary directory, then `$TMPDIR`, then `/tmp`. A candidate that is not a directory owned by you with no access for
-others, or whose path is too long for a socket address, is skipped with this message; PAM uses the next one. Remove
-the stale `pam-<uid>` directory that has the wrong owner or mode, or set `TMPDIR` to a short private directory.
+others, or whose path is too long for a socket address, is skipped with this message; PAM uses the next one. If
+another user owns the `pam-<uid>` directory, someone else created it before PAM did: do not use or remove it yourself,
+find out who created it, and set `TMPDIR` to a short private directory (mode `0700`). If you own it and only its mode
+is wrong, remove it and let PAM create it again.
 
 ## Workers
 
