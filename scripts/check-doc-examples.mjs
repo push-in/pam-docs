@@ -4,8 +4,8 @@
  *
  *   node scripts/check-doc-examples.mjs [page.mdx | directory ...]
  *
- * Without arguments it checks getting-started/, basics/ and packages/nimbus/.
- * For each page:
+ * Without arguments it checks getting-started/, basics/, packages/nimbus/ and
+ * the plugin pages listed in defaultTargets. For each page:
  *
  * - every ```php block is linted with `pam -l`, unless its meta says `nolint`
  *   (a block without `<?php` gets it prepended; class members and array
@@ -34,7 +34,12 @@ import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const docsRoot = join(root, 'src/content/docs');
-const defaultTargets = ['getting-started', 'basics', 'packages/nimbus'].map((directory) => join(docsRoot, directory));
+const defaultTargets = [
+  'getting-started',
+  'basics',
+  'packages/nimbus',
+  ...['analytics', 'auth-session', 'image', 'lottie', 'svg'].map((plugin) => `packages/native-${plugin}.mdx`),
+].map((target) => join(docsRoot, target));
 const pam = process.env.PAM_BIN || 'pam';
 
 /**
