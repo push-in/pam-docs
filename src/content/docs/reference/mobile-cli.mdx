@@ -1,0 +1,526 @@
+---
+title: PAM Native CLI Reference
+description: Every pam native (pam mobile) command of PAM Native 1.61, grouped by task, with its arguments, the files it writes and the tools it needs.
+examples:
+  template: native
+---
+
+PAM Native adds its own commands to the `pam` binary once `pushinbr/pam-native` is installed in a project (`pam init my-app --template native` does that). This page lists all of them, as shipped in **PAM Native 1.61.0**. The arguments were read from the CLI's parsers at that tag.
+
+The examples marked as tested on this page run in CI against a fresh `native` application on Linux, without the Android SDK and without Xcode. The others need a device, an SDK or macOS. Their sections say which.
+
+## How to call a command
+
+Every command has a long form, `pam native <command>`. `pam mobile <command>` is the older name of the same entry point and still works. Most commands are also registered directly as project commands, so `pam build` is `pam native build`:
+
+```bash test
+pam native --help
+pam mobile runtime:list
+pam runtime:list
+```
+
+`pam commands`, run inside the project, lists the short forms. These commands have no short form and are only reachable through `pam native` (or `vendor/bin/pam-native`): `plugin:harness`, `safe-area-lint`, `android:page-size`, `dev:serve`, `certify`, and the `tizen:*`, `webos:*` and `web:build` targets.
+
+Some rules hold for every command:
+
+- The project is an optional directory argument and defaults to the current directory. A command that only takes the project rejects any other argument (`unexpected mobile argument …`) and has no flags.
+- The project manifest is `pam-native.json`.
+- A failure prints `pam-native: <message>` and exits with status 1.
+- `pam native help` prints the command list.
+
+| Area | Commands |
+| --- | --- |
+| [Project health](#project-health) | `doctor`, `audit`, `plugin:list`, `plugin:doctor`, `plugin:harness` |
+| [PHP runtime](#php-runtime) | `runtime:list`, `runtime:info`, `runtime:use`, `runtime:install`, `runtime:update` |
+| [Scaffolding](#scaffolding) | `make:screen`, `make:component`, `make:feature`, `make:native-view` |
+| [Development](#development) | `dev`, `ios:dev`, `dev:serve`, `devices`, `logs`, `screenshot`, `devtools`, `diagnostics` |
+| [Android](#android) | `prepare`, `codegen`, `build`, `run`, `package`, `benchmark`, `profile`, `android:page-size`, `android:diagnostics` |
+| [iOS](#ios) | `ios:prepare`, `ios:doctor`, `ios:build`, `ios:run`, `ios:package`, `ios:devices`, `ios:logs`, `ios:screenshot`, `ios:devtools`, `ios:diagnostics` |
+| [Signing and release](#signing-and-release) | `sign`, `ios:sign`, `release`, `production:certify`, `update:bundle` |
+| [Apple TV](#apple-tv-tvos) | `tvos:prepare`, `tvos:build`, `tvos:run` |
+| [Smart TVs and the web](#smart-tvs-and-the-web) | `tizen:build`, `tizen:package`, `tizen:run`, `webos:build`, `webos:package`, `webos:run`, `web:build` |
+| [Source tooling](#source-tooling) | `pam format`, `pam native:routes`, `pam native:optimize`, `pam native:language-server`, `pam style`, `pam contracts` |
+
+## Project health
+
+### doctor
+
+```text
+pam native doctor [project] [--fix]
+```
+
+The Android doctor. It prints one `[ok]` or `[missing]` row per requirement: the PAM Native SDK, the project and its debug application ID, the iOS minimum version that the installed plugins need, Java 17 or newer, the Android SDK, the NDK pinned by the PHP runtime, the `android-<targetSdk>` platform, CMake 3.22.1, ADB, the PHP runtime of each ABI and the engine sources. A missing runtime is shown as `[auto]`, because the first build installs it. Any blocking row makes the command exit 1.
+
+With `--fix`, it raises `ios.minimumVersion` in `pam-native.json` when a plugin needs a newer one, installs the Android PHP runtime and installs the missing SDK packages with `sdkmanager`, accepting their licenses.
+
+The Android SDK is looked up in `ANDROID_HOME`, then `ANDROID_SDK_ROOT`, then `~/Android/Sdk`. For the iOS side, see [`ios:doctor`](#iosdoctor).
+
+### audit
+
+```text
+pam native audit [project] [--json] [--deny-high]
+```
+
+Lists the native authority the app and its plugins declare, before a release: Android permissions, deep links and share targets, iOS protected resources, entitlements, tracking and extensions, unpinned native dependencies, extra Maven repositories, and plugins installed from a development version. Each finding has a severity (info, warning, high or critical).
+
+The command exits 1 when a finding reaches the deny level: critical by default, high with `--deny-high`. `--json` prints the report as JSON (`schemaVersion` 1) instead of text. It writes no file. [Permissions](/native/permissions/) explains each rule.
+
+```bash test
+pam native audit --deny-high
+pam native audit --json > audit.json
+grep -q '"schemaVersion": 1' audit.json
+```
+
+### plugin:list
+
+```text
+pam native plugin:list [project]
+```
+
+Lists the PAM Native plugins Composer installed (from `vendor/composer/installed.json`): package, version, number of modules and views, and the path of each descriptor.
+
+### plugin:doctor
+
+```text
+pam native plugin:doctor [project]
+```
+
+Checks the installed plugins: the plugin protocol version, the options each plugin turns on, and that `composer.lock` pins every plugin at the exact installed version (not a `dev-*` branch). It exits 1 with `Plugin certification failed; regenerate and commit composer.lock.` when the lock does not match. The project needs a `composer.lock`.
+
+```bash test
+pam native plugin:list
+pam native plugin:doctor
+```
+
+### plugin:harness
+
+```text
+pam native plugin:harness [plugin or project]
+```
+
+Generates a standalone build harness in `.pam-native/harness/` (the directory is replaced each time): an Android Gradle build in `android/` and a Swift package in `PamNativeHarness/`. The path is an app (a directory with `pam-native.json`) or a plugin package (a `composer.json` that declares `extra.pam-native.plugin`). Run from a plugin's own checkout, the harness also includes the plugin's JVM tests.
+
+The command prints the commands that build it: a `gradlew … harnessAssemble harnessTest harnessLint` line, and on macOS an `xcodebuild -scheme PamNativeHarness` line. Running them needs the Android SDK, or Xcode for the Swift package. [Writing Plugins](/native/plugins/) covers the harness in a plugin's CI.
+
+## PHP runtime
+
+The app embeds a PHP runtime built for Android and iOS. These commands select and install it. They read the runtime catalog of the PAM installation (`share/pam/runtime/catalog.json`).
+
+### runtime:list and runtime:info
+
+```text
+pam native runtime:list [project]
+pam native runtime:info [project]
+```
+
+`runtime:list` prints each PHP series of the catalog, its runtime ID and whether it is installed. A `*` marks the series the project selected. `runtime:info` prints the selected runtime: PHP version, runtime ID and revision, Android API level, NDK version, compiled extensions and location.
+
+```text
+Pam Native PHP runtimes
+
+  PHP 8.4.29 · 8.4.29-r2 · installed
+* PHP 8.5.14 · 8.5.14-r2 · installed
+```
+
+### runtime:use
+
+```text
+pam native runtime:use <8.4|8.5> [project]
+```
+
+Selects the PHP series of the app. It writes `"runtime": {"php": "8.5", "channel": "stable"}` to `pam-native.json` and the exact runtime ID to `.pam-native/runtime.lock.json`. If that runtime is not installed yet, the output says how to install it.
+
+```bash test
+pam native runtime:use 8.4
+grep -q '"php": "8.4"' pam-native.json
+pam native runtime:use 8.5
+pam native runtime:info
+```
+
+### runtime:install
+
+```text
+pam native runtime:install [project]
+```
+
+Downloads the verified Android PHP runtime of the selected series for all four ABIs, with `curl` and `tar`, from the `pam-android-runtime.tar.gz` asset of the latest [PAM release](https://github.com/push-in/pam/releases). It installs it under the PAM installation (`share/pam/runtime/android/<id>`) and writes the lock. The Android SDK is not needed. The PAM Native engine itself is compiled by CMake with the app, so nothing else is downloaded.
+
+`pam native build` and `pam native doctor --fix` install a missing runtime on their own. Use this command to install it ahead of time, for example in a CI cache step.
+
+### runtime:update
+
+```text
+pam native runtime:update [project]
+```
+
+Locks the project to the catalog's current runtime ID of the selected series, after a PAM upgrade brought a newer revision. It prints `Locked PHP 8.5 to <id>.`
+
+## Scaffolding
+
+```text
+pam native make:screen <Name> [project]
+pam native make:component <Name> [project]
+pam native make:feature <Name> [project]
+pam native make:native-view <Name> [project]
+```
+
+The name is PascalCase: an uppercase ASCII letter, then letters or digits, up to 80 characters. A generator never overwrites a file; it stops with `refusing to overwrite existing generated file`.
+
+| Command | Writes |
+| --- | --- |
+| `make:screen Settings` | `src/Screens/Settings.pam` (`App\Screens\Settings`), a screen with a counter |
+| `make:component PriceTag` | `src/Components/PriceTag.pam` (`App\Components\PriceTag`), with `title`, `subtitle` and `elevated` props and an `action` slot |
+| `make:feature Checkout` | `src/Features/Checkout/` with `CheckoutScreen.pam`, `CheckoutSummary.pam`, `CheckoutService.php` and `CheckoutRoutes.php` (a route module with the `checkout` screen), plus `tests/Features/CheckoutServiceTest.php` |
+| `make:native-view Gauge` | `android/src/main/kotlin/<application id path>/views/GaugeFactory.kt`, a Kotlin view factory, registered as `gauge` in the `views` of `pam-native.json` |
+
+Each generator prints the line that wires the new code in, for example `Register with Route::module(new App\Features\Checkout\CheckoutRoutes()) inside your stack.` [Native Views](/native/native-views/) continues from `make:native-view`.
+
+```bash test
+pam native make:screen Settings
+pam native make:component PriceTag
+pam native make:feature Checkout
+pam native make:native-view Gauge
+test -f src/Features/Checkout/CheckoutRoutes.php
+grep -q '"gauge"' pam-native.json
+```
+
+## Development
+
+### dev
+
+```text
+pam dev [project] [--abi ABI]
+pam native dev [project] [--abi ABI]
+```
+
+Builds a debug APK for the connected Android device, installs and starts it, then serves hot reload: every saved file is published to the running app until you press Ctrl+C. It forwards the port with `adb reverse`, so a USB device or an emulator works without network setup. `ANDROID_SERIAL` selects the device when several are connected, and `PAM_NATIVE_ANDROID_DEV_PORT` (1024–65535) sets the host port. `--release` is refused: development builds are always debug builds.
+
+Needs the Android SDK and a device. See [Hot Reload](/native/hot-reload/).
+
+### ios:dev
+
+```text
+pam native ios:dev [project]
+```
+
+The same session on the booted iOS Simulator, with hot reload on `127.0.0.1:39100`. Needs macOS with Xcode and a booted simulator.
+
+### dev:serve
+
+```text
+pam native dev:serve [project]
+```
+
+Runs only the hot reload server, for a debug app that is already installed: no build and no reinstall. It sets up `adb reverse` and retries every 3 seconds while adb fails; set `PAM_NATIVE_DEV_NO_ADB=1` to skip adb, for a device that reaches the host over the network.
+
+### devices
+
+```text
+pam native devices [project]
+```
+
+Lists Android devices (`adb devices -l`) and, on macOS, the available iOS simulators. Needs `adb` on `PATH`.
+
+### logs
+
+```text
+pam native logs [project]
+```
+
+Streams the logcat of the running debug app (filtered by its process ID) until Ctrl+C. The app must be running; start it with `pam dev` or `pam run`. For iOS, see [`ios:logs`](#iosdevices-ioslogs-and-iosdevtools).
+
+### screenshot
+
+```text
+pam native screenshot [project] [--output PATH.png] [--force]
+```
+
+Saves a screenshot of the Android device to `artifacts/screenshots/android.png`, or to `--output`, a `.png` path relative to the project. An existing file is kept unless `--force` is given. `ios:screenshot` takes the same options, captures the booted simulator and defaults to `artifacts/screenshots/ios.png`.
+
+### devtools
+
+```text
+pam native devtools [project]
+```
+
+Opens or closes the in-app development tools of the running Android debug app. See [DevTools](/native/devtools/).
+
+### diagnostics
+
+```text
+pam native diagnostics [project] [--device ANDROID_SERIAL]
+```
+
+Captures a diagnostic snapshot from the running debug app and prints it as JSON. It reads from Android when `--device` is given, when the app is running on Android, or on a host other than macOS; otherwise it reads from the iOS Simulator. `android:diagnostics` and `ios:diagnostics` pick the platform explicitly. [Debugging](/native/debugging/) describes the snapshot.
+
+## Android
+
+`prepare`, `codegen`, `build`, `run`, `package`, `benchmark` and `profile` configure the generated Android project in `.pam-native/android`, so they need the Android SDK. `pam native doctor` checks for everything they use.
+
+### prepare
+
+```text
+pam native prepare [project] [--abi ABI]...
+```
+
+Generates and configures the Android host project in `.pam-native/android`, with the native bindings and the app bundle staged, without building it. Use it to open the project in Android Studio. `--abi` limits the PHP runtimes to the given ABIs (repeatable): `arm64-v8a`, `armeabi-v7a`, `x86` or `x86_64` (also `arm64`, `aarch64`, `armv7`, `arm`, `x64`, `i686`). The default is all four.
+
+### codegen
+
+```text
+pam native codegen [project]
+```
+
+Regenerates the Kotlin bindings of the installed modules and views (`GeneratedPamModules.kt` and `GeneratedPamViews.kt` in the Android host). When the project has a `pam-native.contracts.php`, it first runs [`pam contracts`](#pam-contracts).
+
+### build
+
+```text
+pam build [project] [--release] [--benchmark] [--abi ABI]...
+```
+
+Builds an APK with Gradle and copies it to `dist/<name>-<versionName>-android-<debug|release|benchmark>.apk`, next to a `.sha256` file. Without flags it is a debug build. `--release` builds the optimized release APK. `--benchmark` builds a release-optimized, debug-signed APK that installs without the release keystore. A release build fails when a native library is not aligned for 16 KB pages; a debug build only warns. `--abi` works as in `prepare`.
+
+[Building and Signing](/native/building-and-signing/) explains the build types.
+
+### run
+
+```text
+pam run [project] [--release] [--abi ABI]...
+```
+
+Builds for the ABI of the connected device (unless `--abi` is given), installs the APK with `adb install -r` and starts the app. Nothing is written to `dist/`.
+
+### package
+
+```text
+pam package [project] [--abi ABI]...
+```
+
+Builds the signed release: `dist/<name>-<versionName>-android.aab` and a universal `dist/<name>-<versionName>-android.apk`, each with a `.sha256`, and `dist/android-release.json`. It requires the four signing variables `PAM_ANDROID_KEYSTORE`, `PAM_ANDROID_KEY_ALIAS`, `PAM_ANDROID_KEYSTORE_PASSWORD` and `PAM_ANDROID_KEY_PASSWORD`; check them first with [`sign`](#sign).
+
+### benchmark and profile
+
+```text
+pam benchmark [project]
+pam profile [project]
+```
+
+Run the app's Macrobenchmark module on the connected device: `benchmark` runs the `PamNativeBenchmark` measurements, `profile` generates the Baseline Profile. The results land in `.pam-native/android/macrobenchmark/build/outputs/connected_android_test_additional_output`. See [Performance](/native/performance/).
+
+### android:page-size
+
+```text
+pam native android:page-size <apk|aab|so>...
+```
+
+Checks that the native libraries of each APK, App Bundle or `.so` are aligned for 16 KB memory pages, which Google Play requires for apps that target Android 15 and newer. It prints the failing libraries of each file and exits 1 if any fails. The check runs on the file alone, without the SDK:
+
+```bash
+pam native android:page-size dist/acme-1.4.0-android.aab
+```
+
+### android:diagnostics
+
+```text
+pam native android:diagnostics [project] [--device ANDROID_SERIAL]
+```
+
+The Android side of [`diagnostics`](#diagnostics), without the platform guess.
+
+## iOS
+
+Everything here except `ios:sign` needs macOS with Xcode. `pam build`, `pam run`, `pam sign` and `pam package` pick iOS on their own in a project that targets only iOS; the `ios:*` names stay available for scripts and CI. [iOS Runtime and Host](/native/ios-renderer/) explains the generated project.
+
+### ios:prepare
+
+```text
+pam native ios:prepare [project]
+```
+
+Generates the Xcode project in `.pam-native/ios/App` and writes the runtime and plugin locks. On first use it downloads the verified PHP XCFramework of the selected runtime from the PAM release, and the prebuilt engine of the PAM Native release; both are cached.
+
+### ios:doctor
+
+```text
+pam native ios:doctor [project]
+```
+
+Checks the iOS requirements: a macOS host, `xcodebuild`, `simctl`, the PHP iOS runtime, the engine sources and the iOS minimum version. On Linux it reports `[missing] macOS host` and exits 1.
+
+### ios:build and ios:run
+
+```text
+pam native ios:build [project]
+pam native ios:run [project]
+```
+
+`ios:build` builds a debug app for the iOS Simulator, unsigned, and copies it to `dist/<name>-<versionName>-ios-debug.app`. `ios:run` builds, installs and launches it on the booted simulator; with none booted, it says how to boot one (`xcrun simctl boot <udid>`).
+
+### ios:package
+
+```text
+pam native ios:package [project]
+```
+
+Archives and exports the signed `.ipa` to `dist/<product>-<versionName>-ios.ipa`, with a `.sha256`. It requires `PAM_IOS_DEVELOPMENT_TEAM` (your 10-character team ID) and `PAM_IOS_EXPORT_OPTIONS_PLIST` (the path of your export options); see [`ios:sign`](#iossign) and [App Store Submission](/native/app-store-submission/).
+
+### ios:devices, ios:logs and ios:devtools
+
+```text
+pam native ios:devices [project]
+pam native ios:logs [project]
+pam native ios:devtools [project]
+```
+
+List the available simulators, stream the app's log from the booted simulator, and toggle the in-app development tools. `ios:screenshot` and `ios:diagnostics` are the iOS forms of [`screenshot`](#screenshot) and [`diagnostics`](#diagnostics).
+
+## Signing and release
+
+PAM never creates, stores or uploads signing credentials. They come from the environment, so a CI secret store works as is.
+
+### sign
+
+```text
+pam sign [project]
+```
+
+Checks the Android release signing variables (`PAM_ANDROID_KEYSTORE`, `PAM_ANDROID_KEY_ALIAS`, `PAM_ANDROID_KEYSTORE_PASSWORD`, `PAM_ANDROID_KEY_PASSWORD`) and that the keystore file exists. It lists what is missing and exits 1, or prints `Android release signing is configured for <keystore>.`
+
+### ios:sign
+
+```text
+pam native ios:sign [project]
+```
+
+Checks that `PAM_IOS_DEVELOPMENT_TEAM` is a 10-character team ID and that `PAM_IOS_EXPORT_OPTIONS_PLIST` names an existing file. It reads only the environment, so it also runs on Linux, for example in the job that prepares the macOS one.
+
+### release
+
+```text
+pam release [project] [--platform android|ios|all] [--check]
+```
+
+Runs `doctor` and `plugin:doctor`, then packages: `android` runs `package`, `ios` runs `ios:package`, and `all` runs both and needs macOS. The default platform is `all` on macOS and `android` elsewhere. With `--check`, it stops after the checks and creates nothing. The Android doctor runs even with `--platform ios`, so the Android SDK must be installed there too.
+
+### production:certify
+
+```text
+pam native production:certify [project] [--platform android|ios|all]
+```
+
+The strict gate before a store upload: `doctor`, `plugin:doctor`, `audit --deny-high`, the typed contracts, then a release build (`dist/…-android-release.apk`, and on macOS `dist/…-ios-release.app`). It prints `PAM Native production certification passed.` `certify` is the same command.
+
+### update:bundle
+
+```text
+pam native update:bundle [project] [output]
+```
+
+Builds the signed-update payload of the app's PHP and components for an over-the-air update: a deterministic `PNA1` archive, `artifacts/pam-update.pna` by default (at most 256 MiB, and 8 MiB per file). It prints the path, the SHA-256 and the size, and needs no SDK. [OTA Updates](/native/ota-updates/) covers signing and serving it.
+
+```bash test
+pam native update:bundle
+test -s artifacts/pam-update.pna
+```
+
+## Apple TV (tvOS)
+
+```text
+pam native tvos:prepare [project]
+pam native tvos:build [project]
+pam native tvos:run [project]
+```
+
+The `ios:prepare`, `ios:build` and `ios:run` flow for the Apple TV Simulator, in `.pam-native/tvos/App`, with the debug app in `dist/<name>-<versionName>-tvos-debug.app`. Unlike iOS, the tvOS PHP runtime is not downloaded: build it first with the runtime builder of the [PAM repository](https://github.com/push-in/pam) (`runtime-builder/ios/build.sh` with the `tvos` platform), or `tvos:prepare` fails. Needs macOS with Xcode.
+
+## Smart TVs and the web
+
+```text
+pam native tizen:build [project] [--out DIR]
+pam native tizen:package [project] [--out DIR] [--sign PROFILE]
+pam native tizen:run [project] [--out DIR] [--device ID] [--sign PROFILE]
+pam native webos:build [project] [--out DIR]
+pam native webos:package [project] [--out DIR]
+pam native webos:run [project] [--out DIR] [--device ID]
+pam native web:build [project] [--out DIR]
+```
+
+These targets compile the app to a web build for Samsung Tizen TVs, LG webOS TVs or a browser. They need the web compiler, a separate development package:
+
+```bash
+pam composer require --dev pushinbr/pam-native-web
+```
+
+Without it, they stop with `the web compiler is missing`. The build goes to `dist/<target>`, or `--out`. Add a TV target to the project first with `pam add target tizen` or `pam add target webos`; building a TV target the project does not list prints a warning.
+
+- `tizen:package` makes `artifacts/<app>.wgt` with the Tizen Studio CLI (`tizen` on `PATH`), signed with the `--sign` profile or `PAM_TIZEN_SIGN`. `tizen:run` packages, installs and starts it on `--device`.
+- `webos:package` makes `artifacts/<id>_<version>_all.ipk` with `ares-package` (`npm install -g @webos-tools/cli`). `webos:run` installs and launches it with `ares-install` and `ares-launch`.
+
+These targets need neither the Android SDK nor Xcode, and they run on Linux.
+
+## Source tooling
+
+These commands work on the project's sources and run anywhere PAM runs.
+
+### pam format
+
+```text
+pam format [paths...] [--check]
+pam format --stdin [--filename NAME.pam] [--check]
+```
+
+Formats `.pam` and `.pam.php` components. Without paths, it formats the project's sources (the `pam.json` sources, the Composer PSR-4 paths, `src/` or `app/`), skipping `vendor`, `node_modules` and hidden directories. `--check` changes nothing and exits 1 when a file would change, for CI. `--stdin` formats standard input to standard output, for editors. `pam native:format` is the same command.
+
+```bash test
+pam native make:screen Profile
+pam format src/Screens/Profile.pam
+pam format --check src/Screens/Profile.pam
+```
+
+### pam native:routes
+
+```text
+pam native:routes <routes.php> <output-directory> [--namespace=NS] [--manifest=PATH] [--src=DIR] [--check-only]
+```
+
+Generates typed route names and the deep-link manifest from a routes file, and checks that every literal `navigate()`, `redirect()` and `<Link>` target in the sources names a declared route. `--check-only` only checks and prints `ROUTES_OK routes=<n>`; errors print `Route errors:` and exit 1. The defaults are `--namespace=App\Navigation\Generated`, `--manifest=.pam-native/routes.manifest.json` and `--src=src`. See [Navigation](/native/navigation/).
+
+### pam native:optimize
+
+```text
+pam native:optimize <component-directory> <cache-directory> [--entry=Tag]...
+```
+
+Precompiles and freezes the components of a directory into a cache directory, and reports how many were optimized and eliminated. `--entry` names the entry components to keep (repeatable). The build runs this step on its own; the command exists to inspect it. See [Performance](/native/performance/).
+
+### pam native:language-server
+
+```text
+pam native:language-server
+```
+
+A Language Server Protocol server over standard input and output, for `.pam` files: completion, hover, go to definition, references, rename, formatting, symbols, signature help, code actions and semantic highlighting. [Editor Tooling](/native/editor-tooling/) shows how to connect an editor.
+
+### pam style
+
+```text
+pam style manifest
+pam style inspect <file.css>
+pam style tokens <file.css> [output-directory]
+```
+
+`manifest` prints, as JSON, every style property PAM Native supports. `inspect` prints the compiled report of a stylesheet: rules, queries, keyframes, dependencies and compatibility. `tokens` writes the stylesheet's design tokens as `Tokens.php`, `Tokens.kt` and `Tokens.swift` to `generated/style` (or the given directory). See [Styling](/native/styling/).
+
+```bash test
+pam style manifest > style-properties.json
+grep -q '"cssName": "align-items"' style-properties.json
+```
+
+### pam contracts
+
+```text
+pam contracts
+```
+
+Generates typed contracts for the interfaces listed by `pam-native.contracts.php` in the project root: `Contracts.php`, `Contracts.kt` and `Contracts.swift` in `.pam-native/contracts/`, with a manifest and a fingerprint. `PAM_NATIVE_CONTRACT_NAMESPACE` sets the Kotlin and Swift namespace (default `Pam.Generated`). It needs `vendor/autoload.php`. `codegen` and `production:certify` run it on their own.
