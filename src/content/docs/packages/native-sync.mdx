@@ -81,13 +81,19 @@ $engine->synchronize(function (SyncRunReport $report): void {
 
 ## Server protocol
 
-`HttpSyncTransport` sends every request as `POST` with a JSON body to one endpoint, with `Authorization: Bearer <token>` when the token provider returns one. A push sends the outbox; a pull sends the cursor:
+`HttpSyncTransport` sends every request as `POST` with a JSON body to one endpoint, with `Authorization: Bearer <token>` when the token provider returns one. The body always has the same four fields. A push sends the pending operations; its `cursor` is always `null` and its `limit` always 1:
 
 ```json
-{"clientId": "install-1", "cursor": "c-41", "limit": 100, "operations": [
+{"clientId": "install-1", "cursor": null, "limit": 1, "operations": [
     {"id": "9f2c…", "collection": "todos", "recordId": "todo-42", "kind": 1, "payload": {"title": "Ship"},
      "baseVersion": 7, "clientTimestampMillis": 1767225600000, "attempts": 0}
 ]}
+```
+
+A pull sends the cursor and no operations:
+
+```json
+{"clientId": "install-1", "cursor": "c-41", "limit": 100, "operations": []}
 ```
 
 The server answers with the outcome of each operation (`status` 1 applied, 2 rejected, 3 conflict, 4 still processing), the changes after the cursor, the new cursor and whether more pages follow:
@@ -179,7 +185,7 @@ To test `HttpSyncTransport` itself, answer the core `http` module's `request` me
 
 **`Sync server returned HTTP 401.`** The token provider returned no token or an expired one. It is called for every request, so return the current access token.
 
-**`Invalid sync response: …`.** The server's JSON does not follow the [protocol](#server-protocol): check the field names and that `cursor` is a string.
+**`Invalid sync JSON: …`.** The server answered a push with something that is not a JSON object (see the [protocol](#server-protocol)). In 0.2.2 a malformed answer to a pull is not reported: the engine stays stuck (see [Known issues](#known-issues-in-022)).
 
 **A local edit disappears after a sync.** Under `ServerWins`, a pulled change replaces the record even with your edit still pending. Use `ClientWins` or a custom resolver when local edits must win.
 

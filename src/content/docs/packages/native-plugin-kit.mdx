@@ -148,11 +148,11 @@ pam exec vendor/bin/pam-native-plugin compile pam-native.idl.json /tmp/contracts
 diff -r generated /tmp/contracts
 ```
 
-Then build the plugin into a real host with `pam native plugin:harness`, as [Writing Plugins](/native/plugins/) describes.
+Then build the plugin into a real host with `pam native plugin:harness`.
 
 ## PHP API
 
-The commands are thin wrappers over classes in `Pam\Native\PluginKit`, which a custom tool can call directly: `Scaffolder::create($package, $directory)`, `ManifestValidator::validateFile($path)` (a `ValidationResult` with `passed()` and a list of `Diagnostic`), `Idl\IdlCompiler::compileFile($path)` (an array with `php`, `kotlin` and `swift` sources; invalid input throws `Idl\IdlException`) and `ConformanceRunner::run($directory)` (a `ConformanceReport` with `passed()` and `toArray()`).
+The commands are thin wrappers over classes in `Pam\Native\PluginKit`, which a custom tool can create and call directly: `(new Scaffolder())->create($package, $directory)`, `(new ManifestValidator())->validateFile($path)` (a `ValidationResult` with `passed()` and a list of `Diagnostic`), `(new Idl\IdlCompiler())->compileFile($path)` (an array with `php`, `kotlin` and `swift` sources; invalid input throws `Idl\IdlException`) and `(new ConformanceRunner())->run($directory)` (a `ConformanceReport` with `passed()` and `toArray()`).
 
 ## Troubleshooting
 
