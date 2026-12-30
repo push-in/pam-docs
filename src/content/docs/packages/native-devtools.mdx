@@ -65,13 +65,16 @@ $tools?->event('app.start');
 `BuildConfiguration::mode()` reads the build mode the host sets: Android sets
 `development` for a debug build and `production` for a release build (or
 `benchmark` for the benchmark build type), and iOS sets `production` when the
-app runs from a release bundle. Write every call as `$tools?->...`, so the
-release build skips it. If you install the package with a plain
-`pam composer require`, the release build keeps it and the guard on the mode is
-the only protection.
+app runs from a release bundle. When `PAM_NATIVE_MODE` is not set at all,
+`mode()` answers `Development`, so this guard fails open: the main protection is
+installing the package with `--dev`, which keeps it out of the release bundle.
+Write every call as `$tools?->...`, so the release build skips it. If you
+install the package with a plain `pam composer require`, the release build keeps
+it and the guard on the mode is the only protection.
 
 A recorder left on in a release build is a privacy risk. It keeps state,
-headers, bodies, full URLs and exception messages in memory, and redaction only
+headers, bodies, full URLs, exception messages and the argument values in error
+traces in memory, and redaction only
 matches whole key names (see [Redaction](#redaction)).
 
 ## Quick start
@@ -169,7 +172,9 @@ Every recorded value goes through the `Redactor`:
 The match is on the whole key. `access_token`, `refresh_token`, `x-api-key`,
 `apiKey` and a property named `apiToken` are kept as they are, and so are
 values inside strings: a token in a URL query string or an exception message is
-recorded. Passing your own list replaces the defaults, and the list is
+recorded. So is the `trace` of `error()`, a string from `getTraceAsString()`
+that can hold argument values (a password passed to a function, for one), because
+PAM Native does not turn on `zend.exception_ignore_args`. Passing your own list replaces the defaults, and the list is
 compared with the lower-cased key, so write it in lower case and repeat the
 defaults you want:
 

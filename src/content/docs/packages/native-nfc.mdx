@@ -80,7 +80,7 @@ Timers::every(250, function (TimerHandle $timer) use ($nfc): void {
             /** @var NfcEvent $event */
             if ($event->kind === NfcEventKind::TagDiscovered) {
                 foreach ($event->records as $record) {
-                    if ($record->tnf === 1 && $record->type === 'U') {
+                    if ($record->tnf === 1 && $record->type === 'U' && $record->payload !== '') {
                         $prefixes = [0 => '', 1 => 'http://www.', 2 => 'https://www.', 3 => 'http://', 4 => 'https://'];
                         $uri = ($prefixes[ord($record->payload[0])] ?? '').substr($record->payload, 1);
                         // $uri is 'https://example.com/asset/42'. Validate it before you use it.

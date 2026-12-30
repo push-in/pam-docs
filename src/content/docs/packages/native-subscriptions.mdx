@@ -68,8 +68,11 @@ use Pam\Native\Subscriptions\SubscriptionTransaction;
 use Pam\Native\Subscriptions\Subscriptions;
 
 // Your HTTP call: POST the transaction to your server, which verifies it with
-// Apple or Google and answers whether the subscription is active.
-$verifyOnServer = static fn (SubscriptionTransaction $transaction): bool => true;
+// Apple or Google and answers whether the subscription is active. Until you
+// write it, this stub refuses every purchase instead of accepting it.
+$verifyOnServer = static function (SubscriptionTransaction $transaction): bool {
+    throw new LogicException('Verify the transaction on your server first');
+};
 
 $store = new Subscriptions();
 $store->products(['pro.monthly'], function (array $products) use ($store, $verifyOnServer): void {
@@ -102,7 +105,10 @@ server's answer:
   it up with the Google Play Developer API before it grants access.
 
 Keep the subscription state on your server, keyed by your user, and read it
-from there after sign-in. Call `acknowledge()` only after the server accepted
+from there after sign-in. The purchase calls do not tie a purchase to an account
+of yours, so the server must refuse a purchase token or `originalTransactionId`
+that it has already tied to another user: otherwise one valid receipt unlocks
+any number of accounts. Call `acknowledge()` only after the server accepted
 the transaction: on Android it acknowledges the purchase token with Play, and on
 iOS it finishes the matching unfinished StoreKit transaction.
 
