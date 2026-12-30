@@ -1,37 +1,166 @@
 ---
 title: PAM Native Intents
-description: Publish named PAM routes as Android Dynamic Shortcuts and Apple App Intents while preserving one deep-link navigation lifecycle.
+description: Publish up to 15 app actions from PHP as Android dynamic shortcuts and iOS App Shortcuts, each opening a deep link of the app.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-intents` publishes entry points into the app from PHP. Each action has a title and a deep link:
+
+- on Android, the actions become [dynamic shortcuts](https://developer.android.com/develop/ui/views/launch/shortcuts/creating-shortcuts#dynamic): a long press on the app icon lists them;
+- on iOS, an [App Intents](https://developer.apple.com/documentation/appintents) extension offers them to Siri, Spotlight and the Shortcuts app.
+
+Choosing an action opens its deep link, so the app's normal [navigation](/native/navigation/) decides which screen shows. The plugin has no screen logic of its own.
+
+This page describes version **0.2.2**.
+
+## Installation
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-intents
-pam doctor
-pam native dev
+pam doctor --fix
 ```
+
+| Platform | Minimum | Native API |
+| --- | --- | --- |
+| Android | API 26 | `ShortcutManager` dynamic shortcuts |
+| iOS | **18.0** | App Intents, with the `PamAppIntents` extension |
+
+The plugin needs iOS 18, so installing it raises the iOS minimum of the whole app. `pam doctor --fix` updates `ios.minimumVersion` in `pam-native.json`. Do not add the plugin if the app has to run on older iOS versions.
+
+## Platform setup
+
+### Android
+
+Nothing to declare: dynamic shortcuts need no permission. Each shortcut starts the app with `ACTION_VIEW` on the action's deep link, restricted to the app's own package. The app must handle that link: declare its scheme or domain in `android.deepLinks` of `pam-native.json` ([Project Structure](/native/project-structure/)).
+
+### iOS
+
+The plugin adds an App Intents extension, `PamAppIntents`, with the bundle ID `<application id>.intents`. The app and the extension share the actions through the App Group `group.<application id>.pam-native`, which both entitlement files declare. Register the App Group and the extension's bundle ID in your Apple developer account, and include the extension's provisioning profile when you sign.
+
+Apple opens App Intents destinations as **universal links**: on iOS, use `https://` links of a domain associated with the app (`applinks:` in the associated domains). Custom schemes such as `myapp://` work on Android only.
+
+## Quick start
+
+Publish the actions when the data behind them is known, for example after login:
 
 ```php
+use Pam\Native\Intents\IntentAction;
+use Pam\Native\Intents\Intents;
+
+$intents = new Intents();
+
 $intents->register([
-    new IntentAction('inbox', 'Open inbox', 'myapp://inbox', 'Unread messages'),
-], $complete);
+    new IntentAction('inbox', 'Open inbox', 'https://app.example.com/inbox', 'Unread messages'),
+    new IntentAction('new-order', 'New order', 'https://app.example.com/orders/new'),
+], function (bool $ok, ?string $error): void {
+    // $ok: the platform accepted the list
+});
 ```
 
-`Intents` publishes/removes actions; `IntentAction` defines stable identifier,
-title, route, and subtitle. Every action re-enters the normal named-route/deep
-link lifecycle instead of creating a second navigation system.
+Each call replaces the whole list. Remove every action on logout:
 
-iOS 18+ uses `group.<application-id>.pam-native`; Apple `OpenURLIntent`
-destinations must be associated HTTPS universal links. Android Dynamic
-Shortcuts may use custom schemes. Keep identifiers and titles stable because
-user automations can outlive an update, and test each link in the main router
-before native publication.
+```php
+use Pam\Native\Intents\Intents;
 
-Support: PAM Native 0.6.x, Android API 26+, iOS 18+ for App Intents behavior.
+(new Intents())->clear(function (bool $ok, ?string $error): void {});
+```
 
-`IntentsPluginProvider` registers the module automatically.
+## API
+
+| Class | Member | Notes |
+| --- | --- | --- |
+| `Intents` | `register(array $actions, Closure $complete): int` | A list of `IntentAction`; the callback is `(bool $ok, ?string $error)` |
+| `Intents` | `clear(Closure $complete): int` | Same as `register([])` |
+| `IntentAction` | `__construct(string $identifier, string $title, string $deepLink, string $subtitle = '')` | Readonly value; `jsonSerialize()` gives `id`, `title`, `subtitle` and `deepLink` |
+
+The order of the list is the order on Android (the first action has rank 0). The subtitle is Android's long label; without a subtitle, the title is used. The shortcut icon is the app icon.
+
+PHP checks everything before the list reaches the platform, and throws `InvalidArgumentException`:
+
+| Message | Rule |
+| --- | --- |
+| `Invalid intent action metadata.` | identifier `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`; title 1 to 80 bytes; subtitle up to 120 bytes |
+| `Invalid intent deep link.` | starts with a scheme and `://`, at most 2048 bytes |
+| `At most 15 intent actions are supported.` | the list is longer than 15 |
+| `Actions must be IntentAction values.` | the list holds something else |
+
+Android launchers show only the first few shortcuts (often 4 or 5), and the system limit can be lower than 15 on some devices. Put the most useful actions first.
+
+## Privacy
+
+Titles, subtitles and deep links are shown by the launcher and by Siri, and on iOS they are stored unencrypted in the shared App Group. Keep tokens, e-mail addresses and other personal data out of them: use a route such as `/orders/42`, never a link that signs the person in.
+
+Keep identifiers and titles stable across releases: people build automations on top of them.
+
+## Testing
+
+Fake the `intents` module with [`pushinbr/pam-native-testing`](/packages/native-testing/) and check what the app publishes:
+
+```bash test
+pam composer require pushinbr/pam-native-intents:^0.2.2
+pam composer require --dev pushinbr/pam-native-testing:^0.4.1
+```
+
+```php title="tests/ShortcutsTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Intents\IntentAction;
+use Pam\Native\Intents\Intents;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class ShortcutsTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testPublishesTheInboxShortcut(): void
+    {
+        $transport = NativeTestHarness::install();
+        $transport->succeed('intents', 'register');
+
+        $published = null;
+        (new Intents())->register(
+            [new IntentAction('inbox', 'Open inbox', 'https://app.example.com/inbox')],
+            function (bool $ok) use (&$published): void {
+                $published = $ok;
+            },
+        );
+
+        $transport->assertSatisfied();
+        $this->assertTrue($published);
+        $transport->assertCalled('intents', 'register');
+    }
+
+    public function testRefusesASixteenthAction(): void
+    {
+        $actions = array_map(fn (int $i) => new IntentAction("a{$i}", "Action {$i}", 'https://app.example.com/'), range(1, 16));
+
+        $this->expectExceptionMessage('At most 15 intent actions are supported.');
+        (new Intents())->register($actions, function (): void {});
+    }
+}
+```
+
+```bash test
+pam test --filter ShortcutsTest
+```
+
+## Troubleshooting
+
+**The shortcuts do not show on Android.** Long-press the app icon on the launcher; some launchers show fewer shortcuts than you published. Check the callback: `$error` carries the platform's message when the list was refused.
+
+**Choosing an action opens the app on its first screen.** The deep link is not handled: declare the scheme or domain in `android.deepLinks` (Android) and the associated domain (iOS), and check that a route matches the path.
+
+**Nothing in Siri or Shortcuts on iOS.** Check that the device runs iOS 18, that the App Group and the extension are in the signed build, and that the links are `https://` universal links of the app.
+
+**`InvalidArgumentException: Invalid intent action metadata.`** An identifier with a space or a slash, an empty title, or a title over 80 bytes (accented letters take two bytes each).
+
+The [README](https://github.com/push-in/pam-native-intents) has the production checklist.

@@ -1,46 +1,195 @@
 ---
 title: PAM Native Health
-description: Request granular Health Connect and HealthKit access and read or write typed steps, heart rate, weight, calories, and sleep samples.
+description: Read and write steps, heart rate, weight, active calories and sleep from PHP through Health Connect on Android and HealthKit on iOS, with granular, per-type authorization.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-health` reads and writes health samples from PHP. On Android it talks to [Health Connect](https://developer.android.com/health-and-fitness/guides/health-connect), on iOS to [HealthKit](https://developer.apple.com/documentation/healthkit). Five data types are supported: steps, heart rate, weight, active calories and sleep. The app asks for each type it needs, separately for reading and writing, and the person can grant some and refuse others.
+
+This page describes version **0.3.1**.
+
+## Installation
+
+Install PAM, create a Native application and add the plugin through PAM Composer (PAM Native 1.46 or later):
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-health
-pam doctor
-pam native dev
+pam doctor --fix
 ```
+
+| Platform | Minimum | Native SDK |
+| --- | --- | --- |
+| Android | API 26 | `androidx.health.connect:connect-client` 1.1.0 |
+| iOS | 15.0 | HealthKit |
+
+## Platform setup
+
+### Android
+
+The plugin declares **no** health permission. Google Play [requires](https://support.google.com/googleplay/android-developer/answer/12991134) that an app requests only the data types it uses, and every declared type goes into the app's Health apps declaration in the Play Console. List exactly the types you request in `android.permissions` of `pam-native.json`:
+
+```json title="pam-native.json"
+{
+    "android": {
+        "permissions": [
+            "android.permission.health.READ_STEPS",
+            "android.permission.health.READ_HEART_RATE"
+        ]
+    }
+}
+```
+
+| `HealthDataType` | Read permission | Write permission |
+| --- | --- | --- |
+| `Steps` | `android.permission.health.READ_STEPS` | `android.permission.health.WRITE_STEPS` |
+| `HeartRate` | `android.permission.health.READ_HEART_RATE` | `android.permission.health.WRITE_HEART_RATE` |
+| `Weight` | `android.permission.health.READ_WEIGHT` | `android.permission.health.WRITE_WEIGHT` |
+| `ActiveCalories` | `android.permission.health.READ_ACTIVE_CALORIES_BURNED` | `android.permission.health.WRITE_ACTIVE_CALORIES_BURNED` |
+| `Sleep` | `android.permission.health.READ_SLEEP` | `android.permission.health.WRITE_SLEEP` |
+
+Health Connect also shows its permission screen only to an app that has a privacy policy screen. The plugin adds that screen (it opens your policy in the browser); you give it the URL with `Health::privacyPolicy()`, once at boot. The plugin's manifest also declares the Health Connect package in `<queries>`, which Android 9 to 13 need to see the separate Health Connect app.
+
+### iOS
+
+The plugin adds the HealthKit entitlement and two usage descriptions: `NSHealthShareUsageDescription` ("Allow this app to read the health data you choose.") and `NSHealthUpdateUsageDescription` ("Allow this app to save health data you choose."). Enable the HealthKit capability for the app ID in your Apple developer account. Replace the texts with your own wording if the review asks for a more specific purpose.
+
+## Quick start
+
+Register the privacy policy, ask for the types the feature needs, then read:
 
 ```php
-$health = new Health();
-$types = [HealthDataType::Steps, HealthDataType::HeartRate];
+use Pam\Native\Health\Health;
+use Pam\Native\Health\HealthAuthorization;
+use Pam\Native\Health\HealthDataType;
 
-$health->requestAuthorization($types, [], function (bool $granted, ?string $error) use ($health): void {
-    if (!$granted) return;
-    $health->read(
-        HealthDataType::Steps,
-        (time() - 86400) * 1000,
-        time() * 1000,
-        fn (array $samples) => renderDailySteps($samples),
-    );
-});
+$health = new Health();
+$health->privacyPolicy('https://example.com/privacy');
+
+$health->requestAuthorization(
+    [HealthDataType::Steps],
+    [],
+    function (bool $granted, ?string $error, ?HealthAuthorization $authorization) use ($health): void {
+        if ($error !== null) {
+            return; // see Troubleshooting
+        }
+        $now = time() * 1000;
+        $health->read(HealthDataType::Steps, $now - 86_400_000, $now, function (array $samples): void {
+            $steps = array_sum(array_map(fn ($sample) => $sample->value, $samples));
+        });
+    },
+);
 ```
 
-`Health` checks availability, requests authorization, and reads/writes samples.
-`HealthDataType`, `HealthSample`, and `HealthAvailability` provide typed
-cross-platform contracts.
+Explain in your own UI why the app needs the data before you call `requestAuthorization()`: the system sheet does not say it for you.
 
-HealthKit intentionally does not reveal denied read access, so
-`needsAuthorization()` avoids claiming permission is granted; empty reads may
-mean no data or no accessible data. Request only current-feature types, explain
-value before system UI, minimize retention, exclude samples from logs/analytics,
-and certify physical devices.
+## API
 
-Support: PAM Native 0.6.x, Android API 26+ with Health Connect 1.1, iOS 15+.
+All methods are on `Pam\Native\Health\Health`. Each sends one message to the native module, returns at once, and answers through its callback.
 
-`HealthPluginProvider` registers the module through PAM plugin discovery.
+| Method | Callback |
+| --- | --- |
+| `availability(Closure $complete)` | `HealthAvailability`: `Available`, `Unavailable` or `UpdateRequired` (Android only: Health Connect needs an update) |
+| `privacyPolicy(string $url, ?Closure $complete = null)` | `(bool $saved, ?string $error)` |
+| `requestAuthorization(array $read, array $write, Closure $complete)` | `(bool $granted, ?string $error, ?HealthAuthorization $authorization)` |
+| `needsAuthorization(array $read, array $write, Closure $complete)` | `bool`: whether asking again would show the sheet |
+| `read(HealthDataType $type, int $fromMillis, int $toMillis, Closure $complete, int $limit = 500)` | `list<HealthSample>` |
+| `write(HealthSample $sample, Closure $complete)` | `(bool $ok, ?string $error)` |
+
+`$read` and `$write` are lists of `HealthDataType`. Times are Unix milliseconds. `HealthSample` has `identifier`, `type`, `value`, `startMillis`, `endMillis` and `source` (the app or device that recorded it). Units are steps, beats per minute, kilograms, kilocalories and, for sleep, minutes asleep.
+
+The PHP side checks arguments before anything reaches the platform, and throws `InvalidArgumentException`:
+
+- `The privacy policy must be an https URL.`: not `https`, no host, or longer than 2048 bytes;
+- `Invalid health query bounds.`: a negative start, an end before the start, or a `$limit` outside 1 to 1000;
+- `Invalid health sample bounds.`: a value that is not finite, or an end before the start.
+
+### Android and iOS answer differently
+
+On Android, `requestAuthorization()` answers when the Health Connect screen closes: `$granted` is `true` only when every requested type was granted, and `$authorization->read` and `->write` list the granted ones.
+
+HealthKit never tells an app whether reading was refused. On iOS, `$granted` is `true` once the sheet closes and `$authorization` is `null`. A refused type then reads as an empty list. Use `needsAuthorization()` to know whether the sheet can still be shown.
+
+`read()` also delivers a failed read as an empty list, so an empty result means "no data", "no access" or "the read failed".
+
+## Testing
+
+Answer the native module from a PHPUnit test with [`pushinbr/pam-native-testing`](/packages/native-testing/). The module is called `health`; `read` answers with the samples as a JSON list in `json`:
+
+```bash test
+pam composer require pushinbr/pam-native-health:^0.3.1
+pam composer require --dev pushinbr/pam-native-testing:^0.4.1
+```
+
+```php title="tests/HealthStepsTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Health\Health;
+use Pam\Native\Health\HealthAuthorization;
+use Pam\Native\Health\HealthDataType;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class HealthStepsTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testPartialGrantAndRead(): void
+    {
+        $transport = NativeTestHarness::install();
+        // Android answers with the types the person granted, as JSON lists of enum values.
+        $transport->succeed('health', 'authorize', ['read' => '[1]', 'write' => '[]']);
+        $transport->succeed('health', 'read', [
+            'json' => '[{"id":"s1","type":1,"value":4200,"startMillis":1767225600000,"endMillis":1767229200000,"source":"com.google.android.apps.fitness"}]',
+        ]);
+
+        $health = new Health();
+        $granted = null;
+        $authorization = null;
+        $health->requestAuthorization(
+            [HealthDataType::Steps, HealthDataType::HeartRate],
+            [],
+            function (bool $ok, ?string $error, ?HealthAuthorization $result) use (&$granted, &$authorization): void {
+                $granted = $ok;
+                $authorization = $result;
+            },
+        );
+        $samples = [];
+        $health->read(HealthDataType::Steps, 1767225600000, 1767312000000, function (array $result) use (&$samples): void {
+            $samples = $result;
+        });
+
+        $transport->assertSatisfied();
+        $this->assertFalse($granted); // heart rate was refused
+        $this->assertSame([HealthDataType::Steps], $authorization->read);
+        $this->assertSame(4200.0, $samples[0]->value);
+    }
+}
+```
+
+```bash test
+pam test --filter HealthStepsTest
+```
+
+Keep the result in a variable and assert after the callback has run: an exception thrown inside a callback does not reach PHPUnit.
+
+## Troubleshooting
+
+**`configuration: the app does not declare …` in `$error`.** A requested type is missing from `android.permissions`. The message names the lines to add. `HealthError::fromFailure($error)` returns `HealthError::Configuration` for this and for a missing privacy policy, and `HealthError::Platform` for everything else.
+
+**`configuration: call Health::privacyPolicy('https://…') before requestAuthorization()`.** Register the policy URL at boot. The URL is kept on the device.
+
+**`availability()` is `Unavailable` on Android 9 to 13.** Health Connect is a separate app there; the person has to install it from Google Play. `UpdateRequired` means the installed one is too old.
+
+**Reads are empty on iOS.** Either there is no data in the range, or the person refused reading that type, which HealthKit does not reveal. Check `needsAuthorization()`, and test on a device with data: the iOS Simulator has none until you add samples in the Health app.
+
+**`Health authorization requires a visible activity.`** Request authorization while the app is in the foreground, from a user action.
+
+Treat every sample as sensitive data: do not log it, send it to analytics or keep it longer than the feature needs. The [README](https://github.com/push-in/pam-native-health) has the production checklist.

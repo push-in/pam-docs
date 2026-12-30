@@ -1,43 +1,195 @@
 ---
 title: PAM Native Firebase
-description: Configure Firebase apps and use Analytics, Remote Config, Messaging tokens, Installations, Crashlytics, and feature-flag adapters.
+description: Firebase Analytics, Remote Config, Crashlytics, Installations and the Messaging token from PHP, with analytics collection off by default and no advertising identifiers.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-firebase` gives PHP the Firebase services a product app usually needs:
+
+- **Analytics:** events, user ID and user properties;
+- **Remote Config:** fetch, activate and read values, with in-app defaults;
+- **Crashlytics:** log lines and non-fatal errors;
+- **Installations:** the Firebase installation ID;
+- **Messaging:** the FCM registration token, when push goes through Firebase.
+
+Analytics collection starts **off**, and the plugin keeps advertising identifiers out of the app. Showing and routing push notifications stays with [Notifications](/native/notifications/); this plugin only manages the token.
+
+This page describes version **0.3.0**. If you only need analytics, the smaller [`pushinbr/pam-native-analytics`](https://github.com/push-in/pam-native-analytics) covers it.
+
+## Installation
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-firebase
-pam doctor
-pam native dev
+pam doctor --fix
 ```
+
+| Platform | Minimum | Native SDK |
+| --- | --- | --- |
+| Android | API 26 | Analytics 23.2.0, Remote Config 23.1.0, Crashlytics 20.1.0, Installations 19.1.2 |
+| iOS | 15.0 | `firebase-ios-sdk` 12.17.0: FirebaseAnalyticsCore, Core, Crashlytics, Installations, Messaging, RemoteConfig |
+
+## Platform setup
+
+Download the app's Firebase configuration files from the Firebase console and put them in `.pam/` (or the project root). PAM Native configures the default Firebase app from them before PHP starts.
+
+| Platform | File |
+| --- | --- |
+| Android | `.pam/google-services.json` |
+| iOS | `.pam/GoogleService-Info.plist` |
+
+**Android:** the plugin declares `INTERNET`, `ACCESS_NETWORK_STATE` and `WAKE_LOCK`, and removes the advertising ID (`AD_ID`) and AdServices permissions that Firebase Analytics would merge in, so the app does not have to declare advertising ID use in the Play Console. The Firebase Messaging SDK is not a dependency: on Android it comes with `pushinbr/pam-native-notifications` ([Notifications](/native/notifications/)).
+
+**iOS:** the plugin links `FirebaseAnalyticsCore`, which has no IDFA support, and turns off IDFV collection and ad network registration. It adds no usage description.
+
+On both platforms, the plugin turns off analytics collection, automatic screen reporting and the ad storage, ad user data and ad personalization consents. Crashlytics collection keeps the Firebase default (on): tell people about crash reports in your privacy policy.
+
+## Quick start
+
+Turn analytics on once the person consented, then log events and read Remote Config:
 
 ```php
+use Pam\Native\Firebase\Firebase;
+use Pam\Native\Firebase\FirebaseOperationState;
+use Pam\Native\Firebase\RemoteFetchResult;
+use Pam\Native\Firebase\RemoteFetchState;
+
 $firebase = new Firebase();
-$firebase->logEvent(
-    'checkout_completed',
-    ['order_id' => $order->id, 'amount' => $order->total],
-    fn (FirebaseOperationState $state, ?string $error) => null,
-);
-$firebase->fetchRemoteConfig(fn (RemoteFetchResult $result) => null);
+
+$firebase->setAnalyticsCollectionEnabled(true, function (FirebaseOperationState $state, ?string $error): void {});
+$firebase->logEvent('checkout_completed', ['items' => 3, 'currency' => 'BRL'], function (FirebaseOperationState $state, ?string $error): void {});
+
+$firebase->setRemoteDefaults(['new_checkout' => 'false'], function (FirebaseOperationState $state, ?string $error): void {});
+$firebase->fetchRemoteConfig(function (RemoteFetchResult $result) use ($firebase): void {
+    if ($result->state === RemoteFetchState::Failed) {
+        return; // the defaults and the last activated values still apply
+    }
+    $firebase->remoteValue('new_checkout', function (?string $value): void {
+        // 'true' or 'false': Remote Config values are strings
+    });
+});
 ```
 
-`Firebase` exposes app configuration, Analytics, Remote Config, Messaging
-token lifecycle, Installations, and Crashlytics. `FirebaseAppOptions` defines
-named runtime apps; `RemoteFetchResult` distinguishes activation, fetch,
-throttle, and failure; `FirebaseFeatureFlagLoader` bridges Remote Config to the
-official flags package.
+## API
 
-Android reads `.pam/google-services.json` and uses pinned main Firebase modules,
-not discontinued KTX artifacts. Apple uses official Swift Package products.
-PAM Native retains notification presentation/routing; this package owns
-Firebase services and tokens. Never ship service-account/server credentials.
+All methods are on a `Pam\Native\Firebase\Firebase` instance and return at once. `op` below is a callback `function (FirebaseOperationState $state, ?string $error)`, where the state is `Succeeded` or `Failed` and `$error` is the platform's message.
 
-Support: PAM Native 0.6.x, Android API 26+, iOS 15+, plus project credentials.
+| Method | Callback |
+| --- | --- |
+| `setAnalyticsCollectionEnabled(bool $enabled, Closure $complete)` | op; the choice persists across launches |
+| `logEvent(string $name, array $parameters, Closure $complete)` | op |
+| `setUserId(?string $identifier, Closure $complete)` | op; `null` clears it |
+| `setUserProperty(string $name, ?string $value, Closure $complete)` | op |
+| `setRemoteDefaults(array $defaults, Closure $complete, string $app = '[DEFAULT]')` | op |
+| `fetchRemoteConfig(Closure $complete, int $minimumIntervalSeconds = 3600, string $app = '[DEFAULT]')` | `RemoteFetchResult` |
+| `remoteValues(Closure $complete, string $app = '[DEFAULT]')` | `array<string, string>`, empty on failure |
+| `remoteValue(string $key, Closure $complete, string $app = '[DEFAULT]')` | `?string` |
+| `crashLog(string $message, Closure $complete)` | op; the message is cut at 4096 bytes |
+| `recordNonFatal(string $name, string $message, Closure $complete)` | op; name cut at 128 bytes, message at 4096 |
+| `installationId(Closure $complete, string $app = '[DEFAULT]')` | `?string`, `null` on failure |
+| `messagingToken(Closure $complete)` | `?string`, `null` on failure |
+| `deleteMessagingToken(Closure $complete)` | op |
+| `configure(FirebaseAppOptions $options, Closure $complete, string $name = '[DEFAULT]')` | op; configures a named app at runtime |
 
-Public types also include `RemoteFetchState`, the integer-backed state carried
-by `RemoteFetchResult`, and the auto-discovered `FirebasePluginProvider`.
+`RemoteFetchResult` has `state` (`Activated`: new values are live; `Fetched`: nothing changed; `Throttled`: fetched too recently; `Failed`), `changed` and `message`.
+
+PHP checks Analytics names before the call and throws `InvalidArgumentException`: event names start with a letter, use letters, digits and `_`, and have at most 40 characters, with at most 25 parameters; user property names have at most 24 characters.
+
+`setUserId()` sends the value as given. Use an opaque ID of your own, never an e-mail address or a phone number.
+
+### iOS in version 0.3.0
+
+On iOS, version 0.3.0 looks the default app up by the Android name `[DEFAULT]`, which is not the name iOS gives it (to be fixed in a later release). Until a fixed release:
+
+- the Remote Config methods and `installationId()` fail on iOS when called without an app name (`appNotConfigured`), even with `GoogleService-Info.plist` in place;
+- `configure()` must get a name made of letters, digits, `-` and `_` (`configure($options, $complete, 'main')`), and the other calls then pass the same name (`fetchRemoteConfig($complete, app: 'main')`). With the default name, Firebase raises an exception that closes the app.
+
+Analytics, Crashlytics and the Messaging token use the default app and are not affected.
+
+### Messaging token
+
+On Android, `messagingToken()` and `deleteMessagingToken()` need the Firebase Messaging SDK that `pushinbr/pam-native-notifications` adds; without it they fail with `Firebase Messaging is not in this app: install pushinbr/pam-native-notifications for push tokens`. On iOS, the plugin links Firebase Messaging itself.
+
+## Testing
+
+Fake the `firebase` module with [`pushinbr/pam-native-testing`](/packages/native-testing/). `remoteFetch` answers with `state`, `changed` and `message`, `remoteValues` with the values as a JSON object in `json`:
+
+```bash test
+pam composer require pushinbr/pam-native-firebase:^0.3.0
+pam composer require --dev pushinbr/pam-native-testing:^0.4.1
+```
+
+```php title="tests/RemoteConfigTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Firebase\Firebase;
+use Pam\Native\Firebase\RemoteFetchResult;
+use Pam\Native\Firebase\RemoteFetchState;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class RemoteConfigTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testActivatedValueIsRead(): void
+    {
+        $transport = NativeTestHarness::install();
+        $transport->succeed('firebase', 'remoteFetch', ['state' => 1, 'changed' => true]);
+        $transport->succeed('firebase', 'remoteValues', ['json' => '{"new_checkout":"true"}']);
+
+        $firebase = new Firebase();
+        $fetch = null;
+        $value = null;
+        $firebase->fetchRemoteConfig(function (RemoteFetchResult $result) use (&$fetch): void {
+            $fetch = $result;
+        });
+        $firebase->remoteValue('new_checkout', function (?string $result) use (&$value): void {
+            $value = $result;
+        });
+
+        $transport->assertSatisfied();
+        $this->assertSame(RemoteFetchState::Activated, $fetch->state);
+        $this->assertSame('true', $value);
+    }
+
+    public function testFailedFetchKeepsTheMessage(): void
+    {
+        $transport = NativeTestHarness::install();
+        $transport->fail('firebase', 'remoteFetch', 'Remote Config fetch failed');
+
+        $fetch = null;
+        (new Firebase())->fetchRemoteConfig(function (RemoteFetchResult $result) use (&$fetch): void {
+            $fetch = $result;
+        });
+
+        $this->assertSame(RemoteFetchState::Failed, $fetch->state);
+        $this->assertSame('Remote Config fetch failed', $fetch->message);
+    }
+}
+```
+
+```bash test
+pam test --filter RemoteConfigTest
+```
+
+## Troubleshooting
+
+**No events in the Firebase console.** Collection is off until `setAnalyticsCollectionEnabled(true)`. Check that the configuration file is in `.pam/` and rebuild. For live events, use [DebugView](https://firebase.google.com/docs/analytics/debugview).
+
+**`RemoteFetchState::Throttled`.** The app fetched within `$minimumIntervalSeconds`, or Firebase throttled it. The values activated last time still apply; use a short interval only in debug builds.
+
+**`appNotConfigured` on iOS.** See [iOS in version 0.3.0](#ios-in-version-030).
+
+**`InvalidArgumentException: Firebase event names and parameter count must satisfy Analytics limits.`** The event name has a space or a dash, is longer than 40 characters, or has more than 25 parameters.
+
+**`messagingToken()` gives `null` on Android.** Install `pushinbr/pam-native-notifications`, which brings Firebase Messaging, and add `google-services.json`.
+
+The [README](https://github.com/push-in/pam-native-firebase) has the full privacy notes.

@@ -1,43 +1,191 @@
 ---
 title: PAM Native Bluetooth
-description: Scan, connect, discover, read, write, and subscribe to Bluetooth LE with opaque IDs and a bounded lifecycle-safe event queue.
+description: Scan for Bluetooth LE peripherals, connect, and read, write and subscribe to GATT characteristics from PHP, with events delivered through a bounded queue.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-bluetooth` lets PHP talk to Bluetooth Low Energy peripherals: heart-rate straps, scales, sensors, beacons and custom hardware. The app scans for devices that advertise a service, connects, and then reads, writes or subscribes to GATT characteristics. Android uses the platform Bluetooth LE API; iOS uses Core Bluetooth.
+
+Calls answer at once with "queued" or an error. What the device does afterwards (a device found, a connection, a value, a write confirmed) arrives as `BluetoothEvent` values that the app collects with `poll()`. Each platform keeps at most 256 pending events and drops the oldest when the queue is full.
+
+This page describes version **0.3.0**.
+
+## Installation
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-bluetooth
-pam doctor
-pam native dev
+pam doctor --fix
 ```
 
+| Platform | Minimum | Native API |
+| --- | --- | --- |
+| Android | API 26 | `android.bluetooth.le` |
+| iOS | 15.0 | Core Bluetooth |
+
+## Platform setup
+
+### Android
+
+The plugin's manifest declares:
+
+- `BLUETOOTH_SCAN` with `usesPermissionFlags="neverForLocation"`, and `BLUETOOTH_CONNECT`, for Android 12 and later;
+- `BLUETOOTH`, `BLUETOOTH_ADMIN` and `ACCESS_FINE_LOCATION`, each limited to Android 11 and earlier (`maxSdkVersion="30"`), where scanning needs location;
+- the `android.hardware.bluetooth_le` feature as not required, so Google Play still offers the app to devices without Bluetooth LE.
+
+Because scans are declared `neverForLocation`, Android 12 and later never derive a location from them. The same ceiling also merges into the app: an app with this plugin cannot hold precise location on Android 12 and later through `ACCESS_FINE_LOCATION`.
+
+The plugin does not ask for the runtime permissions itself. Ask for them with the core [permissions](/native/permissions/) API before the first scan; until they are granted, scans find nothing or fail.
+
+### iOS
+
+The plugin adds `NSBluetoothAlwaysUsageDescription` ("Allow this app to connect to nearby Bluetooth devices."). iOS shows the permission prompt the first time the app uses Bluetooth. The plugin does not declare the `bluetooth-central` background mode, so iOS suspends scans and connections while the app is in the background.
+
+## Quick start
+
+Check the adapter, scan for the standard Heart Rate service, then collect what was found:
+
 ```php
-$bluetooth->scan(['180d'], fn (bool $ok, ?string $error) => null);
+use Pam\Native\Bluetooth\Bluetooth;
+use Pam\Native\Bluetooth\BluetoothEvent;
+use Pam\Native\Bluetooth\BluetoothEventKind;
+use Pam\Native\Bluetooth\BluetoothState;
+
+$bluetooth = new Bluetooth();
+
+$bluetooth->state(function (BluetoothState $state) use ($bluetooth): void {
+    if ($state !== BluetoothState::PoweredOn) {
+        return; // ask the person to turn Bluetooth on
+    }
+    $bluetooth->scan(['180d'], function (bool $ok, ?string $error): void {}, timeoutMillis: 10_000);
+});
+
+// Later, for example on a timer while the scan screen is open:
 $bluetooth->poll(function (array $events) use ($bluetooth): void {
     foreach ($events as $event) {
         if ($event->kind === BluetoothEventKind::DeviceFound) {
-            $bluetooth->connect($event->deviceId, fn () => null);
+            $bluetooth->connect($event->deviceId, function (bool $ok, ?string $error): void {});
         }
     }
 });
 ```
 
-`Bluetooth` owns scan, connection, discovery, characteristic reads/writes,
-subscriptions, and polling. `BluetoothEvent`, `BluetoothEventKind`, and
-`BluetoothState` normalize native lifecycle without exposing MAC-address
-assumptions.
+After `connect()`, the platform discovers the device's services on its own and reports a `Services` event. Then subscribe to the Heart Rate Measurement characteristic, and each notification arrives as a `Value` event:
 
-The queue holds 256 events and drops the oldest under sustained backpressure;
-poll regularly and stop scans promptly. Android 12+ requires Nearby Devices;
-older Android may require location for discovery. iOS uses the supplied
-Bluetooth purpose description. Protocol framing, authentication, bounded retry,
-and firmware validation remain application responsibilities.
+```php
+use Pam\Native\Bluetooth\Bluetooth;
 
-Support: PAM Native 0.6.x, Android API 26+, iOS 15+, physical BLE certification.
+(new Bluetooth())->subscribe($deviceId, '180d', '2a37', function (bool $ok, ?string $error): void {});
+```
 
-`BluetoothPluginProvider` registers the native module automatically.
+## API
+
+`Pam\Native\Bluetooth\Bluetooth` methods return at once; the callback of each action is `(bool $ok, ?string $error)` and only says whether the platform accepted it.
+
+| Method | What it does |
+| --- | --- |
+| `state(Closure $complete)` | The adapter state, as `BluetoothState` |
+| `scan(array $services, Closure $complete, int $timeoutMillis = 10000)` | Scan for devices that advertise one of the service UUIDs; the timeout is kept between 1 and 60 seconds |
+| `stopScan(Closure $complete)` | Stop scanning |
+| `connect(string $deviceId, Closure $complete)` and `disconnect(…)` | Open or close a connection |
+| `read(string $deviceId, string $service, string $characteristic, Closure $complete)` | Queue a read; the value arrives as a `Value` event |
+| `write(string $deviceId, string $service, string $characteristic, string $bytes, Closure $complete, bool $response = true)` | Write raw bytes; with `$response`, a `WriteCompleted` event confirms it |
+| `subscribe(string $d, string $s, string $ch, Closure $c, bool $enabled = true)` | Turn notifications on or off |
+| `poll(Closure $complete, int $limit = 100)` | Take up to `$limit` (1 to 256) pending events, as a list of `BluetoothEvent` |
+
+`BluetoothEvent` has `kind`, `deviceId`, `service`, `characteristic`, `valueBase64` and `message`; `bytes()` returns the decoded value. What each kind carries:
+
+| `BluetoothEventKind` | Fields |
+| --- | --- |
+| `DeviceFound` | `deviceId`, and the advertised name in `message` |
+| `Connected`, `Disconnected` | `deviceId` |
+| `Services` | `deviceId`, and the discovered service UUIDs as a JSON list in `message` |
+| `Value` | `deviceId`, `service`, `characteristic`, and the value (`bytes()`) |
+| `WriteCompleted` | `deviceId`, `service`, `characteristic` |
+| `Error` | `deviceId` when known, and the reason in `message` |
+
+`BluetoothState` is `Unknown`, `PoweredOff`, `PoweredOn`, `Unauthorized` or `Unsupported`. Android only reports `PoweredOff`, `PoweredOn` and `Unsupported`, so `state()` does not tell whether the runtime permissions were granted.
+
+### Identifiers and UUIDs
+
+A device ID is the MAC address on Android and a per-app UUID on iOS. Store it only to reconnect on the same phone. On iOS, `connect()` only accepts a device found by a scan in the current session.
+
+Pass UUIDs as 16-bit (`180d`), 32-bit or 128-bit strings. Version 0.3.0 accepts a 128-bit UUID only when it has the version and variant bits of a generated UUID, so some vendor UUIDs, such as the Nordic UART service `6E400001-B5A3-F393-E0A9-E50E24DCCA9E`, are refused with `Invalid Bluetooth UUID.` (to be fixed in a later release). Events report UUIDs as Android and iOS write them: lowercase 128-bit on Android, uppercase and short for standard services on iOS. Compare them after normalizing.
+
+PHP checks the arguments first and throws `InvalidArgumentException` for `Invalid Bluetooth UUID.`, `Invalid Bluetooth device ID.` (empty, longer than 128 bytes or with a NUL byte) and `BLE writes are limited to 512 bytes.`
+
+## Testing
+
+Fake the `bluetooth` module with [`pushinbr/pam-native-testing`](/packages/native-testing/). `poll` answers with the events as a JSON list in `json`:
+
+```bash test
+pam composer require pushinbr/pam-native-bluetooth:^0.3.0
+pam composer require --dev pushinbr/pam-native-testing:^0.4.1
+```
+
+```php title="tests/HeartRateScanTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Bluetooth\Bluetooth;
+use Pam\Native\Bluetooth\BluetoothEventKind;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class HeartRateScanTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testScanFindsTheStrapAndReadsTheValue(): void
+    {
+        $transport = NativeTestHarness::install();
+        $transport->succeed('bluetooth', 'scan');
+        $transport->succeed('bluetooth', 'poll', [
+            'json' => json_encode([
+                ['kind' => 1, 'deviceId' => 'AA:BB:CC:DD:EE:FF', 'service' => '', 'characteristic' => '', 'valueBase64' => '', 'message' => 'Strap'],
+                ['kind' => 5, 'deviceId' => 'AA:BB:CC:DD:EE:FF', 'service' => '180d', 'characteristic' => '2a37', 'valueBase64' => base64_encode("\x00\x48"), 'message' => ''],
+            ]),
+        ]);
+
+        $bluetooth = new Bluetooth();
+        $accepted = null;
+        $bluetooth->scan(['180d'], function (bool $ok) use (&$accepted): void {
+            $accepted = $ok;
+        });
+        $events = [];
+        $bluetooth->poll(function (array $result) use (&$events): void {
+            $events = $result;
+        });
+
+        $transport->assertSatisfied();
+        $this->assertTrue($accepted);
+        $this->assertSame(BluetoothEventKind::DeviceFound, $events[0]->kind);
+        $this->assertSame('Strap', $events[0]->message);
+        $this->assertSame(72, ord($events[1]->bytes()[1])); // 72 bpm
+    }
+}
+```
+
+```bash test
+pam test --filter HeartRateScanTest
+```
+
+## Troubleshooting
+
+**A scan finds nothing.** Check that the runtime permissions were granted (Android 12 and later: Nearby devices), that the device advertises the service UUID you pass, and that the scan was not stopped by its timeout. Poll after the device had time to advertise: a `poll()` right after `scan()` is usually empty.
+
+**`Bluetooth is unavailable or disabled.` (Android).** The adapter is off. Check `state()` before scanning.
+
+**`Device is not connected.`, `Service was not found.` or `Characteristic was not found.`** Wait for the `Connected` and `Services` events before reading, writing or subscribing. On iOS, characteristics are discovered right after the `Services` event; retry once if the first call is too early.
+
+**An `Error` event with `GATT connection failed (133).`** A generic Android connection failure: the device went out of range or holds another connection. Disconnect, scan again and reconnect.
+
+**`InvalidArgumentException: Invalid Bluetooth UUID.` for a valid UUID.** See [Identifiers and UUIDs](#identifiers-and-uuids).
+
+The [README](https://github.com/push-in/pam-native-bluetooth) has the production checklist.

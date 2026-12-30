@@ -1,53 +1,245 @@
 ---
 title: PAM Native Feature Flags
-description: Evaluate typed targeting rules and deterministic percentage rollouts with local overrides, exposure events, and bounded offline snapshots.
+description: Typed feature flags evaluated in PHP on the device, with targeting rules, deterministic percentage rollouts, kill switches, local overrides and Ed25519-signed snapshots cached on the device.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-feature-flags` decides on the device, in PHP, which features a person sees. A flag has a typed default value, targeting rules (country, plan, app version, any attribute you pass), a percentage rollout and a kill switch. The same person always lands in the same rollout bucket, on every device and every launch, without asking a server.
+
+The flag definitions come from your server as a JSON document, signed with Ed25519, so a proxy or a tampered cache cannot turn features on. The plugin verifies the signature, refuses expired and older documents, and keeps the last good one on the device for offline starts. It never fetches anything itself: the app downloads the document with its own HTTP client.
+
+The signature protects the document, not the decision: flags are evaluated on the device, so a modified app can turn any flag on. Flags are not authorization. The server checks access to anything paid or restricted on every request.
+
+This page describes version **0.4.0**.
+
+## Installation
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-feature-flags
-pam doctor
-pam native dev
+pam doctor --fix
 ```
+
+| Platform | Minimum |
+| --- | --- |
+| PAM Native | 1.19 |
+| Android | API 26 |
+| iOS | 15.0 (CryptoKit) |
+
+## Platform setup
+
+None. The plugin declares no permission, usage description or entitlement. Its only native part, `SnapshotStore`, keeps the signed document in the app's private storage: a `SharedPreferences` file on Android and `UserDefaults` on iOS. The document is not encrypted there; it holds flag rules, not personal data, and its signature is checked again every time it is loaded.
+
+## Quick start
+
+Define a flag, give the evaluation context of the current person, and ask:
 
 ```php
-$provider = new InMemoryFlagProvider([
-    new FlagDefinition(
-        'checkout.new',
-        FlagValue::boolean(false),
-        rules: [
-            new TargetingRule('brazil-pro', [
-                new Condition('country', ConditionOperator::Equals, 'BR'),
-            ], FlagValue::boolean(true)),
-        ],
-        rollout: [new PercentageRollout(1_000, FlagValue::boolean(true))],
-    ),
-]);
+use Pam\Native\FeatureFlags\Condition;
+use Pam\Native\FeatureFlags\ConditionOperator;
+use Pam\Native\FeatureFlags\EvaluationContext;
+use Pam\Native\FeatureFlags\FeatureFlags;
+use Pam\Native\FeatureFlags\FlagDefinition;
+use Pam\Native\FeatureFlags\FlagValue;
+use Pam\Native\FeatureFlags\InMemoryFlagProvider;
+use Pam\Native\FeatureFlags\PercentageRollout;
+use Pam\Native\FeatureFlags\TargetingRule;
 
-$flags = new FeatureFlags($provider, new EvaluationContext($user->id, ['country' => 'BR']));
-if ($flags->boolean('checkout.new')) { /* new checkout */ }
+$flags = new FeatureFlags(
+    new InMemoryFlagProvider([
+        new FlagDefinition(
+            'checkout.new',
+            FlagValue::boolean(false),
+            rules: [
+                new TargetingRule('brazil-pro', [
+                    new Condition('country', ConditionOperator::Equals, 'BR'),
+                    new Condition('plan', ConditionOperator::OneOf, ['pro', 'enterprise']),
+                ], FlagValue::boolean(true)),
+            ],
+            rollout: [new PercentageRollout(1_000, FlagValue::boolean(true))], // 10% of everyone else
+        ),
+    ]),
+    new EvaluationContext('user-123', ['country' => 'BR', 'plan' => 'free']),
+);
+
+if ($flags->boolean('checkout.new')) {
+    // show the new checkout
+}
 ```
 
-`FeatureFlags` evaluates typed values and overrides. Definitions combine safe
-defaults, `TargetingRule`, conditions, and rollouts; `EvaluationContext`
-provides stable bucketing identity; `FlagProvider` supplies definitions; and
-`SnapshotStore` persists offline snapshots limited to 1 MiB.
+In production the definitions come from a signed snapshot instead of `InMemoryFlagProvider`; see [Signed snapshots](#signed-snapshots).
 
-Rollouts hash `flag-key + NUL + bucketing-id` with SHA-256 and map the first
-unsigned 32 bits into 0–9999. Golden tests keep PHP/Kotlin/Swift assignments
-identical. Use a stable non-secret ID, emit exposure once per decision rather
-than render, and always retain an offline/malformed-config default.
+## How a flag is evaluated
 
-## Public model
+`evaluate()` returns an `Evaluation` with the `value`, the `reason` and, when it applies, the `ruleIdentifier` or the `bucket`:
 
-`Evaluator` produces an `Evaluation` with `EvaluationReason` and optional
-`Exposure`. `FlagValueKind` identifies the typed value representation.
-`JsonFlagProvider` loads bounded JSON definitions, while
-`InMemoryFlagProvider` is useful for embedded defaults and tests.
-`FeatureFlagsPluginProvider` is discovered automatically by PAM.
+1. a flag in `FlagState::Disabled` returns its default (`EvaluationReason::KillSwitch`);
+2. otherwise the first targeting rule whose conditions all match wins (`TargetingRule`);
+3. otherwise the rollout: the bucket is a number from 0 to 9999 taken from the SHA-256 of the flag key and the context's `bucketingId`; the first allocations that add up past the bucket win (`PercentageRollout`);
+4. otherwise the default (`DefaultValue`).
+
+An override set with `override($key, $value)` wins over all of them (`OverrideValue`), for QA menus and tests; `clearOverride($key)` removes it.
+
+Conditions compare one context attribute: `Equals` and `NotEquals` with strict comparison, `Contains` on strings, `GreaterThan` and `LessThan` on numbers, `OneOf` against a list. A condition on an attribute the context does not have never matches, not even `NotEquals`.
+
+Use a stable, non-personal `bucketingId` (an account ID or an install ID): the same ID gives the same bucket everywhere, so a person does not flip between variants.
+
+## API
+
+| Class | Members |
+| --- | --- |
+| `FeatureFlags` | `__construct(FlagProvider $provider, EvaluationContext $context, Evaluator $evaluator = new Evaluator(), ?Closure $onExposure = null)`, `evaluate(string $key): Evaluation`, `boolean(string $key): bool`, `override()`, `clearOverride()` |
+| `FlagDefinition` | `__construct(string $key, FlagValue $defaultValue, array $rules = [], array $rollout = [], FlagState $state = FlagState::Enabled)` |
+| `FlagValue` | `boolean()`, `integer()`, `decimal()`, `text()`; `kind` and `value` |
+| `EvaluationContext` | `__construct(string $bucketingId, array $attributes = [])` |
+| `JsonFlagProvider` | `fromJson(string $json)`: definitions from a JSON document |
+| `SignedFlagSnapshot` | `fromJson(string $json, array $trustedKeys, ?int $now = null, int $minimumRevision = 1)`, `provider()`, `revision` |
+| `SnapshotStore` | `save(string $namespace, string $snapshot, Closure $complete)`, `load(string $namespace, Closure $complete)`, `delete(…)` |
+
+`boolean()` is the only typed shortcut: for integer, decimal and text flags read `evaluate($key)->value->value`. Asking for an unknown key throws `LogicException` (`Unknown feature flag checkout.new.`), and so does `boolean()` on a flag that is not boolean.
+
+Flag keys are lowercase (`^[a-z][a-z0-9._-]{0,127}$`); rules and rollouts must use the same value kind as the default, and rollout allocations add up to at most 10000 basis points. Breaking any of these throws `InvalidArgumentException` when the definition is built.
+
+`onExposure` receives an `Exposure` (the evaluation, the context and the time) on **every** evaluation. To send one analytics event per decision, remember what you already sent.
+
+## Signed snapshots
+
+The JSON document lists the flags; kinds, operators and states are the integer values of the enums (`FlagValueKind::Boolean` is 1, `ConditionOperator::Equals` is 1, `FlagState::Disabled` is 2):
+
+```json
+{
+    "version": 1,
+    "flags": [
+        {
+            "key": "checkout.new",
+            "default": {"kind": 1, "value": false},
+            "rules": [
+                {"identifier": "br", "conditions": [{"attribute": "country", "operator": 1, "expected": "BR"}], "value": {"kind": 1, "value": true}}
+            ],
+            "rollout": [{"basisPoints": 1000, "value": {"kind": 1, "value": true}}]
+        }
+    ]
+}
+```
+
+The server wraps it in an envelope and signs `"pam-native-feature-flags\0{revision}\0{expiresAtUnix}\0{keyId}\0{document}"` with its Ed25519 secret key. With PHP's sodium extension:
+
+```php
+$revision = 42;                      // increase on every change
+$expires = time() + 7 * 86_400;      // the app refuses the document after this
+$signature = sodium_crypto_sign_detached(
+    "pam-native-feature-flags\0{$revision}\0{$expires}\0flags-2026\0{$document}",
+    $secretKey,
+);
+
+echo json_encode([
+    'revision' => $revision,
+    'expiresAtUnix' => $expires,
+    'payload' => base64_encode($document),
+    'keyId' => 'flags-2026',
+    'signature' => base64_encode($signature),
+]);
+```
+
+The app ships only the public key, by key ID, so it can rotate keys. On each start it loads the cached envelope, and after each download it saves the new one:
+
+```php
+use Pam\Native\FeatureFlags\SignedFlagSnapshot;
+use Pam\Native\FeatureFlags\SnapshotStore;
+
+$trusted = ['flags-2026' => base64_decode('…32-byte public key, base64…')];
+$store = new SnapshotStore();
+
+$lastRevision = 41; // the highest revision this app accepted, kept by the app
+
+$store->load('flags', function (?string $cached) use ($trusted, $lastRevision): void {
+    if ($cached === null || $cached === '') {
+        return; // first start, or nothing cached: use the defaults
+    }
+    $snapshot = SignedFlagSnapshot::fromJson($cached, $trusted, minimumRevision: $lastRevision);
+    $provider = $snapshot->provider();
+});
+```
+
+`fromJson()` throws `InvalidArgumentException` for a bad signature (`Signed snapshot signature is invalid.`), an unknown key ID, an expired document (`Signed snapshot has expired.`) and a revision lower than `$minimumRevision` (`Signed snapshot revision would roll back configuration.`). Keep the highest revision you accepted and pass it as `$minimumRevision`: without it, an attacker can replay an older, validly signed document. Documents are limited to 1 MiB.
+
+`load()` gives `''` when nothing was saved, and `null` when the read failed. `save()` and `delete()` give `true` or `false`.
+
+## Testing
+
+Evaluation is plain PHP, so most tests need no fake at all. This one signs a document like a server would, checks the targeting rule, the stable bucket and the refusal of a tampered document:
+
+```bash test
+pam composer require pushinbr/pam-native-feature-flags:^0.4.0
+```
+
+```php title="tests/FeatureFlagsTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\FeatureFlags\EvaluationContext;
+use Pam\Native\FeatureFlags\EvaluationReason;
+use Pam\Native\FeatureFlags\Evaluator;
+use Pam\Native\FeatureFlags\FeatureFlags;
+use Pam\Native\FeatureFlags\SignedFlagSnapshot;
+use PHPUnit\Framework\TestCase;
+
+final class FeatureFlagsTest extends TestCase
+{
+    private const DOCUMENT = '{"version":1,"flags":[{"key":"checkout.new","default":{"kind":1,"value":false},'
+        . '"rules":[{"identifier":"br","conditions":[{"attribute":"country","operator":1,"expected":"BR"}],"value":{"kind":1,"value":true}}],'
+        . '"rollout":[{"basisPoints":500,"value":{"kind":1,"value":true}}]}]}';
+
+    public function testSignedSnapshotDrivesTheFlag(): void
+    {
+        $keys = sodium_crypto_sign_keypair();
+        $expires = time() + 3600;
+        $signature = sodium_crypto_sign_detached(
+            "pam-native-feature-flags\x007\x00{$expires}\x00k1\x00" . self::DOCUMENT,
+            sodium_crypto_sign_secretkey($keys),
+        );
+        $envelope = json_encode([
+            'revision' => 7,
+            'expiresAtUnix' => $expires,
+            'payload' => base64_encode(self::DOCUMENT),
+            'keyId' => 'k1',
+            'signature' => base64_encode($signature),
+        ]);
+        $trusted = ['k1' => sodium_crypto_sign_publickey($keys)];
+
+        $provider = SignedFlagSnapshot::fromJson($envelope, $trusted)->provider();
+        $brazil = new FeatureFlags($provider, new EvaluationContext('user-1', ['country' => 'BR']));
+        $chile = new FeatureFlags($provider, new EvaluationContext('user-1', ['country' => 'CL']));
+
+        $this->assertTrue($brazil->boolean('checkout.new'));
+        $this->assertSame(EvaluationReason::TargetingRule, $brazil->evaluate('checkout.new')->reason);
+        $this->assertSame(656, Evaluator::bucket('checkout.new', 'user-1')); // 656 >= 500: outside the 5% rollout
+        $this->assertFalse($chile->boolean('checkout.new'));
+
+        $tampered = str_replace(base64_encode(self::DOCUMENT), base64_encode(str_replace('false', 'true', self::DOCUMENT)), $envelope);
+        $this->expectExceptionMessage('Signed snapshot signature is invalid.');
+        SignedFlagSnapshot::fromJson($tampered, $trusted);
+    }
+}
+```
+
+```bash test
+pam test --filter FeatureFlagsTest
+```
+
+`SnapshotStore` talks to the `feature-flags.snapshot` module; fake its `save` and `load` methods with [`pushinbr/pam-native-testing`](/packages/native-testing/) (`load` answers `['snapshot' => $envelope]`).
+
+## Troubleshooting
+
+**`Signed snapshot signature is invalid.`** The server signed something other than the exact document bytes, or with another key. Sign the raw JSON, not its base64, with the `\0` separators shown above.
+
+**`Signed snapshot encoding or key is invalid.`** The key ID of the envelope is not in `$trustedKeys`, or the public key is not 32 raw bytes (decode it from base64 first).
+
+**Everyone gets the same variant.** All contexts share one `bucketingId`. Use a per-account or per-install ID.
+
+**`LogicException: Unknown feature flag …`.** The provider has no definition for the key, for example before the first snapshot. Keep in-app defaults for every flag you ask about.
+
+The [README](https://github.com/push-in/pam-native-feature-flags) has more targeting examples.
