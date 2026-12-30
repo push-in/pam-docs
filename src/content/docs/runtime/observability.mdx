@@ -276,7 +276,7 @@ if ($request->path === '/internal/pam' && $isAdmin) {
 
 ### Diagnostic Events
 
-The event buffer keeps the last 1,024 events. To process events as they happen, register a callback with `Pam\Diagnostics\Channel::subscribe(callable $subscriber)`, which returns an ID for `Channel::unsubscribe()`. The callback receives `Pam\Diagnostics\Event` objects (`kind`, `timestampNanoseconds`, `requestId`, `context`), and recording stays on while at least one subscriber is registered, with or without the environment variables. A subscriber that throws is logged and skipped; the request goes on.
+The event buffer keeps the last 1,024 events. To process events as they happen, register a callback with `Pam\Diagnostics\Channel::subscribe(callable $subscriber)`, which returns an ID for `Channel::unsubscribe()`. The callback receives `Pam\Diagnostics\Event` objects (`kind`, `timestampNanoseconds`, `requestId`, `context`), and recording stays on while at least one subscriber is registered, with or without the environment variables. A subscriber that throws is logged and skipped; the request goes on. A subscriber sees the events of every request the worker serves, from every client, including the full `target` of each `RequestStart` (see the caution below), so do not leave one registered in production.
 
 `kind` is a `Pam\Diagnostics\EventKind`. In the `pam_trace` lines and in the snapshot, it is written as its integer value:
 
@@ -293,7 +293,7 @@ The event buffer keeps the last 1,024 events. To process events as they happen, 
 
 `operationKind` says what the Fiber waits for, as the value of a `Pam\Async\OperationKind`: `1` timer (`delay()`), `2` socket or stream readiness, `3` DNS lookup, `4` file read, `5` file write, `6` child process, `7` signal, `8` a response chunk waiting for the client to read.
 
-The runtime never publishes `IoStart`, `IoEnd` or `Error`: they are there for your own events, published with `Channel::publish(EventKind $kind, array $context = [])`. The event gets the current request ID, and `publish()` does nothing while recording is off, so calls can stay in production code:
+The runtime never publishes `IoStart`, `IoEnd` or `Error`: they are there for your own events, published with `Channel::publish(EventKind $kind, array $context = [])`. The event gets the current request ID, and `publish()` does nothing while recording is off, so the calls can stay in your code while recording is off in production:
 
 ```php title="index.php" test
 <?php
@@ -339,7 +339,7 @@ curl -s http://127.0.0.1:3000/events
 The second `RequestStart` is the `/events` request itself, which has not ended when it answers.
 
 :::caution
-Tracing and profiling add work to every request. Enable them while you investigate, not permanently, and never expose the snapshot publicly: it lists resource types and internal counters.
+Tracing and profiling add work to every request. Enable them while you investigate, not permanently. The snapshot, the `pam_trace` lines (`PAM_TRACE=1`) and subscribers get the full `target` of every request, query string included, from every client of the worker: a `?token=`, a password reset code or the signature of a signed URL ends up there. `accessLogRedactQuery` applies to the access log only, not to them. Never expose the snapshot, even behind a check, and do not leave `PAM_TRACE` or a subscriber on in production.
 :::
 
 ## Managed Applications
