@@ -135,6 +135,7 @@ const native = {
       item('Build Hygiene', 'native/build-hygiene'),
     ]),
     group('Reference', [
+      item('CLI Reference', 'reference/mobile-cli'),
       item('PHP API Index', 'native/php-api-index'),
       item('Upgrading to 0.6', 'native/migration-0-6'),
     ]),

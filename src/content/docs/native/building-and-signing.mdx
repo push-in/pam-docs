@@ -17,9 +17,14 @@ commands:
 | `pam ios:package` | A signed iOS `.ipa` in `dist/` (macOS with Xcode) |
 | `pam release --platform …` | Doctor, plugin certification, then the packages above |
 
-PAM never creates, stores, or uploads signing credentials. Keystores,
-passwords, certificates, and provisioning profiles stay in your environment or
-CI secrets, and upload to the stores stays in your hands.
+The [PAM Native CLI Reference](/reference/mobile-cli/) lists the options of each of these commands.
+
+PAM does not store or upload signing credentials. Keystores, passwords,
+certificates, and provisioning profiles stay in your environment or CI secrets,
+and upload to the stores stays in your hands. `pam ios:package` passes
+`-allowProvisioningUpdates` to `xcodebuild`, so Xcode may create or renew
+certificates and provisioning profiles with the Apple account signed in to
+Xcode.
 
 ## Versioning
 

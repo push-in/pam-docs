@@ -77,6 +77,7 @@ export default [
     label: 'Reference',
     items: [
       item('CLI Reference', 'reference/cli'),
+      item('PAM Native CLI Reference', 'reference/mobile-cli'),
       item('Configuration Reference', 'reference/configuration'),
       item('Environment Variables', 'reference/environment'),
       item('Error Codes', 'reference/errors'),
