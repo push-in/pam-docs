@@ -1,0 +1,180 @@
+---
+title: First-Party Packages
+description: The pushinbr/nimbus-* packages that add two-factor login, an admin panel, audit logs, tenancy, OpenAPI, telemetry, Redis drivers, views and more to a Nimbus application.
+---
+
+The Nimbus core (`pushinbr/nimbus`) keeps the base framework: routing, the container, validation, Arcano, queues, mail, cache, sessions and authentication. Everything else ships as a separate `pushinbr/nimbus-*` package that you add when you need it. They are developed in the [push-in/pam](https://github.com/push-in/pam/tree/main/packages) monorepo, follow the minor version of `pushinbr/nimbus` they are built for, and keep the namespaces they had in the core up to Nimbus 0.7.
+
+Install one with `pam composer require`:
+
+```bash
+pam composer require pushinbr/nimbus-openapi
+```
+
+`pushinbr/nimbus-full` installs the core and the 15 published framework packages in one go (all of the packages below but `nimbus-rector` and the three marked "Not released yet"):
+
+```bash
+pam composer require pushinbr/nimbus-full
+```
+
+The "Nimbus" column is the lowest `pushinbr/nimbus` the latest release of the package requires. Some packages only suggest the SDK they talk to; the "Also install" column lists what their examples need.
+
+## Security and Sign-In
+
+| Package | What it does | Nimbus | Also install | Docs |
+| --- | --- | --- | --- | --- |
+| `pushinbr/nimbus-2fa` | TOTP codes, single-use recovery codes and passkeys (WebAuthn) for Nimbus logins, with the `/two-factor` routes and a lockout after repeated wrong codes | 0.8.16 | `web-auth/webauthn-lib` for passkeys | [Two-Factor Authentication](/packages/nimbus/two-factor/) |
+| `pushinbr/nimbus-permission` | Roles and permissions stored in the database, with optional teams, checked by the Gate and the `role` and `permission` middleware | 0.8.1 | | [Roles & Permissions](/packages/nimbus/permissions/) |
+| `pushinbr/nimbus-socialite` | OAuth 2 social login for the Nimbus account routes, over `league/oauth2-client` | 0.8 | the provider package of each service (`league/oauth2-google`...) and `pushinbr/nimbus-redis` for the login state | [Authentication](/packages/nimbus/authentication/) |
+| `pushinbr/nimbus-audit` | An activity log of Arcano entity changes and of your own entries, without the secrets | 0.8.9 | | [Audit Log](/packages/nimbus/audit/) |
+| `pushinbr/nimbus-integrity` | Server-side checks of Play Integrity tokens (Android) and App Attest keys (iOS), the counterpart of the `pam-native-integrity` plugin | | **Not released yet** | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-integrity) |
+
+## Operations
+
+| Package | What it does | Nimbus | Also install | Docs |
+| --- | --- | --- | --- | --- |
+| `pushinbr/nimbus-otel` | OpenTelemetry traces and metrics for requests, queries, jobs and HTTP calls, plus a Prometheus route | 0.8.15 | `open-telemetry/sdk`, `open-telemetry/exporter-otlp` and `guzzlehttp/guzzle` for spans | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-otel) |
+| `pushinbr/nimbus-sentry` | Exception reporting to Sentry with scopes that never leak between the requests of a worker | 0.8 | `sentry/sentry` 4.x | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-sentry) |
+| `pushinbr/nimbus-profiler` | A request profiler and debug panel at `/_debug`, for development only and closed until the application opens it | 0.8.4 | | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-profiler) |
+| `pushinbr/nimbus-queue-dashboard` | Job counts, throughput, failed-job retry and Prometheus gauges over any inspectable queue | | **Not released yet** | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-queue-dashboard) |
+
+## APIs and Data
+
+| Package | What it does | Nimbus | Also install | Docs |
+| --- | --- | --- | --- | --- |
+| `pushinbr/nimbus-openapi` | The OpenAPI 3.1 document of the routes, a reference page, minimal client stubs and breaking-change checks | 0.8 | | [OpenAPI](/packages/nimbus/openapi/) |
+| `pushinbr/nimbus-redis` | Redis connections and the Redis drivers of cache, locks, sessions, rate limits, idempotency, the queue and the scheduler lock | 0.8.21 | a Redis server; the client is the PAM runtime's own (`Pam\Redis\Client`), no extension needed | [Redis](/packages/nimbus/redis/) |
+| `pushinbr/nimbus-tenancy` | Tenant resolution per request and Arcano roles limited to the current tenant | 0.8.2 | | [Multi-Tenancy](/packages/nimbus/tenancy/) |
+| `pushinbr/nimbus-view` | Blade-like `*.nim.php` templates, components and the `view()` helper | 0.8.11 | | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-view) |
+| `pushinbr/nimbus-broadcasting` | Event broadcasting over PAM's WebSocket server, the Pusher protocol (Pusher, Soketi, Reverb) or Redis | 0.8 | `pusher/pusher-php-server` for the Pusher protocol | [Events](/packages/nimbus/events/) |
+| `pushinbr/nimbus-notifications-push` | The APNs and FCM channel of Nimbus notifications, with one retried job per device | 0.8.18 | | [Notifications](/packages/nimbus/notifications/) |
+| `pushinbr/nimbus-notifications-webhook` | The signed webhook channel of Nimbus notifications | 0.8.14 | | [Notifications](/packages/nimbus/notifications/) |
+| `pushinbr/nimbus-mcp` | A Model Context Protocol server for AI agents and IDEs over the official `mcp/sdk`, as a Nimbus route or a stdio command | | **Not released yet** | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-mcp) |
+
+## Tools
+
+| Package | What it does | Nimbus | Also install | Docs |
+| --- | --- | --- | --- | --- |
+| `pushinbr/nimbus-admin` | A server-rendered admin panel over Arcano entities that never shows credential fields | 0.8.9 | | [README](https://github.com/push-in/pam/tree/main/packages/nimbus-admin) |
+| `pushinbr/nimbus-rector` | Rector rules that rewrite the mechanical parts of a Laravel application for Nimbus; install it with `--dev` in the application you port | | `rector/rector` 2.x, installed with it | [Upgrading](/project/upgrade/) |
+| `pushinbr/nimbus-full` | A metapackage: the core and the 15 published framework packages | 0.8 | | |
+
+The three packages marked "Not released yet" are merged in `push-in/pam` and wait for their first release on Packagist; `pam composer require` cannot install them yet.
+
+## Examples
+
+Each block below runs in a new `pam init --template api` application.
+
+### OpenAPI Document
+
+`pushinbr/nimbus-openapi` reads the routes the application already has. The template's `api/ping` route is enough:
+
+```bash test
+pam composer require pushinbr/nimbus-openapi
+```
+
+```php title="openapi.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\OpenApi\OpenApiGenerator;
+
+require __DIR__ . '/vendor/autoload.php';
+
+/** @var \Nimbus\App $app */
+$app = require __DIR__ . '/bootstrap/app.php';
+
+echo OpenApiGenerator::forApp($app, 'My API', '1.0.0')->toJson();
+```
+
+```bash test
+pam openapi.php | grep '"/api/ping"'
+```
+
+```text
+        "/api/ping": {
+```
+
+### Templates
+
+`pushinbr/nimbus-view` compiles `*.nim.php` templates once per worker. Register the provider, write a template and return it from a route:
+
+```bash test
+pam composer require pushinbr/nimbus-view
+mkdir -p resources/views
+cat > resources/views/hello.nim.php <<'TEMPLATE'
+<h1>Hello, {{ $name }}!</h1>
+TEMPLATE
+```
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\View\ViewServiceProvider;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ViewServiceProvider($root . '/resources/views'));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+```php test append=routes.php
+use Pam\Http\Request;
+
+$router->get('hello', static fn (Request $request) => view('hello', ['name' => $request->query()['name'] ?? 'world']));
+```
+
+```bash test
+curl -s 'http://127.0.0.1:3000/hello?name=%3Cb%3EAda%3C/b%3E' | grep -F '<h1>Hello, &lt;b&gt;Ada&lt;/b&gt;!</h1>'
+```
+
+```text
+<h1>Hello, &lt;b&gt;Ada&lt;/b&gt;!</h1>
+```
+
+`{{ }}` escapes what it prints, so the markup in `name` arrives as text.
+
+### Prometheus Metrics
+
+`pushinbr/nimbus-otel` records the duration of every request and serves it to Prometheus. With a token, the route answers any scraper that sends it, and nothing else:
+
+```bash test
+pam composer require pushinbr/nimbus-otel
+```
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Metrics\MetricsRegistry;
+use Nimbus\Telemetry\Telemetry;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->routes($root . '/routes.php');
+
+Telemetry::create(new MetricsRegistry(), metricsToken: 'change-me-to-a-long-random-token')->install($app);
+
+return $app;
+```
+
+```bash test
+curl -s http://127.0.0.1:3000/api/ping
+curl -s -H 'Authorization: Bearer change-me-to-a-long-random-token' http://127.0.0.1:3000/metrics/app | grep 'http_server_request_duration_seconds_count{http_request_method="GET",http_route="/api/ping"'
+```
+
+```text
+http_server_request_duration_seconds_count{http_request_method="GET",http_route="/api/ping",http_response_status_code="200"} 1
+```
+
+In production, `Telemetry::fromEnvironment()->install($app)` reads the same settings from `NIMBUS_METRICS`, `NIMBUS_METRICS_TOKEN` and the OpenTelemetry SDK's variables. Without a token, the route only answers peers on loopback or a private network.
