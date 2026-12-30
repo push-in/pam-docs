@@ -1,22 +1,427 @@
 ---
 title: PAM Native Camera
-description: Professional low-latency camera capture for PAM Native on Android and iOS.
+description: A native camera preview for PAM Native, CameraX on Android and AVFoundation on iOS, with photo and video capture, code scanning, device discovery and native frame processors, and the files written into the PAM file sandbox.
 ---
 
-Every PAM Native product runs on PAM. Install the runtime, create the app, then add only the camera capability:
+`pushinbr/pam-native-camera` has two parts. The first is a native preview view,
+`camera.preview`, that takes photos, records video, scans barcodes and runs
+native frame processors. It uses CameraX on Android and an `AVCaptureSession` on
+iOS. The second is a native module, `camera`, that reports the permission state
+and lists the device's cameras. PHP configures the view and sends commands to
+it. Camera frames never pass through PHP. Photos and videos are written to the
+PAM file sandbox, and PHP receives their paths in events.
+
+This page describes pam-native-camera 0.1.3. Several options are applied on one
+platform only, and the tables below say which.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer:
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
+pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-camera
 pam doctor --fix
 ```
 
-The package exposes device and format discovery, photo/video capture, focus,
-zoom, torch, orientation, frame-rate and frame-processor contracts. Camera is
-independent: applications do not install a feed or product bundle.
+The plugin manifest accepts PAM Native 0.8.0 up to, but not including, 2.0.0, and
+the package needs PHP 8.5. Rebuild the app after installing it.
 
-Use explicit permissions, test interruptions/background transitions, and run
-capture and thermal tests on every physical device class you support.
+## Platform setup
 
+| Platform | Minimum | Added by the plugin |
+| --- | --- | --- |
+| Android | API 26 (`minSdk 26`) | `android.permission.CAMERA` and `android.permission.RECORD_AUDIO` in the manifest; CameraX 1.6.1 (`camera-camera2`, `camera-core`, `camera-lifecycle`, `camera-mlkit-vision`, `camera-video`, `camera-view`) and ML Kit `barcode-scanning` 17.3.0 |
+| iOS | 15.0 | `NSCameraUsageDescription` ("Capture photos and videos.") and `NSMicrophoneUsageDescription` ("Record audio with videos."); the AVFoundation, CoreImage, CoreMedia, CoreVideo, Metal and Vision frameworks |
+
+Both Android permissions are always added, even if the app never records video.
+No entitlement is needed, and the plugin has no `pam-native.json` option.
+Replace the generic iOS texts with your own. Values in `ios.usageDescriptions`
+of the app override the plugin's:
+
+```json title="pam-native.json"
+{
+    "ios": {
+        "usageDescriptions": {
+            "NSCameraUsageDescription": "Scan the QR code on your ticket.",
+            "NSMicrophoneUsageDescription": "Record sound with your videos."
+        }
+    }
+}
+```
+
+### Permissions at runtime
+
+Ask before you show the preview. The plugin's own `Camera::requestPermission()`
+answers before the person decides on Android: it starts the system dialog and
+replies at once with the state at that moment. On iOS it waits for the answer,
+but asks only for the camera and ignores `microphone: true`. The core
+[`Permissions`](/native/permissions/) API waits for the decision on both
+platforms, and covers the microphone as well:
+
+```php
+use Pam\Native\PermissionDecision;
+use Pam\Native\PermissionKind;
+use Pam\Native\System\Permissions;
+
+Permissions::requestKind(PermissionKind::Camera, function (PermissionDecision $decision): void {
+    if (!$decision->granted()) {
+        return; // Show why the camera is needed. Settings is the only way back once it is blocked.
+    }
+    // Render the CameraView now. For video with sound, request PermissionKind::Microphone too.
+});
+```
+
+Render the preview only after access is granted. Without the camera
+permission, the Android view reports `PermissionDenied` once and does not try
+again when access is granted later. The iOS view starts the camera prompt by
+itself when the person has not been asked yet. Audio is recorded only when the
+microphone permission is already granted: when the camera starts on iOS, and
+when the recording starts on Android.
+
+## Quick start
+
+A screen with a preview and a shutter button:
+
+```php
+use Pam\Native\Camera\CameraEvent;
+use Pam\Native\Camera\CameraEventKind;
+use Pam\Native\Camera\CameraMode;
+use Pam\Native\Camera\CameraView;
+use Pam\Native\Component;
+use Pam\Native\Renderable;
+use Pam\Native\Style;
+use Pam\Native\UI\Button;
+use Pam\Native\UI\Column;
+use Pam\Native\UI\Text;
+
+final class PhotoScreen extends Component
+{
+    private int $shots = 0;
+    private bool $ready = false;
+    private string $status = 'Starting the camera';
+
+    public function render(): Renderable
+    {
+        return Column::make(
+            CameraView::make()
+                ->mode(CameraMode::Photo)
+                ->takePhoto($this->shots)
+                ->onEvent($this->onCamera(...))
+                ->toElement()
+                ->style(new Style(flexGrow: 1)),
+            Text::make($this->status),
+            Button::make('Take photo')->enabled($this->ready)->onPress($this->shoot(...)),
+        )->style(new Style(flexGrow: 1));
+    }
+
+    public function shoot(): void
+    {
+        $this->shots++; // A higher number is a new command for the native view.
+    }
+
+    public function onCamera(CameraEvent $event): void
+    {
+        $this->status = match ($event->kind) {
+            CameraEventKind::Started => 'Ready',
+            CameraEventKind::PhotoCaptured => 'Saved '.$event->capture?->path,
+            CameraEventKind::RuntimeError => $event->errorCode?->name.': '.$event->message,
+            default => $this->status,
+        };
+        $this->ready = $this->ready || $event->kind === CameraEventKind::Started;
+    }
+}
+
+return new PhotoScreen();
+```
+
+The photo lands in the PAM file sandbox at the event's `path`, such as
+`camera/pam-camera-1767100000000.jpg`. That is a path for the core
+[`Files`](/native/files-and-media/) API (`Files::read()`, `Files::stat()`,
+`Files::move()`, `Files::delete()`). The plugin never deletes these files.
+
+To pick a specific camera, list the cameras through the module:
+
+```php
+use Pam\Native\Camera\Camera;
+use Pam\Native\Camera\CameraDevice;
+use Pam\Native\Camera\CameraFacing;
+
+(new Camera())->devices(function (array $devices, ?string $error): void {
+    if ($error !== null) {
+        error_log('Camera catalog: '.$error);
+        return;
+    }
+    $front = array_find($devices, fn (CameraDevice $device): bool => $device->facing === CameraFacing::Front);
+    // Pass $front?->identifier to CameraView::make()->device(...).
+});
+```
+
+## Commands are revisions
+
+`takePhoto(int)`, `startRecording(int, int)`, `stopRecording(int)` and
+`focus(Point, int)` do not run when they are called. They set a counter in the
+view's properties, and the native view runs the command when the counter is
+higher than the last value it saw. Start from 0 (the default), add one per
+command, and keep the counter in the component's state. A negative value throws
+`InvalidArgumentException`.
+
+Send the first command after the `Started` event. On Android, a photo or
+recording command that arrives before the camera is bound fails with
+`Photo capture is not enabled` or `Video capture is not enabled`.
+
+## API
+
+### `CameraView` options
+
+Every method returns a copy. "Both" means the native code on both platforms
+reads and applies the value.
+
+| Method | Default | Applied on |
+| --- | --- | --- |
+| `active(bool $active = true)` | `true` | Both. `false` stops the camera and sends `Stopped` |
+| `mode(CameraMode)` | `Photo` | Both. `Photo`, `Video` or `PhotoAndVideo` |
+| `facing(CameraFacing)` | `Back` | Both. `External` selects the back camera; use `device()` for an external one |
+| `device(?string)` | none | Both. An `identifier` from `devices()`, up to 256 bytes |
+| `format(?string)` | none | iOS only. A format `identifier` from `devices()` |
+| `fps(int)` | `30` | iOS only. 1 to 240; the active format must support it |
+| `hdr(bool $video = true, bool $photo = true)` | off | iOS applies video HDR when the format supports it. Photo HDR is not applied on either platform |
+| `lowLightBoost(bool $enabled = true)` | off | iOS only, where the device supports it |
+| `audio(bool $enabled = true)` | `true` | Both, when the microphone permission is granted |
+| `zoom(float)` | `1.0` | Both. 1 to 100, then limited to the camera's range |
+| `exposure(float)` | `0.0` | Both, -16 to 16. iOS treats it as an EV bias; Android rounds it to a CameraX exposure compensation index. The scales differ |
+| `torch(TorchMode)` | `Off` | Both. Only `On` lights the torch, and `Auto` acts like `Off`. On iOS, `On` also fires the flash for photos |
+| `stabilization(StabilizationMode)` | `Auto` | iOS only, on video recording and frame processor output |
+| `mirrorFront(bool $enabled = true)` | `true` | For `Front`. Android flips the preview view horizontally and leaves captured files as they are. iOS mirrors recorded video and frames sent to processors |
+| `pinchToZoom(bool $enabled = true)` | off | Both |
+| `startRecording(int $revision, int $maximumDurationMillis = 600_000)` | | Both. Duration 1,000 ms to 24 hours |
+| `focus(Point $point, int $revision)` | | Both. `Point` coordinates are 0 to 1. Android maps the point onto the preview. iOS passes it unchanged as the device's focus and exposure point of interest |
+| `codeScanner(array $types)` | none | Both. A list of `CodeType` cases |
+| `frameProcessors(array $processors)` | none | Both. Up to 16 `FrameProcessor` values |
+| `onEvent(Closure(CameraEvent): void)` | | |
+
+Set `codeScanner()` and `frameProcessors()` in the first render. Changing only
+those two later does not reconfigure the camera on either platform. Toggle
+`active()` to apply them.
+
+### Events
+
+`CameraEvent` has `kind`, `capture` (a `CameraCapture` for photos and finished
+recordings), `codes` (a list of `ScannedCode`), `processor`, `resultJson`,
+`errorCode` and `message`.
+
+| `CameraEventKind` | When |
+| --- | --- |
+| `Initialized` (1), `Started` (2) | The camera is configured and running, sent together |
+| `Stopped` (3) | `active(false)` |
+| `PhotoCaptured` (4) | A JPEG was written |
+| `RecordingStarted` (5), `RecordingFinished` (6) | A recording started or was written |
+| `CodeScanned` (7) | At least one code of a requested type was seen |
+| `FrameProcessorResult` (8) | A processor returned a result (`processor`, `resultJson`, up to 1 MiB) |
+| `RuntimeError` (11) | See the error codes below |
+| `InterruptionStarted` (9), `InterruptionEnded` (10) | Declared, but not sent in 0.1.3 |
+
+`CameraCapture` has `path`, `mimeType`, `width`, `height`, `durationMillis`,
+`orientationDegrees` and `mirrored`. A photo is `image/jpeg` on both platforms.
+A video is `video/mp4` on Android and `video/quicktime` (`.mov`) on iOS. `width`
+and `height` are always 0 in 0.1.3. `orientationDegrees` is the clockwise
+rotation that turns the media upright on Android, and is always 0 on iOS.
+`mirrored` repeats the `facing(Front)` plus `mirrorFront()` setting, so it does
+not tell you whether the file itself is mirrored.
+
+`ScannedCode` has `type`, `value` (up to 4,096 characters), `x`, `y`, `width` and
+`height`. On Android the box is in pixels of the analyzed frame. On iOS it is
+the untransformed `bounds` of the AVFoundation metadata object. Do not compare
+the two. iOS scans `UpcA` as EAN-13 and reports such codes as `Ean13`.
+
+### Error codes
+
+| `CameraErrorCode` | Sent when |
+| --- | --- |
+| `PermissionDenied` (1) | The camera permission is missing when the view starts |
+| `ConfigurationFailed` (4) | Binding the camera failed: an unknown `device()`, an unsupported `format()` or `fps()` on iOS, or a platform error |
+| `CaptureFailed` (5) | A photo failed, or the mode does not include photos |
+| `RecordingFailed` (6) | A recording failed, or the mode does not include video |
+| `ProcessorFailed` (7) | A frame processor or the code scanner threw |
+
+`DeviceUnavailable` (2), `FormatUnsupported` (3), `InvalidConfiguration` (8),
+`Interrupted` (9) and `Unknown` (10) are declared, but not sent in 0.1.3.
+
+### The `Camera` module
+
+| Method | Answers with |
+| --- | --- |
+| `permission(Closure(CameraPermission))` | `NotDetermined`, `Denied`, `Authorized` or `Restricted`. Android reports `Denied` only while it would show a rationale, and `NotDetermined` otherwise |
+| `requestPermission(Closure(CameraPermission), bool $microphone = false)` | See "Permissions at runtime" |
+| `devices(Closure(list<CameraDevice>, ?string $error))` | Up to 32 cameras, or an empty list and the native error |
+
+Each method returns the request id. `CameraDevice` has `identifier`, `name`,
+`facing`, `hasFlash`, `hasTorch`, `minimumZoom`, `neutralZoom`, `maximumZoom`
+and `formats`. On Android, `identifier` is the Camera2 id, `name` is
+`Camera <id>`, `hasTorch` is the same as `hasFlash`, and `formats` is always empty. On
+iOS, `formats` holds up to 128 `CameraFormat` values with ids `<uniqueID>:<index>`.
+Their `photoHdr` repeats `hdr`.
+
+## Frame processors
+
+A `FrameProcessor` names native code that runs on each camera frame:
+
+```php
+use Pam\Native\Camera\CameraView;
+use Pam\Native\Camera\FrameProcessor;
+
+return CameraView::make()->frameProcessors([
+    new FrameProcessor('acme.brightness', ['threshold' => 0.5], maximumFps: 10),
+]);
+```
+
+Names match `^[a-z][a-z0-9.-]{0,63}$`, `maximumFps` is 1 to 240 (default 30) and
+`options` has at most 64 scalar entries. The processor itself is registered
+under the same name from native code in your app or your own plugin. The
+Android registry hands it the CameraX `ImageProxy`. Do not close or keep it.
+
+```kotlin
+CameraFrameProcessorRegistry.register("acme.brightness", CameraFrameProcessor { image, options ->
+    JSONObject().put("width", image.width).put("threshold", options.optDouble("threshold"))
+})
+```
+
+On iOS the processor gets a borrowed `CVPixelBuffer` in
+`kCVPixelFormatType_420YpCbCr8BiPlanarFullRange`:
+
+```swift
+struct Brightness: CameraFrameProcessor {
+    func process(pixelBuffer: CVPixelBuffer, timestamp: CMTime, options: [String: Any]) throws -> [String: Any]? {
+        ["width": CVPixelBufferGetWidth(pixelBuffer)]
+    }
+}
+try CameraFrameProcessorRegistry.shared.register(name: "acme.brightness", processor: Brightness())
+```
+
+Registering a name twice fails. A name with no registered processor is skipped
+without an event. A `nil` or `null` result sends nothing. A thrown error becomes
+`RuntimeError` with `ProcessorFailed`.
+
+## Testing
+
+`pushinbr/pam-native-testing` answers the `camera` module from PHP. View events
+are tested by calling the element's native event handler with a payload like
+the one the device sends. `Pam\Native\Internal\Wire::map()` builds that payload. It is the core's internal encoder, marked deprecated for apps and kept until the next minor release of PAM Native; the core has no public encoder for a simulated view event yet, so expect to update this line then.
+
+```php title="tests/CameraPageTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Camera\Camera;
+use Pam\Native\Camera\CameraEvent;
+use Pam\Native\Camera\CameraEventKind;
+use Pam\Native\Camera\CameraFacing;
+use Pam\Native\Camera\CameraView;
+use Pam\Native\EventKind;
+use Pam\Native\Internal\Wire;
+use Pam\Native\Modules\NativeModules;
+use Pam\Native\Testing\FakeNativeModuleTransport;
+use PHPUnit\Framework\TestCase;
+
+final class CameraPageTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeModules::useTransport(null);
+    }
+
+    public function testTheCatalogListsTheFrontCamera(): void
+    {
+        $transport = new FakeNativeModuleTransport();
+        NativeModules::useTransport($transport);
+        $transport->succeed('camera', 'devices', ['json' => json_encode([
+            ['id' => '1', 'name' => 'Camera 1', 'facing' => 2, 'maxZoom' => 4.0, 'formats' => []],
+        ])]);
+
+        $devices = null;
+        (new Camera())->devices(function (array $list, ?string $error) use (&$devices): void {
+            $devices = $list;
+        });
+
+        $transport->assertSatisfied();
+        $this->assertCount(1, $devices);
+        $this->assertSame(CameraFacing::Front, $devices[0]->facing);
+        $this->assertSame(4.0, $devices[0]->maximumZoom);
+    }
+
+    public function testAPhotoEventCarriesTheSandboxPath(): void
+    {
+        $events = [];
+        $element = CameraView::make()
+            ->onEvent(function (CameraEvent $event) use (&$events): void {
+                $events[] = $event;
+            })
+            ->toElement();
+
+        $element->events()[EventKind::Native->value](Wire::map([
+            'event' => 4, 'path' => 'camera/pam-camera-1.jpg', 'mimeType' => 'image/jpeg',
+        ]));
+
+        $this->assertCount(1, $events);
+        $this->assertSame(CameraEventKind::PhotoCaptured, $events[0]->kind);
+        $this->assertSame('camera/pam-camera-1.jpg', $events[0]->capture?->path);
+    }
+}
+```
+
+Assert after the callback, not inside it. With the fake transport the callback
+has already run when `devices()` returns. Run the test with
+`pam vendor/bin/phpunit tests/CameraPageTest.php`.
+
+## Troubleshooting
+
+**`RuntimeError` with `PermissionDenied`, `Camera permission is required` or
+`Camera permission was denied`.** Request access through `Permissions` and
+render the view only after the decision. Android does not restart the camera by
+itself after a later grant.
+
+**`ConfigurationFailed` with `Camera device is unavailable: <id>` (Android), or
+`unavailable` (iOS).** The `device()` id is not one of the ids `devices()`
+returned. On iOS, `format` means `format()` is not a valid id for that camera, or
+`fps()` is outside the active format's frame rate ranges. `configuration` means
+the session refused an input or output.
+
+**`ConfigurationFailed` with `Camera host has no lifecycle owner` (Android).**
+The view was created outside a lifecycle-aware Activity.
+
+**`CaptureFailed` with `Photo capture is not enabled`.** On iOS: the mode is
+`Video`, the camera was not running yet, or `active` is `false`. On Android: the
+photo use case was never bound, because the mode is `Video` or the camera has not
+started yet. With `active` set to `false`, Android keeps the last photo use case
+and still tries the capture; an error from CameraX then arrives as `CaptureFailed`
+with CameraX's own message. `RecordingFailed` with `Video capture is not enabled`
+is the same for video, and a CameraX recording error arrives as `RecordingFailed`.
+On iOS it is also sent when a second `startRecording()` arrives while a recording
+is running.
+
+**Codes or processor results never arrive.** `codeScanner()` or
+`frameProcessors()` was added after the camera started. Set it in the first
+render, or toggle `active()`. Check that the processor is registered under the
+exact name.
+
+**A video has no sound.** The microphone permission is not granted. Request
+`PermissionKind::Microphone`, because the plugin's `requestPermission()` does not
+ask for it on iOS.
+
+**`requestPermission()` never calls back on Android.** When the module has no
+Activity, it fails with `Camera permission requests require an active Activity`.
+The PHP side then tries to decode that plain text as a result, and the callback
+never runs. `Permissions::requestKind()` does not have this problem.
+
+**`InvalidArgumentException`.** A value is out of range: `Camera FPS must be
+between 1 and 240.`, `Camera zoom must be between 1 and 100.`, `Camera exposure
+bias must be between -16 and 16.`, `Recording duration must be between one
+second and 24 hours.`, `Camera points use normalized coordinates between 0 and
+1.`, `Camera command revisions cannot be negative.`, `A camera supports at most
+16 frame processors.` or `Frame processor names must be stable lowercase
+identifiers.`

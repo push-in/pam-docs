@@ -1,10 +1,22 @@
 ---
 title: PAM Native Live Activities
-description: Start, update, reconcile, and end ActivityKit Live Activities and Android ongoing notifications from bounded PHP state.
+description: Start, update, list and end ActivityKit Live Activities on iOS 16.2+ and ongoing progress notifications on Android from PHP, with a generated WidgetKit extension.
 ---
 
+`pushinbr/pam-native-live-activities` shows the state of something in progress
+(an order, a ride, a timer) outside the app. On iOS it is a Live Activity on the
+lock screen and in the Dynamic Island, through ActivityKit. On Android it is an
+ongoing notification with a progress bar. PHP sends a small, fixed content model
+(title, status, progress, deep link); the native layout is part of the plugin and
+cannot be changed from PHP.
+
+This page describes pam-native-live-activities 0.3.0.
+
+## Installation
+
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+create a Native application, and add the plugin through PAM Composer (PAM Native
+1.57 or later, below 2.0):
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
@@ -12,32 +24,243 @@ pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-live-activities
-pam doctor
-pam native dev
+pam mobile doctor --fix
 ```
+
+The plugin requires iOS 16.2. PAM Native refuses to generate the iOS project
+while `ios.minimumVersion` in `pam-native.json` is lower (a new app has 15.0);
+`pam mobile doctor --fix` raises it. Rebuild the app after installing: a binary
+built before the plugin has no `live-activities` module.
+
+## Platform setup
+
+### iOS
+
+- **Info.plist:** the app gets `NSSupportsLiveActivities = true`.
+- **App extension:** the build generates a WidgetKit extension target named
+  `PamLiveActivities` (`NSExtensionPointIdentifier`
+  `com.apple.widgetkit-extension`), with the bundle identifier
+  `<applicationId>.live-activities`, the same deployment target (16.2), and the
+  plugin's SwiftUI view. It is embedded in the app. Your signing team must be
+  able to sign that second bundle identifier.
+- **Shared code:** `PamLiveActivityAttributes` is compiled into both the app and
+  the extension. No App Group is used: ActivityKit passes the content itself.
+- **Frameworks:** ActivityKit, WidgetKit and SwiftUI are linked.
+- **Entitlements:** none. The plugin does not add `aps-environment`.
+- **Frequent updates (option):** `NSSupportsLiveActivitiesFrequentUpdates` is
+  added only when the app asks for it. A misspelt flag name is a build error,
+  not a silent "off":
+
+```json title="pam-native.json"
+{
+    "plugins": {
+        "liveActivities": {
+            "frequentUpdates": true
+        }
+    }
+}
+```
+
+The lock screen view shows the title, the status and a progress bar. The
+expanded Dynamic Island shows the title, the progress as a percentage, the bar
+and the status; the compact form shows the letter `P` and the percentage. The
+deep link is set as the `widgetURL` of the lock screen view only.
+
+### Android
+
+- **Permission:** `android.permission.POST_NOTIFICATIONS` is merged into the
+  manifest. The plugin does not ask for it at runtime and does not check it
+  before posting, so on Android 13 and later ask for it yourself (below).
+- **minSdk:** 26.
+- **Channel:** the module creates the channel `pam_live_activities` ("Live
+  activities") with low importance, so updates make no sound. Each activity is an
+  ongoing notification in the progress category, alerting only once.
+- The deep link opens with `ACTION_VIEW`, restricted to the app's own package.
+
+## Quick start
+
+Start an activity, keep the identifier the callback receives, update it when
+the shown information changes, and end it:
 
 ```php
-$activities = new LiveActivities();
-$content = new LiveActivityContent(
-    'Order on the way',
-    'Preparing',
-    0.15,
-    'myapp://orders/42',
-);
+use Pam\Native\LiveActivities\LiveActivities;
+use Pam\Native\LiveActivities\LiveActivityContent;
 
-$activities->start('order-42', $content, function (?string $id, ?string $error) use ($activities): void {
-    if ($id !== null) {
-        $activities->update($id, new LiveActivityContent('Order on the way', 'Courier assigned', 0.45));
-    }
-}, pushEnabled: true);
+$activities = new LiveActivities();
+
+$activities->start(
+    'order-42',
+    new LiveActivityContent('Order 42', 'Preparing', 0.15, 'myapp://orders/42'),
+    function (?string $identifier, ?string $error) use ($activities): void {
+        if ($identifier === null) {
+            return;
+        }
+        // Persist $identifier: it is the only handle for update() and end().
+        $activities->update(
+            $identifier,
+            new LiveActivityContent('Order 42', 'Courier on the way', 0.6, 'myapp://orders/42'),
+            static fn (?string $id, ?string $error) => null,
+        );
+        $activities->end(
+            $identifier,
+            new LiveActivityContent('Order 42', 'Delivered', 1.0),
+            static fn (?string $id, ?string $error) => null,
+        );
+    },
+);
 ```
 
-`LiveActivities` starts, updates, lists, and ends activities;
-`LiveActivityContent` bounds title, status, progress, and deep link. Persist the
-returned identifier and reconcile through `active()` after restart.
+On Android 13 and later, ask for the notification permission first, with the
+core `Permissions` API:
 
-iOS 16.2+ remote updates require authenticated APNs token delivery. Android
-13+ requires notification permission. Update only when displayed information
-materially changes; Live Activities are not a high-frequency data channel.
+```php
+use Pam\Native\PermissionDecision;
+use Pam\Native\PermissionKind;
+use Pam\Native\System\Permissions;
 
-`LiveActivitiesPluginProvider` registers the iOS extension contract.
+Permissions::requestKind(PermissionKind::Notifications, function (PermissionDecision $decision): void {
+    if (!$decision->granted()) {
+        return; // The notification would not be shown: keep the status inside the app.
+    }
+    // Start the activity here.
+});
+```
+
+After the app restarts, reconcile the identifiers you stored with `active()`:
+
+```php
+use Pam\Native\LiveActivities\LiveActivities;
+
+(new LiveActivities())->active(function (array $rows): void {
+    foreach ($rows as $row) {
+        $identifier = $row['identifier'];
+        // iOS rows also carry 'key', 'state' and 'pushToken'.
+    }
+});
+```
+
+## API
+
+### `LiveActivities`
+
+| Method | Callback | Notes |
+| --- | --- | --- |
+| `start(string $key, LiveActivityContent $content, Closure $complete, bool $pushEnabled = false): int` | `(?string $identifier, ?string $error)` | `$key` matches `[A-Za-z0-9][A-Za-z0-9_.-]{0,63}`, otherwise `InvalidArgumentException('Invalid live activity key.')` before any native call |
+| `update(string $identifier, LiveActivityContent $content, Closure $complete): int` | `(?string $identifier, ?string $error)` | Replaces the whole content |
+| `end(string $identifier, LiveActivityContent $content, Closure $complete, bool $immediate = false): int` | `(?string $identifier, ?string $error)` | `$content` is the final state. `$immediate` removes it at once (iOS only) |
+| `active(Closure $complete): int` | `(array $rows)` | A failed call gives `[]` |
+
+Every method returns the native request id. The identifier is generated by the
+platform: the ActivityKit activity id on iOS, a random UUID on Android. Errors
+are reported in a way that differs from this signature, see
+[Troubleshooting](#troubleshooting).
+
+What each platform does with the arguments:
+
+| Argument | iOS | Android |
+| --- | --- | --- |
+| `$key` | stored as the activity's attribute, returned by `active()` | ignored |
+| `$pushEnabled` | requests an ActivityKit push token (`pushType: .token`) | ignored |
+| `$immediate` | dismissal policy `.immediate` instead of `.default` | ignored: the notification is always removed at once |
+| `update()` of an unknown identifier | fails with `notFound` | posts a new notification with that identifier |
+
+`active()` rows on iOS are `identifier`, `key`, `pushToken` (hex, empty until
+ActivityKit assigns one) and `state` (1 active, 2 ended, 3 dismissed, 4 stale).
+On Android they are `identifier`, `title`, `status` and `progress`, read from the
+plugin's saved state (`SharedPreferences` `pam.live.activities`): every activity
+started and not yet ended through the plugin, whether or not its notification is
+still in the shade.
+
+### `LiveActivityContent`
+
+`new LiveActivityContent(string $title, string $status = '', float $progress = 0, string $deepLink = '')`
+
+| Field | Rule |
+| --- | --- |
+| `title` | required, at most 128 bytes |
+| `status` | at most 256 bytes |
+| `progress` | finite; clamped to 0..1 when sent |
+| `deepLink` | empty, or `scheme://...`, at most 2048 bytes |
+
+A value outside these rules throws `InvalidArgumentException` (`Invalid live
+activity content.` or `Invalid live activity deep link.`).
+
+Remote updates over APNs are outside the plugin: it hands over the push token
+and nothing else. Your server sends the ActivityKit pushes, and the app needs the
+Push Notifications capability (`aps-environment`) from another source, such as a
+push plugin. Update only when the shown information changes.
+
+## Testing
+
+`pushinbr/pam-native-testing` answers the `live-activities` module from PHP, so
+the flow runs in PHPUnit without a device:
+
+```php title="tests/LiveActivitiesPageTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\LiveActivities\LiveActivities;
+use Pam\Native\LiveActivities\LiveActivityContent;
+use Pam\Native\Modules\NativeModules;
+use Pam\Native\Testing\FakeNativeModuleTransport;
+use PHPUnit\Framework\TestCase;
+
+final class LiveActivitiesPageTest extends TestCase
+{
+    public function testStartReturnsTheIdentifierAndSendsTheContent(): void
+    {
+        $transport = new FakeNativeModuleTransport();
+        NativeModules::useTransport($transport);
+        $transport->succeed('live-activities', 'start', ['identifier' => 'activity-1']);
+
+        $received = null;
+        (new LiveActivities())->start(
+            'order-42',
+            new LiveActivityContent('Order 42', 'Preparing', 1.7),
+            function (?string $identifier, ?string $error) use (&$received): void {
+                $received = [$identifier, $error];
+            },
+        );
+
+        $transport->assertSatisfied();
+        $this->assertSame(['activity-1', null], $received);
+        $call = $transport->lastCall();
+        $this->assertSame('start', $call?->method);
+        $this->assertStringContainsString('order-42', $call->payload);
+    }
+}
+```
+
+Assert after the call, not inside the callback: the runtime reports an exception
+thrown by a module callback as a runtime error instead of letting it reach
+PHPUnit, so a failed assertion inside it would not fail the test. With the fake
+transport the callback has run by the time `start()` returns. Script
+`active()` with `['json' => '[{"identifier":"activity-1"}]']`.
+
+## Troubleshooting
+
+**The callback never runs when the platform refuses.** In 0.3.0 `start()`,
+`update()` and `end()` decode the failure text as if it were a value map, so a
+native failure (`disabled`, `notFound`, an ActivityKit error) does not reach the
+callback as `$error`. It is reported to `App::onError()` listeners as
+`InvalidArgumentException: Wire payload is truncated.` Treat a callback that has
+not run as a failure, and listen with `App::onError()` while developing.
+
+**iOS: `disabled`.** `ActivityAuthorizationInfo().areActivitiesEnabled` is false:
+the person turned Live Activities off for the app in Settings.
+
+**iOS: `notFound`.** `update()` or `end()` got an identifier that is not among
+the app's current activities, for example one that already ended. Reconcile with
+`active()`.
+
+**iOS project generation fails with "requires iOS 16.2".** Run
+`pam mobile doctor --fix`, or set `ios.minimumVersion` to `16.2`.
+
+**Android: nothing appears.** On Android 13 and later the notification
+permission was not granted, or the person turned off the "Live activities"
+channel. The module posts without checking either, so `start()` still reports
+an identifier.
+
+The [README](https://github.com/push-in/pam-native-live-activities) has the
+changelog and the plugin's own tests.

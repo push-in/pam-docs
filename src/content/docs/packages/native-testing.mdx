@@ -1,39 +1,296 @@
 ---
 title: PAM Native Testing
-description: Replace the native module transport with strict deterministic fakes, immediate or deferred responses, recorded calls, and completion assertions.
+description: A strict fake for the PAM Native module bridge (stubbed answers, deferred completions, recorded calls, satisfaction checks) and pixel checks for captured screens, for PHPUnit tests without a device.
 ---
 
+`pushinbr/pam-native-testing` replaces the bridge between PHP and native modules
+with a fake that you script from the test. Code that calls a plugin's module
+(Subscriptions, NFC, Auth Session and any other `NativeModules::call()` user)
+gets the answers you stubbed, in the order you choose, and every call is
+recorded. A call nobody stubbed fails at once, so a test cannot pass by talking
+to a module it did not expect.
+
+The package also has pixel helpers for screenshots captured on a device or an
+emulator: a check for black or transparent frames and a golden-image comparison
+with explicit tolerances.
+
+This page describes pam-native-testing 0.4.1.
+
+## Installation
+
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+create a Native application, and add the package as a development dependency
+(it needs PAM Native 1.0 or later and PHP 8.5):
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam init my-app --template native
 cd my-app
-pam composer require pushinbr/pam-native-testing
-pam doctor
-pam native dev
+pam composer require --dev pushinbr/pam-native-testing
 ```
+
+The `native` template already ships PHPUnit 12 and a `phpunit.xml`. Run a test
+with `pam vendor/bin/phpunit tests/BridgeTest.php`.
+
+## Platform setup
+
+None. The package is plain PHP: a Composer `library` with no plugin manifest,
+no Android or iOS code, no permission and no `pam-native.json` option, so
+you do not rebuild the app after installing it.
+
+It works through the core's `NativeModules::useTransport()`, which swaps the
+transport for the whole PHP process. `NativeTestHarness::install()` sets the
+fake and `uninstall()` restores the real bridge; call `uninstall()` in
+`tearDown()` so a fake never leaks into the next test.
+
+What it does not cover: the core's built-in operations (`Storage`, `Clipboard`,
+`Alert`, `Vibration`, `Keyboard`, `DeviceInfo`, and parts of `Linking`, `Share`
+and `Permissions`) use a separate typed channel that does not pass through the
+transport. Native views, such as Stripe's sheet in
+[pam-native-payments](/packages/native-payments/), answer through view events,
+not module calls. For components, routes and device metrics, use the core's
+`Pam\Native\Testing\mount()`, `routes()` and `environment()`, described in the
+[testing guide](/native/testing/).
+
+## Quick start
 
 ```php
+use Pam\Native\Modules\NativeModuleResult;
+use Pam\Native\Modules\NativeModules;
+use Pam\Native\Testing\NativeTestHarness;
+
 $native = NativeTestHarness::install();
-$native->succeed('auth.session', 'current', [
-    'identifier' => 'user-1',
-    'state' => 2,
-]);
+$native->succeed('acme.weather', 'today', ['summary' => 'sunny', 'celsius' => 21]);
 
-// Exercise production code.
+$forecast = null;
+NativeModules::call('acme.weather', 'today', ['city' => 'Lisbon'], function (NativeModuleResult $result) use (&$forecast): void {
+    $forecast = $result->values();
+});
 
-$native->assertCalled('auth.session', 'current');
+$native->assertCalled('acme.weather', 'today');
 $native->assertSatisfied();
 NativeTestHarness::uninstall();
+
+if ($forecast !== ['celsius' => 21, 'summary' => 'sunny']) { // keys come back sorted
+    throw new LogicException('The stubbed answer did not arrive.');
+}
 ```
 
-`NativeTestHarness` owns install/teardown; `FakeNativeModuleTransport` stubs
-success/failure, records calls, defers callbacks, and asserts completion;
-`DispatchMode`, `RecordedModuleCall`, and `StubbedModuleResponse` type fixtures.
+## API
 
-Unstubbed calls fail immediately. Always call `assertSatisfied()` to catch
-unused responses and pending completions, flush deferred work, and uninstall in
-teardown even after failure so production transport cannot leak between tests.
+### `NativeTestHarness`
+
+| Method | Does |
+| --- | --- |
+| `install(?FakeNativeModuleTransport $transport = null)` | Installs the given fake, or a new one, as the module transport and returns it |
+| `uninstall()` | Restores the real native transport |
+
+### `FakeNativeModuleTransport`
+
+| Method | Default | Does |
+| --- | --- | --- |
+| `succeed(string $module, string $method, array $values = [], DispatchMode $dispatchMode = DispatchMode::Immediate)` | immediate | Queues a success answer. `$values` is a map of string, int, float or bool, the same shape a native module returns |
+| `fail(string $module, string $method, string $message, DispatchMode $dispatchMode = DispatchMode::Immediate)` | immediate | Queues a failure answer whose payload is `$message`, as a native module sends it |
+| `respond(string $module, string $method, StubbedModuleResponse $response)` | | Queues a prepared answer |
+| `flushOne(): bool` | | Completes the oldest deferred call; `false` when none is pending |
+| `flush()` | | Completes every deferred call, in call order |
+| `calls(): list<RecordedModuleCall>` | | Every call, in order |
+| `lastCall(): ?RecordedModuleCall` | | The latest call, or `null` |
+| `assertCalled(string $module, string $method, int $times = 1)` | 1 | Throws `LogicException` unless the method was called exactly `$times` times |
+| `assertSatisfied()` | | Throws `LogicException` when an answer was never used or a deferred call was never completed |
+| `reset()` | | Drops queued answers, pending calls and the call log |
+
+Answers queue per module and method: two `succeed()` calls for the same method
+answer its first and second call. A call with no queued answer throws
+`LogicException("Unexpected native module call {module}.{method}.")` from the
+call itself. The wire format sorts map keys, so `values()` and a decoded payload
+list them in key order, whatever order you stubbed them in.
+
+`RecordedModuleCall` has `requestId`, `module`, `method` and `payload` (the
+encoded request; read its values with
+`Pam\Native\UI\ViewEvent::fromPayload($call->payload)->values()`). `StubbedModuleResponse` has `status`
+(`ModuleResultStatus::Success` or `Failure`), `payload` and `dispatchMode`.
+`DispatchMode` is `Immediate` (1), which completes the call inside
+`NativeModules::call()`, or `Deferred` (2), which holds it until `flushOne()` or
+`flush()`.
+
+### Visual checks
+
+`Pam\Native\Testing\Visual\PixelBuffer(int $width, int $height, array $rgba)`
+holds a captured frame as a flat list of RGBA channels from 0 to 255; the list
+must have `width × height × 4` entries.
+
+- `ScreenHealth::inspect($buffer)` returns `healthy`, `reason`, `luminance` and
+  `alpha`. A frame is healthy when its average alpha is at least 250 and its
+  average luminance at least 0.005; otherwise `reason` is `transparent-frame` or
+  `black-frame`.
+- `new GoldenComparator(channelTolerance: 0.01, changedPixelTolerance: 0.001)`
+  (the defaults) compares two buffers of the same size. A pixel counts as changed
+  when one of its channels differs by more than `channelTolerance` (as a fraction
+  of 255). The `VisualDiff` it returns is `accepted` when the share of changed
+  pixels is at most `changedPixelTolerance`, and also has `changedPixels`,
+  `totalPixels`, `meanError`, `maximumError` and `changedRatio()`.
+
+```php
+use Pam\Native\Testing\Visual\GoldenComparator;
+use Pam\Native\Testing\Visual\PixelBuffer;
+use Pam\Native\Testing\Visual\ScreenHealth;
+
+$golden = new PixelBuffer(2, 1, [255, 0, 0, 255, 0, 255, 0, 255]);
+$captured = new PixelBuffer(2, 1, [255, 0, 0, 255, 0, 254, 0, 255]);
+
+$health = (new ScreenHealth())->inspect($captured);
+$diff = (new GoldenComparator())->compare($golden, $captured);
+
+if (!$health['healthy'] || !$diff->accepted) {
+    throw new RuntimeException("Screen check failed: {$health['reason']}, {$diff->changedPixels} pixel(s) changed.");
+}
+```
+
+Capturing the pixels is up to you; the package reads none from a device.
+
+## Testing
+
+A complete PHPUnit test for code that calls a native module. It covers an
+immediate answer, a deferred one, a failure and an unexpected call:
+
+```php title="tests/TestingPageTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\UI\ViewEvent;
+use Pam\Native\Modules\NativeModuleException;
+use Pam\Native\Modules\NativeModuleResult;
+use Pam\Native\Modules\NativeModules;
+use Pam\Native\Testing\DispatchMode;
+use Pam\Native\Testing\FakeNativeModuleTransport;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class TestingPageTest extends TestCase
+{
+    private FakeNativeModuleTransport $native;
+
+    protected function setUp(): void
+    {
+        $this->native = NativeTestHarness::install();
+    }
+
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testAnImmediateAnswer(): void
+    {
+        $this->native->succeed('acme.weather', 'today', ['summary' => 'sunny']);
+
+        $forecast = null;
+        NativeModules::call('acme.weather', 'today', ['city' => 'Lisbon'], function (NativeModuleResult $result) use (&$forecast): void {
+            $forecast = $result->values();
+        });
+
+        $this->native->assertSatisfied();
+        $this->native->assertCalled('acme.weather', 'today');
+        $this->assertSame(['city' => 'Lisbon'], ViewEvent::fromPayload($this->native->lastCall()->payload)->values());
+        $this->assertSame(['summary' => 'sunny'], $forecast);
+    }
+
+    public function testADeferredAnswerArrivesOnFlush(): void
+    {
+        $this->native->succeed('acme.sync', 'push', ['accepted' => true], DispatchMode::Deferred);
+
+        $accepted = null;
+        NativeModules::call('acme.sync', 'push', [], function (NativeModuleResult $result) use (&$accepted): void {
+            $accepted = $result->values()['accepted'];
+        });
+        $this->assertNull($accepted); // still in flight: show the spinner here
+
+        $this->assertTrue($this->native->flushOne());
+        $this->native->assertSatisfied();
+        $this->assertTrue($accepted);
+    }
+
+    public function testAFailureReachesTheFailureHandler(): void
+    {
+        $this->native->fail('acme.weather', 'today', 'Location is off.');
+
+        $error = null;
+        NativeModules::call(
+            'acme.weather',
+            'today',
+            [],
+            function (NativeModuleResult $result): void {},
+            function (NativeModuleException $exception) use (&$error): void {
+                $error = $exception;
+            },
+        );
+
+        $this->native->assertSatisfied();
+        $this->assertInstanceOf(NativeModuleException::class, $error);
+        $this->assertSame('Location is off.', $error->getMessage());
+    }
+
+    public function testAnUnstubbedCallFails(): void
+    {
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('Unexpected native module call acme.weather.today.');
+
+        NativeModules::call('acme.weather', 'today', [], function (NativeModuleResult $result): void {});
+    }
+}
+```
+
+### Never assert inside a callback
+
+Store what the callback receives in a variable declared outside it, then assert
+after `assertSatisfied()`, as above. Do not put assertions in a module callback
+or in a `then()` callback:
+
+- the runtime calls a module callback inside a `try`, and reports anything it
+  throws to `App::onError()` instead of rethrowing it. A failed PHPUnit
+  assertion is such an exception, so it never reaches PHPUnit;
+- the core `Promise::then()` turns a `Throwable` from its callback into a
+  rejection of the next promise, which nobody observes in a test;
+- PAM's PHP runs with `zend.assertions=-1`, so `assert()` calls are skipped as
+  well.
+
+In all three cases the test passes whatever the code did. If a callback might
+not run at all, the variable stays `null` and the assertion after it fails, as
+it should.
+
+## Troubleshooting
+
+**`Unexpected native module call {module}.{method}.`** The code called a method
+with no queued answer, or called it more times than you stubbed. Queue one
+answer per expected call, and check the module name the plugin uses (for
+example `subscriptions` for pam-native-subscriptions).
+
+**`Fake transport is not satisfied: N unused response(s), M pending
+completion(s).`** An answer was never consumed, so the code skipped a call you
+expected, or a `Deferred` call was never completed with `flushOne()` or
+`flush()`.
+
+**`Expected {module}.{method} N time(s), observed M.`** From `assertCalled()`:
+the method ran a different number of times. Pass the expected count as
+`$times`.
+
+**The callback never ran.** The answer is `Deferred` and was not flushed, or the
+callback threw before it stored its result (the runtime reports that to
+`App::onError()`). The plugin's own code can also throw there, for example when
+it decodes a failure answer as values.
+
+**A call reaches the device bridge or does nothing in a test.** The API uses
+the core's typed channel (see Platform setup), not a module. Wrap it in your own
+class and replace that class in tests.
+
+**`Pixel buffer dimensions do not match RGBA data.`**, **`Pixel channels must be
+between 0 and 255.`**, **`Golden and actual images must have identical
+dimensions.`** and **`Visual tolerances must be between zero and one.`** come
+from the visual helpers and say what is wrong with the input.
+
+The [README](https://github.com/push-in/pam-native-testing) and the
+[changelog](https://github.com/push-in/pam-native-testing/blob/main/CHANGELOG.md)
+cover the release history.

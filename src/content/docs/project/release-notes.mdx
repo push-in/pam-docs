@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.43, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.45, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.43**, published on 2026-12-23. The complete, line-by-line
+release is **PAM 2.2.45**, published on 2026-12-30. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,32 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.45
+
+Released 2026-12-30. A security release: upgrade every installation. There is
+no 2.2.44 release: that tag's build stopped on the libcurl pin, and 2.2.45 is
+the first release with its changes.
+
+- **Security:** the x86_64 engine's libcurl is built from Ubuntu's
+  `7.81.0-1ubuntu1.33` source package, which completes the fix for
+  CVE-2026-8932.
+- **Security:** `pam <script>` and `pam start` preload a Composer autoload, and
+  the CLI finds a project, only in directories that nobody but the user (or
+  root) could have written. List other directories in the new
+  `PAM_TRUSTED_DIRS` environment variable.
+- **Security:** the time limit, `mt_srand()` seed, default stream context,
+  stream wrappers, environment, working directory and handlers a request
+  changes go back to the worker's values when it ends. Other `ini_set()`
+  settings stay in the worker, as in FrankenPHP, RoadRunner and Octane.
+- `register_shutdown_function()` in a request runs when that request ends.
+- `Pam\WS\RedisStreamsAdapter` works without the phpredis extension, and the
+  request after a multipart upload on a keep-alive connection no longer waits
+  10 s.
+- The Android, iOS and tvOS runtimes drop lexbor's legacy encodings (runtime
+  revision `8.5.14-r3`).
+
+Read the [PAM 2.2.45 release record](/project/release-2-2-45/).
 
 ## PAM 2.2.43
 

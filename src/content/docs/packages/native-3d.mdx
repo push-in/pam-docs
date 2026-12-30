@@ -1,22 +1,233 @@
 ---
 title: PAM Native 3D
-description: Render GLB and USDZ scenes through Filament and RealityKit from PHP 8.5.
+description: A native 3D view for PAM Native that shows a GLB model through Google Filament on Android and a USDZ model through RealityKit on iOS, with transforms, animation, touch controls and load events.
 ---
 
-PAM Native 3D renders GLB and USDZ scenes through Filament and RealityKit from PHP 8.5.
+`pushinbr/pam-native-3d` adds one native view, `three-d.scene`, that shows a single
+3D model. On Android it loads a GLB file with Google Filament (`gltfio`). On iOS it
+loads a USDZ file with RealityKit. PHP describes the model, its transform, the
+touch controls and the background. The render loop and touch handling stay in
+native code, and PHP only receives events back.
 
-## Start here
+This page describes pam-native-3d 0.1.1. The plugin has no native module, so it
+makes no bridge calls apart from rendering the view.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer:
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
+pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-3d
 pam doctor --fix
 ```
 
-Declare sandboxed Android GLB and iOS USDZ assets, transforms, animation,
-background and orbit controls. Android renders with Google Filament; iOS uses
-RealityKit. Validate asset budgets, memory pressure, thermal behavior and
-fallback UX on representative physical devices.
+The plugin manifest accepts PAM Native 0.8.0 up to, but not including, 2.0.0, and
+the package needs PHP 8.5. Rebuild the app after installing it: the view exists
+only in a binary built with the plugin.
 
+## Platform setup
+
+The plugin declares no Android permission, no iOS usage description, no
+entitlement and no `pam-native.json` option. Building it adds:
+
+| Platform | Minimum | Added to the build |
+| --- | --- | --- |
+| Android | API 26 (`minSdk 26`) | `com.google.android.filament:filament-android`, `filament-utils-android` and `gltfio-android`, all 1.75.0 |
+| iOS | 15.0 | The RealityKit, Metal and QuartzCore frameworks |
+
+### Where the model files live
+
+Each platform reads its own format from a different folder, so a scene needs
+both files:
+
+- Android reads `androidGlb` relative to the app's `filesDir`.
+- iOS reads `iosUsdz` relative to the app's Application Support folder.
+
+The PAM file sandbox, the folder [`Files`](/native/files-and-media/) writes to,
+is `pam-files/` inside both of those folders. So a model you copy or download
+with `Files` to `models/robot.glb` is `pam-files/models/robot.glb` for the 3D
+view on both platforms. The native view resolves the path, and if the result
+leaves the root folder or is not an existing file, it reports an `Error` event
+instead of loading.
+
+## Quick start
+
+Copy the two model files you ship with the project into the file sandbox once,
+for example at startup:
+
+```php
+use Pam\Native\FileReference;
+use Pam\Native\System\Files;
+
+Files::copyAsset('models/robot.glb', 'models/robot.glb', function (FileReference $file): void {});
+Files::copyAsset('models/robot.usdz', 'models/robot.usdz', function (FileReference $file): void {});
+```
+
+Then render the scene and listen to what the native view reports:
+
+```php
+use Pam\Native\ThreeD\Scene3D;
+use Pam\Native\ThreeD\SceneAsset;
+use Pam\Native\ThreeD\SceneControlMode;
+use Pam\Native\ThreeD\SceneEventKind;
+
+$asset = new SceneAsset(
+    androidGlb: 'pam-files/models/robot.glb',
+    iosUsdz: 'pam-files/models/robot.usdz',
+    scale: 0.5,
+    animation: 0,
+);
+
+return Scene3D::make($asset, SceneControlMode::Orbit, background: '#10131a')
+    ->onEvent(function (SceneEventKind $kind, string $message): void {
+        if ($kind === SceneEventKind::Error) {
+            error_log('3D scene: '.$message);
+        }
+    });
+```
+
+To show another model, pass a new `SceneAsset` **and** a higher `revision`. Both
+native views reload the model only when the revision changes.
+
+## API
+
+### `Scene3D::make()`
+
+```php nolint
+Scene3D::make(
+    SceneAsset $asset,
+    SceneControlMode $controls = SceneControlMode::Orbit,
+    string $background = '#10131aff',
+    int $revision = 1,
+): Scene3D
+```
+
+| Argument | Default | Notes |
+| --- | --- | --- |
+| `$asset` | | The model and its transform, below |
+| `$controls` | `Orbit` | `Orbit` (2) or `None` (1) |
+| `$background` | `'#10131aff'` | Clear color. A value that does not parse gives black |
+| `$revision` | `1` | Negative values become `0`. The model reloads when it changes |
+
+`onEvent(Closure(SceneEventKind $kind, string $message): void)` returns a copy of
+the scene with the handler. `Scene3D` is a `Renderable`, so you can return it from
+a screen or place it among other elements.
+
+The two platforms do not read the background the same way. iOS reads `#RRGGBB`
+or `#RRGGBBAA`. Android passes the string to `Color.parseColor`, which reads an
+eight-digit value as `#AARRGGBB`. The default `#10131aff` is therefore a
+near-black on iOS and a mostly transparent blue on Android. Use six digits
+(`#10131a`), which both read the same way.
+
+### `SceneAsset`
+
+| Property | Default | Rule (checked in PHP) |
+| --- | --- | --- |
+| `androidGlb` | | Required. Relative path, at most 1,024 bytes, no NUL, not starting with `/`, no `://`, no `..` segment |
+| `iosUsdz` | | Same rule |
+| `scale` | `1` | Greater than 0 and at most 10,000 |
+| `x`, `y`, `z` | `0` | Translation, finite |
+| `animation` | `0` | Index of the model's animation, at least 0 |
+| `loopAnimation` | `true` | Sent to the device, but neither native view reads it in 0.1.1. Animations always loop |
+
+A value that breaks a rule throws `InvalidArgumentException` when you construct
+the `SceneAsset`, before anything reaches the device.
+
+### Controls
+
+| Mode | Android | iOS |
+| --- | --- | --- |
+| `Orbit` | Touches drive Filament's `ModelViewer` camera | RealityKit rotation, scale and translation gestures on the model |
+| `None` | The view ignores touches | No gestures are installed |
+
+Android applies a new control mode on every update. iOS applies it only when the
+model loads, so on iOS change the revision together with the mode.
+
+### Events
+
+| `SceneEventKind` | Android | iOS |
+| --- | --- | --- |
+| `Ready` (1) | When the view is created | When the view is created |
+| `AssetLoaded` (2) | After the GLB loads | After the USDZ loads |
+| `Selected` (3) | On every finger lift with `Orbit` | Never sent |
+| `Error` (4) | Load failure, with the message | Load failure, with the message |
+
+## Testing
+
+The plugin calls no native module, so a unit test needs no fake transport. It
+renders the element and calls the view's native event handler with a payload
+like the one the device sends. `Pam\Native\Internal\Wire::map()` builds that payload. It is the core's internal encoder, marked deprecated for apps and kept until the next minor release of PAM Native; the core has no public encoder for a simulated view event yet, so expect to update this line then.
+
+```php title="tests/ThreeDSceneTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\EventKind;
+use Pam\Native\Internal\Wire;
+use Pam\Native\ThreeD\Scene3D;
+use Pam\Native\ThreeD\SceneAsset;
+use Pam\Native\ThreeD\SceneEventKind;
+use Pam\Native\UI\CustomView;
+use PHPUnit\Framework\TestCase;
+
+final class ThreeDSceneTest extends TestCase
+{
+    public function testTheSceneReportsTheLoadedModel(): void
+    {
+        $received = [];
+        $element = Scene3D::make(new SceneAsset('pam-files/models/robot.glb', 'pam-files/models/robot.usdz'))
+            ->onEvent(function (SceneEventKind $kind, string $message) use (&$received): void {
+                $received[] = [$kind, $message];
+            })
+            ->toElement();
+
+        $this->assertInstanceOf(CustomView::class, $element);
+        $element->events()[EventKind::Native->value](Wire::map(['event' => 2, 'message' => '']));
+
+        $this->assertSame([[SceneEventKind::AssetLoaded, '']], $received);
+    }
+
+    public function testAnEscapingPathIsRefused(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        new SceneAsset('../robot.glb', 'robot.usdz');
+    }
+}
+```
+
+Run it with `pam vendor/bin/phpunit tests/ThreeDSceneTest.php`. A payload without a
+known `event` value arrives as `SceneEventKind::Error`.
+
+## Troubleshooting
+
+**`InvalidArgumentException: 3D assets must use relative sandbox paths.`** The
+path is empty, absolute, a URL, longer than 1,024 bytes or contains `..`. Pass a
+path relative to the folders listed in "Where the model files live".
+
+**`3D transforms must be finite.` or `3D scale or animation index is invalid.`**
+A transform is `INF` or `NAN`, `scale` is 0 or less or above 10,000, or
+`animation` is negative.
+
+**`Error` event `3D asset is outside the sandbox or missing` (Android) or `The
+RealityKit USDZ asset is missing or invalid.` (iOS).** The file does not exist at
+that path on the device. Check that `Files::copyAsset` or your download finished
+before the scene rendered, and that the path starts with `pam-files/` when the
+file is in the PAM file sandbox. Other load failures report Filament's or
+RealityKit's own message.
+
+**The model does not change.** The revision did not change. Both platforms
+ignore a new asset with the same revision.
+
+**The background differs between Android and iOS.** Use a six-digit color, as
+described under `Scene3D::make()`.
+
+**No `Selected` event on iOS, or with `None`.** The iOS view never sends it in
+0.1.1. On Android it fires on every finger lift with `Orbit`, so it is a tap
+signal, not a hit test on the model. With `None` the Android view declines the
+touch, so it gets no finger lift to report.
