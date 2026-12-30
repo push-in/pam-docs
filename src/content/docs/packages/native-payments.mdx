@@ -1,10 +1,21 @@
 ---
 title: PAM Native Payments
-description: Present Stripe PaymentSheet with native wallets and SCA/3DS while keeping secret keys, PaymentIntent creation, and fulfillment server-side.
+description: Present Stripe PaymentSheet from PHP for a PaymentIntent or SetupIntent your server created, and receive a completed, cancelled or failed result. Fulfillment stays on the server.
 ---
 
+`pushinbr/pam-native-payments` shows Stripe's PaymentSheet over the current
+screen and tells PHP how it ended. Card data never passes through PHP: the
+sheet is Stripe's own UI (stripe-android on Android, `StripePaymentSheet` on
+iOS), and the app only holds a publishable key and the client secret of an
+intent your server created.
+
+This page describes pam-native-payments 0.2.2.
+
+## Installation
+
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+create a Native application, and add the plugin through PAM Composer (PAM Native
+0.8 or later, below 2.0):
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
@@ -12,22 +23,203 @@ pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-payments
-pam doctor
-pam native dev
 ```
+
+Rebuild the app after installing: the sheet is a native view, so an app binary
+built before the plugin cannot show it.
+
+## Platform setup
+
+| Platform | Minimum | What the plugin adds |
+| --- | --- | --- |
+| Android | API 26 (`minSdk` 26) | `com.stripe:stripe-android` 23.13.1 and `androidx.graphics:graphics-path` 1.1.0 |
+| iOS | 15.0 | Swift package `stripe-ios`, exactly 26.0.0, product `StripePaymentSheet` |
+
+The plugin declares no Android permission, no `pam-native.json` option, no
+Info.plist key and no entitlement of its own. On Android, the Stripe libraries
+merge their own manifest entries into the app: `NFC` and `VIBRATE` from
+`paymentsheet` and `ACCESS_NETWORK_STATE` from `stripe-core`, plus Stripe's
+`PaymentSheetActivity`.
+
+The app's `android.minSdk` must be 26 or higher, which is the default of
+`pam init`. With a lower value the build stops with `plugin
+pushinbr/pam-native-payments requires Android minSdk 26, but the app uses ...`.
+
+The plugin configures only the merchant display name, and on iOS the return
+URL. It sets no Apple Pay merchant identifier and no Google Pay configuration,
+so this version does not enable wallets in the sheet.
+
+On your Stripe account you need a publishable key (`pk_test_...` or
+`pk_live_...`) and a server that creates PaymentIntents or SetupIntents and
+receives webhooks. If you pass a return URL, declare its scheme in
+`ios.urlSchemes` in `pam-native.json` so that iOS can open the app with it.
+
+## Quick start
+
+Your server creates the intent and sends the app its `client_secret`. The app
+renders the sheet with it:
 
 ```php
-return PaymentSheet::make($publishableKey, $paymentIntentClientSecret, 'Acme')
+use Pam\Native\Payments\PaymentResult;
+use Pam\Native\Payments\PaymentSheet;
+
+$publishableKey = 'pk_test_51Example';                 // from your server or config
+$clientSecret = 'pi_3Example_secret_Example';          // PaymentIntent.client_secret from your server
+
+return PaymentSheet::make($publishableKey, $clientSecret, 'Acme')
     ->returnUrl('acme://stripe-redirect')
-    ->onResult(fn (PaymentResult $result, string $message) => $this->handle($result));
+    ->onResult(function (PaymentResult $result, string $message): void {
+        match ($result) {
+            PaymentResult::Completed => null, // show "processing", then poll your server
+            PaymentResult::Cancelled => null, // the person closed the sheet: stay on checkout
+            PaymentResult::Failed => null,    // $message holds Stripe's error text
+        };
+    });
 ```
 
-`PaymentSheet` configures Stripe's native UI; `PaymentResult` distinguishes
-completed, cancelled, and failed. The PHP API rejects Stripe secret keys.
+The sheet opens as soon as the element is rendered. Each `make()` call is a new
+presentation: it carries a random request ID, and the native view presents the
+sheet again whenever that ID changes. Create the `PaymentSheet` once per checkout
+(when the person taps "Pay"), keep that instance while it is on screen, and stop
+rendering it after `onResult` runs. Calling `make()` inside a render that runs
+again would open the sheet again.
 
-Create PaymentIntents and short-lived client secrets on the server. Configure
-wallet merchant identities and return URLs. Never grant/fulfill an order from
-the client callback: verify Stripe webhooks server-side and derive durable
-entitlement there.
+### What the client may and may not decide
 
-`PaymentsPluginProvider` registers the platform payment sheet.
+`PaymentResult::Completed` only means that Stripe's sheet reported success on
+the device. The plugin has no server part and does not check the payment. Mark
+an order as paid, ship goods or grant access only from your server, after it
+receives and verifies Stripe's webhook for that intent (for example
+`payment_intent.succeeded`) or reads the intent's status from Stripe. A
+modified app can call `onResult` with `Completed` without paying.
+
+Keep the Stripe secret key on the server. `make()` refuses any key that does
+not start with `pk_`, so a secret (`sk_`) or restricted (`rk_`) key cannot be
+embedded by mistake.
+
+## API
+
+### `PaymentSheet::make()`
+
+```php nolint
+PaymentSheet::make(string $publishableKey, string $paymentIntentClientSecret, string $merchant): PaymentSheet
+```
+
+| Argument | Rule |
+| --- | --- |
+| `$publishableKey` | 10 to 512 bytes, no NUL byte, starts with `pk_` |
+| `$paymentIntentClientSecret` | 10 to 512 bytes, matches `pi_..._secret_...` (PaymentIntent) or `seti_..._secret_...` (SetupIntent). A `seti_` secret presents the sheet in setup mode, which saves a payment method without charging |
+| `$merchant` | The name shown in the sheet: 1 to 128 bytes |
+
+A value that breaks a rule throws `InvalidArgumentException` (see
+Troubleshooting).
+
+### Methods
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `returnUrl(string $url)` | none | A `scheme://...` URL of at most 2048 bytes, for payment methods that leave the app. Used on iOS only; the Android side does not read it |
+| `onResult(Closure $handler)` | none | `function (PaymentResult $result, string $message): void`. Without a handler the sheet still opens, but nothing reports the outcome |
+| `toElement()` | | The `payments.sheet` native view. Rendering returns it for you |
+
+`returnUrl()` and `onResult()` return a copy; the original instance is unchanged.
+
+### `PaymentResult`
+
+| Case | Value | `$message` |
+| --- | --- | --- |
+| `Completed` | 1 | empty |
+| `Cancelled` | 2 | empty |
+| `Failed` | 3 | Stripe's error text, or the plugin's own error, cut to 1024 characters |
+
+An event without a known result is reported as `Failed`.
+
+## Testing
+
+The plugin has no native module, so a unit test calls the view's event handler
+with the payload the native side sends (`result` and `message`).
+`pushinbr/pam-native-testing` still belongs in the test: with
+`NativeTestHarness::install()` any native module call your checkout code makes
+fails unless the test stubs it. Install it with
+`pam composer require --dev pushinbr/pam-native-testing`.
+
+```php title="tests/PaymentsPageTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\EventKind;
+use Pam\Native\Internal\Wire;
+use Pam\Native\UI\ViewEvent;
+use Pam\Native\Payments\PaymentResult;
+use Pam\Native\Payments\PaymentSheet;
+use Pam\Native\PropKey;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class PaymentsPageTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testACompletedSheetReachesTheHandler(): void
+    {
+        $transport = NativeTestHarness::install();
+        $outcome = null;
+        $element = PaymentSheet::make('pk_test_51Example', 'pi_3Example_secret_Example', 'Acme')
+            ->onResult(function (PaymentResult $result, string $message) use (&$outcome): void {
+                $outcome = [$result, $message];
+            })
+            ->toElement();
+
+        // The properties the native view receives.
+        $properties = ViewEvent::fromPayload($element->properties()[PropKey::HostProperties->value]->bytes)->values();
+        // What the native view emits when Stripe reports success.
+        $element->events()[EventKind::Native->value](Wire::map(['result' => 1, 'message' => '']));
+
+        $transport->assertSatisfied();
+        $this->assertSame('pi_3Example_secret_Example', $properties['clientSecret']);
+        $this->assertSame([PaymentResult::Completed, ''], $outcome);
+    }
+}
+```
+
+Run it with `pam vendor/bin/phpunit tests/PaymentsPageTest.php`. The handler
+stores its arguments in `$outcome` and the test asserts after the event; keep
+assertions out of the handler itself. `ViewEvent::fromPayload()` decodes the
+properties the sheet receives. `Pam\Native\Internal\Wire::map()` builds that payload. It is the core's internal encoder, marked deprecated for apps and kept until the next minor release of PAM Native; the core has no public encoder for a simulated view event yet, so expect to update this line then.
+
+## Troubleshooting
+
+**`Only a Stripe publishable key may be embedded in the app.`** The first
+argument does not start with `pk_`. Use the publishable key from the Stripe
+dashboard, never the secret or a restricted key.
+
+**`Expected a PaymentIntent or SetupIntent client secret.`** The second
+argument is not a `client_secret`. Pass the intent's `client_secret` field, not
+its ID (`pi_...` alone) and not an ephemeral key.
+
+**`Invalid Stripe client credential.`** The key or the secret is shorter than
+10 bytes, longer than 512, or contains a NUL byte.
+
+**`Invalid merchant display name.`** The merchant name is empty or longer than
+128 bytes. **`Return URL must use an application URL scheme.`** The URL has no
+`scheme://` prefix or is longer than 2048 bytes.
+
+**`Failed` with `PaymentSheet requires an Activity context.`** (Android) or
+**`PaymentSheet requires a presenting view controller.`** (iOS). The native view
+found no activity or view controller to present the sheet from. Render the sheet
+inside a screen that is on display.
+
+**The sheet opens twice, or again after it closed.** A new `PaymentSheet` was
+created during a later render. See the note under Quick start.
+
+**`Completed` on the device, but no paid order.** Expected when the webhook has
+not arrived or failed verification on your server. The device result is not
+proof of payment.
+
+The [README](https://github.com/push-in/pam-native-payments) and the
+[changelog](https://github.com/push-in/pam-native-payments/blob/main/CHANGELOG.md)
+cover the release history.

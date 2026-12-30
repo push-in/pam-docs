@@ -1,22 +1,221 @@
 ---
 title: PAM Native GPU
-description: Programmable OpenGL ES 3 and Metal fragment rendering without a JavaScript bridge.
+description: A native GPU surface for PAM Native that runs your fragment shader, GLSL ES 3.00 on Android and Metal on iOS, with typed scalar uniforms, built-in resolution and time, and compile errors reported back to PHP.
 ---
 
-PAM Native GPU provides programmable OpenGL ES 3 and Metal fragment rendering without a JavaScript bridge.
+`pushinbr/pam-native-gpu` adds one native view, `gpu.surface`, that draws a
+full-view quad with a fragment shader you write. On Android the view is a
+`GLSurfaceView` with an OpenGL ES 3.0 context. On iOS it is an `MTKView` drawing
+with Metal. Write the shader once per platform, in GLSL ES 3.00 and in the Metal
+Shading Language. PHP sends both sources and a set of named float values
+(uniforms). The frame loop runs in native code and never calls PHP.
 
-## Start here
+This page describes pam-native-gpu 0.1.2. The plugin has no native module, so it
+makes no bridge calls apart from rendering the view.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer:
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
+pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-gpu
 pam doctor --fix
 ```
 
-Provide bounded GLSL and Metal fragment programs plus typed scalar uniforms.
-The native view supplies resolution and time and supports on-demand or
-continuous rendering. Treat shader input as trusted application code, cap work
-per frame, and profile real GPUs before release.
+The plugin manifest accepts PAM Native 0.8.0 up to, but not including, 2.0.0,
+and requires the core capabilities `runtime.modules.v1` and `wire.binary.v1`.
+The package needs PHP 8.5. Rebuild the app after installing it: the view exists
+only in a binary built with the plugin.
 
+## Platform setup
+
+The plugin declares no Android permission, no iOS usage description, no
+entitlement and no `pam-native.json` option.
+
+| Platform | Minimum | Added to the build |
+| --- | --- | --- |
+| Android | API 26 (`minSdk 26`) | No dependency. The view asks for an OpenGL ES 3.0 context |
+| iOS | 15.0 | The Metal, MetalKit and QuartzCore frameworks |
+
+The Android manifest gets no `<uses-feature android:glEsVersion>` entry, so
+stores do not filter out devices without OpenGL ES 3.0. Add the entry yourself if
+you need that filter.
+
+## Quick start
+
+A wave whose strength comes from PHP:
+
+```php
+use Pam\Native\Gpu\GpuEventKind;
+use Pam\Native\Gpu\GpuProgram;
+use Pam\Native\Gpu\GpuRenderMode;
+use Pam\Native\Gpu\GpuView;
+
+$program = new GpuProgram(
+    glsl: <<<'GLSL'
+        #version 300 es
+        precision highp float;
+        in vec2 v_uv;
+        uniform float u_time;
+        uniform float intensity;
+        out vec4 outColor;
+        void main() {
+            float wave = 0.5 + 0.5 * sin(u_time + v_uv.x * 6.2831);
+            outColor = vec4(v_uv, wave * intensity, 1.0);
+        }
+        GLSL,
+    metal: <<<'METAL'
+        fragment float4 pam_fragment(PamVertexOut in [[stage_in]],
+                                     constant PamBuiltins& builtins [[buffer(0)]],
+                                     constant float* values [[buffer(1)]]) {
+            float wave = 0.5 + 0.5 * sin(builtins.time + in.uv.x * 6.2831);
+            return float4(in.uv, wave * values[0], 1.0);
+        }
+        METAL,
+    uniforms: ['intensity' => 0.8],
+);
+
+return GpuView::make($program, GpuRenderMode::Continuous)
+    ->onEvent(function (GpuEventKind $kind, string $message): void {
+        if ($kind === GpuEventKind::Error) {
+            error_log('GPU shader: '.$message);
+        }
+    });
+```
+
+## Shader contract
+
+| | Android (GLSL ES 3.00) | iOS (Metal) |
+| --- | --- | --- |
+| What you write | A complete fragment shader starting with `#version 300 es` | A function named `pam_fragment` |
+| Provided by the plugin | The vertex shader | A prelude placed before your source: `metal_stdlib`, `using namespace metal`, `PamVertexOut`, `PamBuiltins` and the vertex function |
+| Texture coordinate | `in vec2 v_uv`, 0 to 1 | `in.uv` of `PamVertexOut`, 0 to 1 |
+| Surface size in pixels | `uniform vec2 u_resolution` | `builtins.resolution` (`PamBuiltins` at `[[buffer(0)]]`) |
+| Seconds since the last successful build | `uniform float u_time` | `builtins.time` |
+| Your uniforms | `uniform float <name>`, looked up by name | `constant float*` at `[[buffer(1)]]`, in name order |
+| Color output | Your own `out vec4` | The `float4` that `pam_fragment` returns, `bgra8Unorm` |
+
+Every uniform reaches the GPU as a 32-bit float. On Android the view sets it
+with `glUniform1f`, so declare it as `float` even when you pass a PHP integer. On
+iOS the values are packed in the order of their sorted names: with `alpha` and
+`beta`, `values[0]` is `alpha`. iOS binds `[[buffer(1)]]` only when the program
+has at least one uniform.
+
+## API
+
+### `GpuProgram`
+
+```php nolint
+new GpuProgram(string $glsl, string $metal, array $uniforms = [])
+```
+
+| Argument | Rule (checked in PHP) |
+| --- | --- |
+| `$glsl`, `$metal` | 1 to 65,536 bytes each, no NUL byte |
+| `$uniforms` | At most 64 entries. Names match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, values are finite `int` or `float` |
+
+A broken rule throws `InvalidArgumentException`. The uniforms are kept sorted by
+name, so `uniformsJson()` gives the same string for the same values.
+
+### `GpuView::make()`
+
+```php nolint
+GpuView::make(GpuProgram $program, GpuRenderMode $mode = GpuRenderMode::Continuous, int $revision = 1): GpuView
+```
+
+| Mode | Android | iOS |
+| --- | --- | --- |
+| `Continuous` (1) | `RENDERMODE_CONTINUOUSLY` | The view runs at the screen's maximum frame rate (`preferredFramesPerSecond`) |
+| `OnDemand` (2) | `RENDERMODE_WHEN_DIRTY`, with a draw after each new revision | Paused, with a draw after each new revision |
+
+The render mode applies on every update. The sources and uniforms are read only
+when `$revision` changes (negative values become `0`), and each new revision
+compiles the program again. Animate with `u_time` and keep PHP-driven uniform
+changes rare.
+
+`onEvent(Closure(GpuEventKind $kind, string $message): void)` returns a copy of
+the view with the handler:
+
+| `GpuEventKind` | When |
+| --- | --- |
+| `Ready` (1) | The program compiled and linked (Android) or the pipeline was created (iOS) |
+| `Error` (3) | Compiling or linking failed. `$message` holds the driver's log (Android) or the Metal compiler's error (iOS), cut at 4,096 characters |
+| `Frame` (2) | Declared, but neither native view sends it in 0.1.2 |
+
+## Testing
+
+The plugin calls no native module, so a unit test needs no fake transport. It
+renders the element and calls the view's native event handler with a payload
+like the one the device sends. `Pam\Native\Internal\Wire::map()` builds that payload. It is the core's internal encoder, marked deprecated for apps and kept until the next minor release of PAM Native; the core has no public encoder for a simulated view event yet, so expect to update this line then.
+
+```php title="tests/GpuViewTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\EventKind;
+use Pam\Native\Gpu\GpuEventKind;
+use Pam\Native\Gpu\GpuProgram;
+use Pam\Native\Gpu\GpuView;
+use Pam\Native\Internal\Wire;
+use Pam\Native\UI\CustomView;
+use PHPUnit\Framework\TestCase;
+
+final class GpuViewTest extends TestCase
+{
+    public function testACompileErrorReachesTheHandler(): void
+    {
+        $program = new GpuProgram('#version 300 es', 'fragment float4 pam_fragment() {}', ['zeta' => 1, 'alpha' => 0.5]);
+        $received = [];
+        $element = GpuView::make($program)
+            ->onEvent(function (GpuEventKind $kind, string $message) use (&$received): void {
+                $received[] = [$kind, $message];
+            })
+            ->toElement();
+
+        $this->assertInstanceOf(CustomView::class, $element);
+        $this->assertSame('{"alpha":0.5,"zeta":1}', $program->uniformsJson());
+
+        $element->events()[EventKind::Native->value](Wire::map(['event' => 3, 'message' => "0:1: 'main' : missing"]));
+
+        $this->assertSame([[GpuEventKind::Error, "0:1: 'main' : missing"]], $received);
+    }
+}
+```
+
+Run it with `pam vendor/bin/phpunit tests/GpuViewTest.php`. The test checks the
+PHP side only. A shader compiles on the device's GPU driver, so test every
+shader on real Android and iOS hardware.
+
+## Troubleshooting
+
+**`InvalidArgumentException`.** `GPU shader sources must contain between 1 and
+65,536 bytes.`, `GPU programs support at most 64 scalar uniforms.` or `GPU
+uniforms require safe names and finite scalar values.`: see the rules under
+`GpuProgram`.
+
+**The Android app stops when the view loads a program without uniforms.** With
+no uniforms, `uniformsJson()` returns `[]`, a JSON array. In 0.1.2 the Android
+view parses that string as a JSON object on the GL thread, outside its error
+handling, so the exception is not caught and no `Error` event is sent. Pass at
+least one uniform, even one the shader does not use.
+
+**`Error` with a link message on Android.** The fragment shader is not GLSL ES
+3.00. The vertex shader the plugin provides is `#version 300 es`, and the two
+must use the same version.
+
+**`Error` with `Metal source must define pam_fragment.` on iOS.** Name the
+fragment function `pam_fragment`. `Metal is unavailable` means the device has no
+Metal GPU.
+
+**A uniform has no effect on Android.** Its name in the shader differs from the
+key in `$uniforms`, the shader optimized it away because it is unused, or it is
+not declared as `float`.
+
+**Nothing changes after a new program.** The revision did not change. Both views
+ignore new sources and uniforms with the same revision.

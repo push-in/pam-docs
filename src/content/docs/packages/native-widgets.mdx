@@ -1,10 +1,21 @@
 ---
 title: PAM Native Widgets
-description: Publish bounded process-safe Android App Widget and WidgetKit timeline state from PHP with stable IDs and deep links.
+description: One home-screen widget per app, an Android App Widget and an iOS WidgetKit extension, that shows a title, a subtitle, a value and a deep link published from PHP.
 ---
 
+`pushinbr/pam-native-widgets` adds one home-screen widget to the app: an Android
+App Widget and an iOS WidgetKit extension. PHP publishes a small snapshot (a
+title, a subtitle, a value and an optional deep link) with `Widgets::update()`.
+The native side stores it and redraws the widget. No PHP runs inside the widget,
+so it shows the last snapshot until the app publishes another one.
+
+This page describes pam-native-widgets 0.2.2.
+
+## Installation
+
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+create a Native application, and add the plugin through PAM Composer (PAM Native
+0.8.0 or later, below 2.0.0):
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
@@ -16,26 +27,211 @@ pam doctor
 pam native dev
 ```
 
+Rebuild the app after installing the plugin. A binary built without it answers
+every call with the failure `Unknown native module widgets`.
+
+## Platform setup
+
+The plugin needs no runtime permission on either platform and adds no
+`pam-native.json` options. The build generates everything below.
+
+| Platform | Minimum | What the build adds |
+| --- | --- | --- |
+| Android | API 26 (`minSdk` 26) | The receiver `dev.pam.widgets.PamWidgetProvider` (not exported) for `APPWIDGET_UPDATE`, the provider info `@xml/pam_widget_info` and the layout `pam_widget` |
+| iOS | 16.0 | The app extension target `PamWidgets`, an App Group entitlement on the app and on the extension, and a privacy manifest for each |
+
+**Android.** The app's `android.minSdk` must be at least 26. The widget is
+`180dp` by `80dp` at minimum, resizable in both directions, and offered on the
+home screen only. `updatePeriodMillis` is `0`, so Android never asks for a
+periodic refresh: the widget changes when PHP calls `update()`, and when Android
+redraws a widget that has just been placed. The receiver declares no label, so
+the widget picker shows the app's name.
+
+**iOS.** The app's `ios.minimumVersion` must be at least `16.0`. With the
+template's `15.0`, the iOS build stops with "plugin pushinbr/pam-native-widgets
+requires iOS 16.0, but the app minimum is 15.0". `pam mobile doctor --fix`
+raises the value in `pam-native.json`.
+
+The build creates the `PamWidgets` extension (extension point
+`com.apple.widgetkit-extension`) with the bundle identifier `<application-id>.widgets`
+and embeds it in the app. `<application-id>` is `ios.bundleIdentifier`, or
+`applicationId` when that is not set. The app and the extension both get the
+App Group `group.<application-id>.pam-native` in
+`com.apple.security.application-groups`. Your Apple developer team must be
+able to provision that group for both bundle identifiers, and both targets use
+automatic signing. The widget offers the `systemSmall` and `systemMedium`
+families, under the name "PAM Native" in the widget gallery.
+
+Each bundle ships a `PrivacyInfo.xcprivacy` that declares the App Group
+`UserDefaults` access with reason `1C8F.1`, so the app's own manifest needs no
+change.
+
+## Quick start
+
+Publish the snapshot after the data it shows changes, for example after a sync:
+
 ```php
+use Pam\Native\Widgets\WidgetContent;
+use Pam\Native\Widgets\Widgets;
+
 (new Widgets())->update(
     'account-summary',
     new WidgetContent(
         title: 'Available balance',
-        subtitle: 'Updated just now',
+        subtitle: 'Updated 14:05',
         value: '$1,284.00',
         deepLink: 'myapp://account',
     ),
-    fn (bool $updated, ?string $error) => null,
+    function (bool $updated, ?string $error): void {
+        if (!$updated) {
+            error_log('Widget not updated: '.$error);
+        }
+    },
 );
 ```
 
-`Widgets` publishes bounded shared state; `WidgetContent` defines title,
-subtitle, value, and route. Autolinking creates WidgetKit extension/shared
-entitlements and Android receiver/resources. iOS uses
-`group.<application-id>.pam-native`.
+Tapping the widget opens `myapp://account` in the app. On Android the link is
+sent to the app's own package only, as an `ACTION_VIEW` intent, so declare the
+scheme in `android.deepLinks` and route it with `Linking` (see
+[Deep links](/native/navigation/#deep-links)). On Android only the title text
+is tappable. On iOS the whole widget opens the link.
 
-Widgets are snapshots, not a background PHP runtime. Prepare display state in
-the app, keep lock-screen-visible values small/non-sensitive, use stable widget
-identifiers, and route rich interaction back through validated named deep links.
+## API
 
-`WidgetsPluginProvider` registers the Android/iOS extension contract.
+### `Widgets::update()`
+
+```php nolint
+public function update(string $identifier, WidgetContent $content, Closure $complete): int
+```
+
+It sends the snapshot to the native module and returns the request ID.
+`$complete(bool $updated, ?string $error)` runs when the native side answers:
+`$error` is `null` on success and the native failure message otherwise.
+
+`$identifier` must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`, otherwise
+`update()` throws `InvalidArgumentException` ("Invalid widget identifier.")
+before anything is sent. In 0.2.2 neither platform reads the identifier: there
+is one widget, every placed instance shows the same snapshot, and each
+`update()` replaces the previous one, whatever identifier it carries.
+
+### `WidgetContent`
+
+| Argument | Default | Limit |
+| --- | --- | --- |
+| `title` | required | at most 128 bytes |
+| `subtitle` | `''` | at most 256 bytes |
+| `value` | `''` | at most 128 bytes |
+| `deepLink` | `''` (no link) | `scheme://...`, at most 2048 bytes |
+
+The limits count bytes, not characters, so multibyte text fits fewer
+characters. A longer text throws `InvalidArgumentException` ("Widget text
+exceeds its safe limit."). A deep link without `://` (such as `myapp:/account`)
+or longer than 2048 bytes throws "Invalid widget deep link.". The payload also
+carries the time of the call in milliseconds; Android stores it, and neither
+widget shows it, so put the time in `subtitle` if people should see it.
+
+### Where the snapshot is stored
+
+| Platform | Storage | Redraw |
+| --- | --- | --- |
+| Android | `SharedPreferences` file `pam.widgets`, private to the app | Every placed widget, right after the write |
+| iOS | `UserDefaults` of the App Group, keys `pam.widget.title`, `.subtitle`, `.value`, `.deepLink` | `WidgetCenter.reloadAllTimelines()`; the timeline has one entry and the policy `.never` |
+
+Neither store is encrypted, and the widget is visible without opening the app.
+Keep balances, names and other personal data out of it unless the person chose
+to show them.
+
+## Testing
+
+`pushinbr/pam-native-testing` answers the `widgets` module from PHP, so a unit
+test can check what the app publishes without a device:
+
+```php title="tests/WidgetsTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\UI\ViewEvent;
+use Pam\Native\Modules\NativeModules;
+use Pam\Native\Testing\FakeNativeModuleTransport;
+use Pam\Native\Widgets\WidgetContent;
+use Pam\Native\Widgets\Widgets;
+use PHPUnit\Framework\TestCase;
+
+final class WidgetsTest extends TestCase
+{
+    public function testTheSnapshotReachesTheWidget(): void
+    {
+        $transport = new FakeNativeModuleTransport();
+        NativeModules::useTransport($transport);
+        $transport->succeed('widgets', 'update');
+
+        $outcome = null;
+        (new Widgets())->update(
+            'account-summary',
+            new WidgetContent('Available balance', 'Updated 14:05', '$1,284.00', 'myapp://account'),
+            function (bool $updated, ?string $error) use (&$outcome): void {
+                $outcome = [$updated, $error];
+            },
+        );
+
+        $transport->assertSatisfied();
+        $this->assertSame([true, null], $outcome);
+        $sent = ViewEvent::fromPayload($transport->lastCall()->payload)->values();
+        $this->assertSame('$1,284.00', $sent['value']);
+        $this->assertSame('myapp://account', $sent['deepLink']);
+    }
+
+    public function testANativeFailureReachesTheCallback(): void
+    {
+        $transport = new FakeNativeModuleTransport();
+        NativeModules::useTransport($transport);
+        $transport->fail('widgets', 'update', 'Unknown native module widgets');
+
+        $outcome = null;
+        (new Widgets())->update('account-summary', new WidgetContent('Balance'), function (bool $updated, ?string $error) use (&$outcome): void {
+            $outcome = [$updated, $error];
+        });
+
+        $transport->assertSatisfied();
+        $this->assertSame([false, 'Unknown native module widgets'], $outcome);
+    }
+}
+```
+
+Assert after the call, not inside the callback, so that a failed assertion
+reaches PHPUnit. With the fake transport the callback has run by the time
+`update()` returns. `ViewEvent::fromPayload()` reads the payload the module
+received:
+`identifier`, `title`, `subtitle`, `value`, `deepLink` and `updatedAtMillis`.
+The widget's own rendering needs a device or a simulator.
+
+## Troubleshooting
+
+**`Unknown native module widgets`.** The app binary was built before the plugin
+was installed. Rebuild it.
+
+**The iOS build stops with "requires iOS 16.0".** Raise `ios.minimumVersion` to
+`16.0` or run `pam mobile doctor --fix`.
+
+**The iOS widget stays empty, or shows only the placeholder "PAM Native".** The
+app and the extension do not share the App Group: check that signing gave both
+bundle identifiers `group.<application-id>.pam-native`. When the app cannot open
+the group, `update()` fails with the message `group`. The extension finds the
+group by removing `.widgets` from its own bundle identifier, so an application
+ID that itself contains `.widgets` (such as `com.example.widgets.app`) breaks
+that lookup in 0.2.2.
+
+**Two widgets show the same content.** Expected in 0.2.2: the identifier is not
+used, see [`Widgets::update()`](#widgetsupdate).
+
+**Tapping the Android widget does nothing.** Only the title is tappable, the
+snapshot needs a non-empty `deepLink`, and the scheme must be declared in
+`android.deepLinks`.
+
+**`InvalidArgumentException` from `WidgetContent`.** A text is over its byte
+limit, or the deep link has no `://`.
+
+The [README](https://github.com/push-in/pam-native-widgets) and the
+[changelog](https://github.com/push-in/pam-native-widgets/blob/main/CHANGELOG.md)
+list the platform notes of each release.

@@ -1,10 +1,25 @@
 ---
 title: PAM Native Subscriptions
-description: Load, purchase, restore, verify, and acknowledge StoreKit 2 and Google Play Billing subscriptions without trusting client entitlement.
+description: Load, purchase, restore and acknowledge auto-renewable subscriptions from PHP with StoreKit 2 on iOS and Google Play Billing 9.1 on Android. Your server verifies every transaction.
 ---
 
+`pushinbr/pam-native-subscriptions` runs the store's own subscription flow from
+PHP: StoreKit 2 on iOS and the Google Play Billing Library on Android. It loads
+products, opens the purchase sheet, lists the subscriptions the store reports
+for the signed-in account, and acknowledges (Android) or finishes (iOS) a
+transaction once your server has accepted it.
+
+The plugin verifies nothing on the device and keeps no entitlement. Each
+transaction carries the store's verification material, which your server checks
+with Apple or Google before it grants access.
+
+This page describes pam-native-subscriptions 0.2.1.
+
+## Installation
+
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+create a Native application, and add the plugin through PAM Composer (PAM Native
+0.8 or later, below 2.0):
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
@@ -12,29 +27,225 @@ pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-subscriptions
-pam doctor
-pam native dev
 ```
 
+Rebuild the app after installing. The native module is named `subscriptions`.
+
+## Platform setup
+
+| Platform | Minimum | What the plugin adds |
+| --- | --- | --- |
+| Android | API 26 (`minSdk` 26) | `com.android.billingclient:billing` 9.1.0 |
+| iOS | 15.0 | The `StoreKit` framework |
+
+The plugin declares no permission, no `pam-native.json` option, no Info.plist
+key and no entitlement of its own. On Android, the Billing Library's own manifest
+adds the `com.android.vending.BILLING` permission and a `<queries>` entry for the
+Play billing service when the app is built. The app's `android.minSdk` must be 26
+or higher (the `pam init` default).
+
+Store setup is yours:
+
+- **Google Play**: create the subscriptions, their base plans and offers in Play
+  Console. The plugin queries product type `SUBS` only, and the Billing client
+  is built with pending purchases enabled for one-time products.
+- **App Store**: create the auto-renewable subscriptions in App Store Connect.
+  On iOS, `products()` returns whatever `Product.products(for:)` finds for the
+  IDs, without filtering by type.
+
+Product IDs must match `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`, and one call takes
+1 to 100 IDs.
+
+## Quick start
+
+Load the product, buy it, send the transaction to your server and acknowledge it
+after the server accepted it:
+
 ```php
-$subscriptions = new Subscriptions();
-$subscriptions->products(['pro.monthly'], function (array $products) use ($subscriptions): void {
-    if (($product = $products[0] ?? null) === null) return;
-    $subscriptions->purchase(
-        $product->identifier,
-        fn ($transaction) => sendToBackend($transaction->verification),
-        $product->offerToken,
-    );
+use Pam\Native\Subscriptions\SubscriptionProduct;
+use Pam\Native\Subscriptions\SubscriptionPurchaseState;
+use Pam\Native\Subscriptions\SubscriptionTransaction;
+use Pam\Native\Subscriptions\Subscriptions;
+
+// Your HTTP call: POST the transaction to your server, which verifies it with
+// Apple or Google and answers whether the subscription is active.
+$verifyOnServer = static fn (SubscriptionTransaction $transaction): bool => true;
+
+$store = new Subscriptions();
+$store->products(['pro.monthly'], function (array $products) use ($store, $verifyOnServer): void {
+    $product = $products[0] ?? null;
+    if (!$product instanceof SubscriptionProduct) {
+        return; // Unknown ID, or the store could not be reached.
+    }
+    $store->purchase($product->identifier, function (SubscriptionTransaction $transaction) use ($store, $verifyOnServer): void {
+        if ($transaction->state !== SubscriptionPurchaseState::Purchased) {
+            return; // Pending or Cancelled: grant nothing yet.
+        }
+        if ($verifyOnServer($transaction)) {
+            $store->acknowledge($transaction, static function (bool $acknowledged): void {});
+        }
+    }, $product->offerToken);
 });
 ```
 
-`Subscriptions` loads products, purchases, restores, and acknowledges;
-`SubscriptionProduct` normalizes price/offers; `SubscriptionTransaction`
-carries JWS/Play verification material; `SubscriptionPurchaseState` separates
-completed, pending, cancelled, and failed.
+### What the client may and may not decide
 
-Verify every transaction through App Store Server or Google Play Developer API,
-persist entitlement server-side, then acknowledge Play. Never grant durable
-entitlement from a device callback. Reconcile after sign-in and account restore.
+`Purchased` means the store reported a purchase to this device. It is not proof:
+a modified app can build any `SubscriptionTransaction`. Send
+`$transaction->verification` to your server and grant access only from the
+server's answer:
 
-`SubscriptionsPluginProvider` registers the store module automatically.
+- on **iOS**, `verification` is the JWS of the StoreKit transaction (`jwsRepresentation`).
+  The plugin only reports transactions that StoreKit marked as verified, but
+  your server must still check the signature, or ask the App Store Server API;
+- on **Android**, `verification` is the Play purchase token. Your server looks
+  it up with the Google Play Developer API before it grants access.
+
+Keep the subscription state on your server, keyed by your user, and read it
+from there after sign-in. Call `acknowledge()` only after the server accepted
+the transaction: on Android it acknowledges the purchase token with Play, and on
+iOS it finishes the matching unfinished StoreKit transaction.
+
+## API
+
+All methods are on `Subscriptions` (constructed with `new Subscriptions()`),
+take a callback and return the native request ID. Callbacks run later, when the
+store answers.
+
+| Method | Callback receives | Notes |
+| --- | --- | --- |
+| `products(array $ids, Closure $complete)` | `list<SubscriptionProduct>` | An empty list also when the store call failed |
+| `purchase(string $productId, Closure $complete, string $offerToken = '')` | `SubscriptionTransaction` | Android: the offer whose token matches, or the product's first offer when the token is empty. iOS ignores the token |
+| `restore(Closure $complete)` | `list<SubscriptionTransaction>` | Android: `queryPurchasesAsync` for `SUBS`. iOS: `AppStore.sync()`, then the verified `Transaction.currentEntitlements`. An empty list also on failure |
+| `acknowledge(SubscriptionTransaction $transaction, Closure $complete)` | `bool` | Throws `InvalidArgumentException` when `verification` or `transactionIdentifier` is empty |
+
+### `SubscriptionProduct`
+
+| Property | Android | iOS |
+| --- | --- | --- |
+| `identifier` | product ID | product ID |
+| `title`, `description` | from Play | `displayName`, `description` |
+| `price` | formatted price of the offer's last pricing phase | `displayPrice` |
+| `offerToken` | the offer's token. One entry per offer, so a product with a base plan and an offer appears twice | always `''` |
+
+### `SubscriptionTransaction`
+
+| Property | Android | iOS |
+| --- | --- | --- |
+| `productIdentifier` | first product of the purchase | `productID` |
+| `transactionIdentifier` | `orderId` (can be empty) | the transaction `id` |
+| `verification` | purchase token | JWS |
+| `state` | `SubscriptionPurchaseState` | `SubscriptionPurchaseState` |
+| `message` | always `null` in 0.2.1 (see Troubleshooting) | always `null` in 0.2.1 |
+
+`SubscriptionPurchaseState` is `Purchased` (1), `Pending` (2), `Cancelled` (3) or
+`Failed` (4). A cancelled purchase arrives as `Cancelled` with an empty
+`transactionIdentifier` and `verification`. On iOS, a purchase waiting for
+approval is `Pending` with an empty `verification`. Restored iOS entitlements
+are always `Purchased`; on Android a pending purchase is `Pending` and every
+other one `Purchased`.
+
+## Testing
+
+`pushinbr/pam-native-testing` answers the `subscriptions` module from PHP, so
+the purchase flow runs in a unit test without a device or a store account.
+Install it with `pam composer require --dev pushinbr/pam-native-testing`. The
+answers use the same keys as the native module: `products` and `restore` answer
+a `json` string, and `purchase` answers `productId`, `transactionId`,
+`verification` and `state`.
+
+```php title="tests/SubscriptionsPageTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\UI\ViewEvent;
+use Pam\Native\Subscriptions\SubscriptionPurchaseState;
+use Pam\Native\Subscriptions\SubscriptionTransaction;
+use Pam\Native\Subscriptions\Subscriptions;
+use Pam\Native\Testing\FakeNativeModuleTransport;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class SubscriptionsPageTest extends TestCase
+{
+    private FakeNativeModuleTransport $transport;
+
+    protected function setUp(): void
+    {
+        $this->transport = NativeTestHarness::install();
+    }
+
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testAPurchaseCarriesTheStoreVerification(): void
+    {
+        $this->transport->succeed('subscriptions', 'purchase', [
+            'productId' => 'pro.monthly',
+            'transactionId' => 'GPA.1234-5678',
+            'verification' => 'play-purchase-token',
+            'state' => 1,
+        ]);
+
+        $received = null;
+        (new Subscriptions())->purchase('pro.monthly', function (SubscriptionTransaction $transaction) use (&$received): void {
+            $received = $transaction;
+        }, 'offer-token-1');
+
+        $this->transport->assertSatisfied();
+        $this->transport->assertCalled('subscriptions', 'purchase');
+        $this->assertSame(
+            ['offerToken' => 'offer-token-1', 'productId' => 'pro.monthly'],
+            ViewEvent::fromPayload($this->transport->lastCall()->payload)->values(),
+        );
+        $this->assertInstanceOf(SubscriptionTransaction::class, $received);
+        $this->assertSame(SubscriptionPurchaseState::Purchased, $received->state);
+        $this->assertSame('play-purchase-token', $received->verification);
+    }
+}
+```
+
+Run it with `pam vendor/bin/phpunit tests/SubscriptionsPageTest.php`. The
+callback only stores the transaction; the assertions run after
+`assertSatisfied()`. An exception thrown inside a module callback, including a
+failed PHPUnit assertion, is caught by the runtime and reported to
+`App::onError()`, so it would never fail the test.
+
+## Troubleshooting
+
+**A failed purchase never calls the callback.** In 0.2.1, when the store answers
+with an error (for example `Product not found.`, `Subscription offer not found.`
+or `Subscriptions require an Activity context.` on Android, or an unverified
+StoreKit transaction on iOS), `purchase()` tries to decode the error text as
+values and throws `Wire payload is truncated.`. The callback does not run, and
+the exception goes to `App::onError()`. `SubscriptionTransaction::$message` is
+therefore never set. Do not wait on the callback to re-enable a "Subscribe"
+button; re-enable it on screen focus or after a timeout, and treat the server
+state as the source of truth.
+
+**`products()` returns an empty list.** The IDs do not exist in the store for
+this app, the store is unavailable, or on Android the products are not of type
+`SUBS`. The plugin does not pass the store's error to PHP here.
+
+**`Invalid product ID.` or `Provide between 1 and 100 product IDs.`** An ID breaks
+the pattern under Platform setup, or the list is empty or too long.
+
+**`A verified transaction is required.`** `acknowledge()` got a transaction with
+an empty `verification` or `transactionIdentifier`, such as a `Pending` or
+`Cancelled` one. On Android, `transactionIdentifier` is the Play `orderId`; if it
+is empty, `acknowledge()` refuses the transaction.
+
+**A purchase that was pending, approved later or renewed does not reach the
+app.** The plugin reports only the result of the purchase it started; it has no
+listener for transactions that arrive later. Call `restore()` when the app
+starts or the subscription screen opens, and let your server reconcile.
+
+**`acknowledge()` answers `false` on iOS.** No unfinished verified transaction
+with that ID was found, for example because it was already finished.
+
+The [README](https://github.com/push-in/pam-native-subscriptions) and the
+[changelog](https://github.com/push-in/pam-native-subscriptions/blob/main/CHANGELOG.md)
+cover the release history.
