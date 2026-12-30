@@ -1,0 +1,267 @@
+---
+title: Views
+description: Render HTML from Blade-like *.nim.php templates with layouts, components, slots and escaping, using pushinbr/nimbus-view.
+---
+
+`pushinbr/nimbus-view` is Nimbus's template engine, with the syntax of Laravel's Blade. Templates live in `resources/views/**/*.nim.php`. Each one is compiled once per worker into a closure that builds the output string: no output buffering, so it is safe while other requests of the worker run. Error messages keep the lines of the source file.
+
+## Installation
+
+```bash test
+pam composer require pushinbr/nimbus-view
+```
+
+Register `ViewServiceProvider` with the directory of the templates:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\View\ViewServiceProvider;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new ViewServiceProvider(
+    $root . '/resources/views',
+    reload: getenv('PAM_ENV') !== 'production', // recompile a template when its file changes
+));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+The second argument, `componentNamespace`, is the namespace of class components (`App\Views` by default).
+
+## Quick Start
+
+A product list in a layout, with an alert component. The layout is an anonymous component: a file in `resources/views/components/` becomes an `<x-...>` tag, `@props` declares its properties, and the tag's content arrives in `$slot`:
+
+```bash test
+mkdir -p resources/views/components resources/views/products
+cat > resources/views/components/layout.nim.php <<'TEMPLATE'
+@props(['title'])
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>{{ $title }}</title></head>
+<body>
+    <div class="content">{{ $slot }}</div>
+</body>
+</html>
+TEMPLATE
+```
+
+A class component computes what its template shows. `<x-alert>` looks for `App\Views\Alert`: the constructor receives the tag's attributes (kebab-case becomes camelCase), its public properties and methods become template variables, and `shouldRender()` can skip it:
+
+```php title="app/Views/Alert.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Views;
+
+use Nimbus\View\Component;
+
+final class Alert extends Component
+{
+    public function __construct(public string $type = 'info', public string $message = '') {}
+
+    public function render(): string
+    {
+        return 'components.alert';
+    }
+
+    public function shouldRender(): bool
+    {
+        return $this->message !== '';
+    }
+}
+```
+
+```bash test
+cat > resources/views/components/alert.nim.php <<'TEMPLATE'
+<p {{ $attributes->merge(['class' => 'alert alert-' . $type]) }}>{{ $message }}</p>
+TEMPLATE
+cat > resources/views/products/index.nim.php <<'TEMPLATE'
+<x-layout title="Products">
+    <x-alert type="warning" :message="$notice" />
+    <ul>
+        @forelse ($products as $product)
+            <li>{{ $loop->iteration }}. {{ $product['name'] }}</li>
+        @empty
+            <li>No products yet.</li>
+        @endforelse
+    </ul>
+</x-layout>
+TEMPLATE
+```
+
+`view('products.index')` points to `resources/views/products/index.nim.php`. A `View` can be returned from a route:
+
+```php test append=routes.php
+use Pam\Http\Request;
+
+$router->get('products', static fn (Request $request) => view('products.index', [
+    'notice' => $request->query()['notice'] ?? '',
+    'products' => [['name' => 'Anvil'], ['name' => '<script>alert(1)</script>']],
+]));
+```
+
+```bash test
+curl 'http://127.0.0.1:3000/products?notice=Low%20stock'
+```
+
+```html
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Products</title></head>
+<body>
+    <div class="content"><p class="alert alert-warning">Low stock</p>
+
+    <ul>
+
+            <li>1. Anvil</li>
+
+            <li>2. &lt;script&gt;alert(1)&lt;/script&gt;</li>
+
+    </ul></div>
+</body>
+</html>
+```
+
+This test checks the escaping and the skipped alert:
+
+```php title="tests/ViewsTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class ViewsTest extends TestCase
+{
+    public function test_the_product_list_renders_escaped(): void
+    {
+        $this->get('/products?notice=Low%20stock')
+            ->assertOk()
+            ->assertSee('<p class="alert alert-warning">Low stock</p>', escape: false)
+            ->assertSee('<li>2. &lt;script&gt;alert(1)&lt;/script&gt;</li>', escape: false)
+            ->assertDontSee('<script>', escape: false);
+    }
+
+    public function test_an_alert_without_a_message_is_not_rendered(): void
+    {
+        $this->get('/products')->assertOk()->assertDontSee('class="alert', escape: false);
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+## Syntax
+
+- `{{ $value }}` escapes HTML; `{!! $html !!}` prints without escaping. Print raw HTML only for markup you built yourself, never for user input.
+- Component attributes with `:` take PHP expressions (`:product="$product"`); without `:` they are text.
+- `{{-- comment --}}` is left out of the output.
+
+| Group | Directives |
+| --- | --- |
+| Conditions | `@if`, `@elseif`, `@else`, `@unless`, `@isset`, `@empty` |
+| Loops | `@foreach` (with `$loop`), `@forelse`, `@for`, `@while`, `@continue`, `@break` |
+| Authentication | `@auth`, `@guest`, `@can`, `@cannot` |
+| Forms | `@csrf`, `@method('PUT')`, `@error('field')`, `@checked`, `@selected`, `@disabled`, `@readonly`, `@required` |
+| Including | `@include`, `@includeIf`, `@includeWhen` |
+| Stacks | `@push`, `@prepend`, `@stack` |
+| Inheritance | `@extends`, `@section`, `@yield`, `@show`, `@parent`, `@hasSection`, `@sectionMissing` |
+| Other | `@props`, `@json`, `@class`, `@lang`, `@php`, `@verbatim` |
+
+## Components
+
+**Anonymous components** are template files in `resources/views/components/`: `components/card.nim.php` is `<x-card>`, and `components/forms/input.nim.php` is `<x-forms.input>`. `@props(['name', 'type' => 'text'])` declares the properties and their defaults; the other attributes stay in `$attributes`, which `merge()` combines with the component's own (`class` values are joined). Named slots arrive as variables:
+
+```html
+<x-card>
+    Body
+    <x-slot:footer>Footer</x-slot>
+</x-card>
+```
+
+**Class components** extend `Nimbus\View\Component`. Constructor parameters come from the attributes, and parameters typed with a class come from the container, so a component can receive a repository. `render()` returns the template name, a `View` or an `Htmlable`.
+
+## Rendering
+
+`ViewFactory` (injectable, and the instance `view()` uses) has `make($name, $data)` for a `View`, `render($name, $data)` for the string, and `share($key, $value)` for variables every view sees. Set shared values at boot only: the factory lives as long as the worker, so a value shared during a request would reach the requests that follow.
+
+```bash
+pam make:view products.show    # creates resources/views/products/show.nim.php
+```
+
+## Errors
+
+A warning or notice while a template renders (an undefined variable, a missing array key, a property read from `null`) fails the render with `Nimbus\View\ViewException`, with the template's file and line, so the response is a `500` instead of a page with an empty spot. An expression with `@` (`{{ @$maybe }}`) and deprecations go to the previous error handler.
+
+```bash test
+cat > resources/views/products/missing.nim.php <<'TEMPLATE'
+<p>{{ $missing }}</p>
+TEMPLATE
+```
+
+```php test append=routes.php
+$router->get('products/missing', static fn () => view('products.missing')); // passes no $missing
+```
+
+```php title="tests/ViewErrorsTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests;
+
+final class ViewErrorsTest extends TestCase
+{
+    public function test_an_undefined_variable_fails_the_render(): void
+    {
+        $this->get('/products/missing')->assertStatus(500)->assertDontSee('<p></p>', escape: false);
+    }
+}
+```
+
+```bash test
+pam test --filter ViewErrorsTest
+rm resources/views/products/missing.nim.php
+```
+
+The provider installs one error handler at boot, like Laravel's `HandleExceptions`. It only converts errors of the Fiber that is rendering: another request that runs while a template waits on I/O is not affected. An error handler installed after the boot (an error tracker) sees the errors first; when it calls the previous handler, as Monolog and Sentry do by default, the conversion still happens. In tests, `Nimbus\Testing\TestCase` removes the handler after each test, so PHPUnit does not mark the test as risky.
+
+## Checking Templates in CI
+
+```bash test
+pam views:check | grep -F '3 template(s) OK.'
+```
+
+```text
+3 template(s) OK.
+```
+
+`pam views:check` compiles every template and prints each problem as `file:line: message`, then a count, and exits with `1` when one fails:
+
+```text
+/srv/app/resources/views/broken.nim.php:1: @if is never closed
+1 problem(s) in 4 template(s).
+```
+
+ Pass a directory and a component namespace to check another set (`pam views:check resources/admin-views 'App\Admin\Views'`). It is the same as `pam vendor/bin/nimbus-views check`.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `500` and a `ViewException` with `Undefined variable` | the route did not pass that variable; give it a default with `@props` or `{{ $x ?? '' }}` |
+| `<x-name>` is printed as it is | no `components/name.nim.php` and no `App\Views\Name` class (or another `componentNamespace`) |
+| A template change does not show | `reload` is off: restart the workers, or turn it on outside production |
+| `No views directory at ...` from `views:check` | run it from the project root, or pass the directory |
+| A value from one request shows up in another | it was `share()`d during a request; share at boot, and pass request data to `view()` |
