@@ -1,0 +1,539 @@
+---
+title: Troubleshooting the Server
+description: What each message that pam start and a PAM server script write to standard error means, why it happens and what to do about it.
+---
+
+`pam start` and a server script run with `pam` write their own messages to standard error, next to your
+application's log. Most of them start with `pam:`, and the ones that stop the server carry an error code such as
+`PAM-E008`. This page lists them by the moment they appear: find the text you see, read why PAM wrote it, and change
+what it points to.
+
+The examples on this page reproduce the messages with the PAM version these docs describe. Each one starts a small
+server on its own port, so you can paste it into an empty directory and run it.
+
+For errors that `pam` commands print with a code (`× ERROR [PAM-E004] …`), see [Errors](/reference/errors/). For
+problem responses that your API sends (`application/problem+json`), see [Problems](/problems/).
+
+## The Example Server
+
+The examples use this script. It listens on `PAM_PORT`, answers with the worker's process ID, blocks the worker on
+`/block`, and keeps a request running on `/busy`:
+
+```php title="server.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+Server::create(static function (Request $request, Response $response): Response {
+    if ($request->path === '/block') {
+        sleep(5); // blocks the worker past the 1 s deadline
+    }
+    if ($request->path === '/busy') {
+        $until = microtime(true) + 5;
+        while (microtime(true) < $until) {
+            // keeps the request running for 5 s
+        }
+    }
+
+    return $response->json(['pid' => getmypid()]);
+})->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1', ['requestTimeoutMs' => 1000]);
+```
+
+## Starting the Server
+
+### `cannot listen on 127.0.0.1:3000: Address already in use`
+
+```text
+× ERROR [PAM-E008] cannot listen on 127.0.0.1:3000: Address already in use (os error 98)
+```
+
+Another process holds the port: an earlier `pam start` that is still running, `pam dev`, or another server. PAM binds
+the port before any worker starts, so nothing was served. Stop the other process (`ss -ltnp 'sport = :3000'` shows
+who holds it), or listen on another port. A second `pam start` on the same port fails like this even when the first
+one runs as the same user.
+
+```bash test
+export PAM_PORT=3101
+pam start server.php --workers 2 > first.log 2>&1 &
+first=$!
+sleep 2
+pam start server.php --workers 2 > second.log 2>&1 || echo "second cluster exited with $?"
+kill $first
+wait $first
+grep -m1 -F 'cannot listen on 127.0.0.1:3101: Address already in use' second.log
+```
+
+```text
+second cluster exited with 70
+× ERROR [PAM-E008] cannot listen on 127.0.0.1:3101: Address already in use (os error 98)
+```
+
+`Permission denied` in the same message means a port below 1024 without the capability to bind it: listen on a high
+port behind a reverse proxy, or see [Production](/runtime/production/#configuring-the-listener).
+
+### `cannot resolve example.internal: Name or service not known`
+
+The host passed to `listen()` is neither an IP address nor a name the system resolver knows. PAM resolves it once, at
+start. Use `127.0.0.1`, `0.0.0.0`, `::` or a name in `/etc/hosts`; `localhost` is always `127.0.0.1`.
+
+### `Composer autoload failed with status 255`, `runtime bootstrap … failed with status …`
+
+```text
+× ERROR [PAM-E007] Composer autoload failed with status 255: /srv/acme/vendor/autoload.php
+pam: runtime bootstrap bootstrap.php failed with status 255
+```
+
+PHP stopped while it loaded `vendor/autoload.php` or one of PAM's own runtime files, and the PHP error is printed just
+above. For the autoloader, the cause is in your project: a fatal error in an autoload `files` entry, or a `vendor/`
+whose platform check fails (run `pam composer install` with PAM's PHP). For the runtime files, the PAM installation does not
+match itself: `PAM_RUNTIME_DIR` points at the runtime of another version, or the installation is incomplete.
+Unset `PAM_RUNTIME_DIR` or install PAM again (see [Installation](/getting-started/installation/)).
+
+### `cannot load libavif.so.16: …`
+
+The PAM binary loads a few bundled libraries (`libavif`, `libgssapi_krb5`, `libsasl2`) on first use from the `lib/`
+directory of its installation, and aborts when one is missing. Something removed files from the installation, or the binary was copied without its directory.
+Install PAM again instead of copying the `pam` file alone.
+
+### `cannot keep the private address …`, `cannot listen on the private address …`
+
+Task workers (`--task-workers`) and each `--pool` listen on a private loopback port that the master reserves at start
+and keeps for the life of the cluster, so no other local user can take it while a worker restarts. When the master
+cannot hold the port, the workers bind it themselves, as before: everything keeps working, but another process on the
+host could take the port while its only worker restarts. Look for a process that binds random loopback ports
+(`ss -ltnp`), and restart the cluster.
+
+### `TLS helper threads unavailable, TLS runs on the worker thread`
+
+With TLS terminated by PAM, each worker starts helper threads for the handshakes and the encryption. The system
+refused to create them, usually because of a thread or process limit (`ulimit -u`, a container's `pids.max`, systemd
+`TasksMax=`). TLS keeps working on the worker's own thread. Raise the limit.
+
+### `private runtime directory under … refused: …`
+
+macOS only. PAM keeps its cluster sockets in a private directory, `pam-<uid>` with mode `0700`, under the per-user
+temporary directory, then `$TMPDIR`, then `/tmp`. A candidate that is not a directory owned by you with no access for
+others, or whose path is too long for a socket address, is skipped with this message; PAM uses the next one. Remove
+the stale `pam-<uid>` directory that has the wrong owner or mode, or set `TMPDIR` to a short private directory.
+
+## Workers
+
+### `worker 2 generation 1 exited with …; restarting`
+
+```text
+pam: worker 1 generation 1 exited with signal: 9 (SIGKILL); restarting
+```
+
+A worker process ended without being asked to: a signal (`SIGKILL` from the kernel's out-of-memory killer, a
+`SIGSEGV` from a crashing extension) or an `exit status` other than `0`. The master starts a replacement in the same
+slot. Consecutive crashes wait longer each time, from `--restart-backoff` (100 ms) doubling up to 30 seconds, and
+the port of that slot closes during the wait so new connections go to the other workers. See
+[Crash Restarts](/runtime/cluster-services/#crash-restarts).
+
+For `SIGKILL`, check the kernel log (`journalctl -k | grep -i oom`) and the worker's memory: lower `memory_limit`,
+recycle workers sooner with `--max-requests`, or give the host more memory. For `SIGSEGV`, try again with
+`--php-extension` limited to the extensions you use, to find the one that crashes.
+
+```bash test
+export PAM_PORT=3102
+pam start server.php --workers 2 > pam.log 2>&1 &
+cluster=$!
+sleep 2
+kill -9 "$(curl -s http://127.0.0.1:3102/ | sed 's/[^0-9]//g')"
+sleep 1
+curl -s http://127.0.0.1:3102/ > /dev/null
+kill $cluster
+wait $cluster
+grep -m1 -E 'pam: worker [0-9]+ generation 1 exited with signal: 9 \(SIGKILL\); restarting' pam.log
+```
+
+```text
+pam: worker 1 generation 1 exited with signal: 9 (SIGKILL); restarting
+```
+
+`… exited with … while its replacement boots` is the same event for a worker that was already being replaced: the
+master does not start a second replacement.
+
+### `worker 1 generation 1 exited before readiness with …`
+
+```text
+× ERROR [PAM-E004] worker 2 generation 1 exited before readiness with exit status: 70
+```
+
+A worker of the first generation ended before it was ready to serve, so `pam start` stops the whole cluster. The
+reason is printed just above: a PHP fatal error in your script, an exception at boot, or a failed fork hook (next
+section). The same message inside `generation 2 failed readiness` belongs to a reload (below).
+
+`only 1/4 workers became ready before 30000 ms` is the same failure for workers that are still booting when
+`--startup-timeout` (30 seconds) ends: a boot that waits on a database or a network call that never answers. Raise
+`--startup-timeout` for a slow boot that eventually finishes.
+
+`worker 1 generation 1 lost its channel to the master before readiness; starting it again` means a worker lost its
+connection to the master while it booted. The master starts it again up to twice before it gives up.
+
+### `worker initialization after fork failed: after-fork hooks failed with status 70`
+
+A `pam_on_fork()` / `Pam\Fork::afterFork()` callback threw in a worker forked from the booted application. The
+exception is the line before it (`after-fork hook failed: …`), and the worker exits before it is ready. Make the
+callback recover from what failed, for example by connecting on first use instead of in the hook. See
+[Fork Hooks](/runtime/cluster-services/#fork-hooks).
+
+```php title="hook.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+pam_on_fork(static function (): void {
+    throw new RuntimeException('cannot reach the database');
+});
+
+Server::create(static fn (Request $request, Response $response): Response => $response->json(['ok' => true]))
+    ->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+export PAM_PORT=3103
+pam start hook.php --workers 2 > pam.log 2>&1 || echo "pam start exited with $?"
+grep -m1 -F 'pam: after-fork hook failed: RuntimeException: cannot reach the database' pam.log
+grep -m1 -F 'pam: worker initialization after fork failed: after-fork hooks failed with status 70' pam.log
+```
+
+```text
+pam start exited with 70
+pam: after-fork hook failed: RuntimeException: cannot reach the database
+pam: worker initialization after fork failed: after-fork hooks failed with status 70
+```
+
+### `worker 1 generation 1 exceeded the hard request deadline; replacing it`
+
+A request blocked its worker's PHP thread past the request deadline (`requestTimeoutMs`, 30 seconds by default),
+plus a one-second allowance and `--watchdog-grace` (250 ms): `sleep()`, a blocking extension call, or a loop that
+never reaches a PAM operation. The worker has already answered that request with `504` (the log has a
+`php_request_timeout` event). The master starts a replacement, which takes over the worker's port and the
+connections waiting in it, and then retires the stuck worker.
+
+Move the blocking call off the request: use the PAM [HTTP client](/runtime/http-client/), [streams](/runtime/streams/)
+and `Pam\Async\delay()` instead of their blocking versions, or send the work to a
+[task worker](/runtime/tasks/#task-workers). Raise `requestTimeoutMs` only for requests that are slow by design. See
+[Deadlines and Timeouts](/runtime/request-lifecycle/#deadlines-and-timeouts).
+
+```bash test
+export PAM_PORT=3104
+pam start server.php --workers 2 > pam.log 2>&1 &
+cluster=$!
+sleep 2
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3104/block || true
+sleep 3
+kill $cluster
+wait $cluster
+grep -m1 -E 'pam: worker [0-9]+ generation 1 exceeded the hard request deadline; replacing it' pam.log
+```
+
+```text
+504
+pam: worker 1 generation 1 exceeded the hard request deadline; replacing it
+```
+
+`worker 1 generation 1 is still stuck and has no replacement; killing it` follows when no replacement became ready
+within `--graceful-timeout` (15 seconds): the master kills the stuck worker with `SIGKILL` and restarts it like a
+crash.
+
+### `retired worker 1 generation 1 did not drain in time; killing it`
+
+A worker that was being replaced (it reached `--max-requests`, or its engine had to be recycled after a fatal error or
+`exit()`) still had a request running when `--graceful-timeout` ended. The master killed it, and that request's client
+saw its connection close without a response. Raise `--graceful-timeout` above your longest request, or make that
+request shorter. See [Recycling](/runtime/cluster-services/#recycling).
+
+### `generation 2 failed readiness; keeping generation 1: …`
+
+```text
+pam: generation 2 failed readiness; keeping generation 1: worker 1 generation 2 exited before readiness with exit status: 255; the application failed while booting, see the error above
+```
+
+A reload (`SIGHUP`, `pam reload`) started a new generation and one of its workers did not become ready, usually
+because the new code has an error at boot (printed above). The new generation was discarded and the old one keeps
+serving the old code. Fix the error and reload again. See [Zero-Downtime Reloads](/runtime/cluster-services/#zero-downtime-reloads).
+
+```bash test
+export PAM_PORT=3105
+cp server.php reload.php
+pam start reload.php --workers 1 > pam.log 2>&1 &
+cluster=$!
+sleep 2
+echo '<?php syntax error' > reload.php
+kill -HUP $cluster
+sleep 3
+curl -s http://127.0.0.1:3105/ > /dev/null
+kill $cluster
+wait $cluster
+grep -m1 -F 'pam: generation 2 failed readiness; keeping generation 1' pam.log
+```
+
+### `cannot signal worker 1234: the PHP zygote is unavailable: …`
+
+Workers forked by the zygote (next section) are its children, so the master asks the zygote to signal them. The
+zygote exited or was killed, so the master can no longer stop or replace those workers cleanly. Check the lines above
+and the kernel log (`journalctl -k`) for what ended it, then restart the cluster.
+
+## Prefork and the Zygote
+
+On Linux, with two or more workers, a zygote process boots your application once and forks the workers from it. See
+[Prefork and Shared OPcache](/operations/clustering/#prefork-and-shared-opcache) for the modes.
+
+### `post-boot zygote disabled (…); falling back to pre-boot forking`
+
+The zygote could not fork your booted application safely, so each worker boots your script itself. Everything works;
+workers start a little slower and share less memory. The reason in the parentheses says why:
+
+| Reason | What to do |
+| --- | --- |
+| `the application left 1 connection open after boot (fd 10: connection to 127.0.0.1:3306); …` | Open the connection on first use, or close it in `pam_before_fork()`. See [Connections Opened at Boot](/operations/clustering/#connections-opened-at-boot) |
+| `before-fork hooks failed with status …` | A `pam_before_fork()` callback threw; the exception is printed above |
+| `the PHP zygote has 3 threads; it must be single-threaded to fork workers` | Your boot code or an extension started threads. Start them in `pam_on_fork()` instead, or keep the fallback |
+| `the script did not start an HTTP server` | The script returned without calling `listen()` at boot |
+
+```php title="connection.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+// A connection opened at boot, like a database client created at the top of the script.
+$listener = stream_socket_server('tcp://127.0.0.1:0');
+$connection = stream_socket_client('tcp://'.stream_socket_get_name($listener, false));
+
+Server::create(static fn (Request $request, Response $response): Response => $response->json(['ok' => true]))
+    ->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+export PAM_PORT=3106
+pam start connection.php --workers 2 > pam.log 2>&1 &
+cluster=$!
+sleep 2
+kill $cluster
+wait $cluster
+grep -m1 -E 'pam: post-boot zygote disabled \(the application left 1 connection open after boot \(fd [0-9]+: connection to 127\.0\.0\.1:[0-9]+\)' pam.log
+```
+
+```text
+pam: post-boot zygote disabled (the application left 1 connection open after boot (fd 10: connection to 127.0.0.1:32833); open it on first use, or reopen it in Pam\Fork::afterFork() and set PAM_PREFORK_BOOT=app); falling back to pre-boot forking
+```
+
+### `closed a connection to … left open after boot (fd 10) before forking the workers; …`
+
+With `PAM_PREFORK_BOOT=app`, PAM forks from the booted application even when the boot left connections or pipes
+open, and closes each of them once, before the first fork. The client that owns it gets "not connected" until it
+reconnects: reconnect in `pam_on_fork()`. `closed a pipe …` and `closed a pseudo-terminal …` are the same for a helper
+process started with `proc_open()` at boot: start it in each worker instead.
+
+`cannot close inherited pipe 9: …` and `cannot disconnect inherited socket 10 (…): …` mean PAM could not close or
+replace that descriptor, usually because the process ran out of descriptors (`ulimit -n`). The workers then share it.
+Raise the limit, or open the connection on first use.
+
+### `ignoring PAM_PREFORK_BOOT="…"; expected app or engine`
+
+`PAM_PREFORK_BOOT` accepts `app` (also `application`, `post-boot`, `1`, `on`, `true`) and `engine` (also `pre-boot`,
+`0`, `off`, `false`), in any case. Any other value is ignored, and PAM uses the default (`app`, with the fallback above).
+
+```bash test
+export PAM_PORT=3107
+PAM_PREFORK_BOOT=preforked pam start server.php --workers 2 > pam.log 2>&1 &
+cluster=$!
+sleep 2
+kill $cluster
+wait $cluster
+grep -m1 -F 'pam: ignoring PAM_PREFORK_BOOT="preforked"; expected app or engine' pam.log
+```
+
+### `post-boot zygote ready in 78 ms; forking workers from the booted application`
+
+Not an error: the zygote booted your application and forks the workers from it. With `PAM_PREFORK_DEBUG=1`, a forked
+worker also prints `worker reopened 2 inherited file(s)` when it reopened files the boot left open, so each worker
+has its own file offset.
+
+### `cannot create the zygote signalfd: …`
+
+The zygote could not create the descriptor it uses to wait for its workers, usually because the process ran out of
+descriptors or memory. It exits, and the cluster cannot start. Raise `ulimit -n`, or set `PAM_PREFORK=0` to start
+workers without a zygote.
+
+## Listener Handoff
+
+A worker that replaces another takes over its listening socket from the master, and a worker that exits hands the
+socket back, so connections waiting in the kernel queue are never reset.
+
+### `cannot adopt a listener for 127.0.0.1:3000: …`, `cannot hand the listener for … to the master: …`
+
+On Linux, the worker keeps serving: it binds its own socket on the same port (`SO_REUSEPORT`) when it cannot adopt
+one, and keeps its socket when the master does not take it back. The cause in the message is usually the descriptor
+limit (`Too many open files`: raise `ulimit -n`).
+
+### `cannot adopt the listener for 127.0.0.1:3000 (…: …); the worker exits`
+
+The worker lost its connection to the master (the master was killed, or is exiting), or, on macOS, could not receive
+the socket. Workers on macOS share one listening socket, so a worker cannot open its own and exits; the master
+restarts it. If the master itself is gone, start the cluster again.
+
+## Requests
+
+### `cannot create a temporary upload file: …`, `cannot write an uploaded file: …`
+
+PAM writes each uploaded file to `upload_tmp_dir` (the system temporary directory when it is not set) while the
+request body arrives. It could not create the file there (the directory does not exist or is not writable) or could
+not write to it (`No space left on device`). That file arrives in `$_FILES` with error `7`
+(`UPLOAD_ERR_CANT_WRITE`), and the request still reaches your code. Point `upload_tmp_dir` at a writable directory with
+enough free space.
+
+```php title="upload.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+Server::create(static fn (Request $request, Response $response): Response => $response->json([
+    'error' => $_FILES['file']['error'] ?? null,
+]))->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+export PAM_PORT=3108
+echo hello > hello.txt
+pam -d upload_tmp_dir=/nonexistent/uploads upload.php > pam.log 2>&1 &
+server=$!
+sleep 2
+curl -s -w '\n' -F file=@hello.txt http://127.0.0.1:3108/
+kill $server
+wait $server
+grep -m1 -F 'pam: cannot create a temporary upload file: No such file or directory' pam.log
+```
+
+```text
+{"error":7}
+pam: cannot create a temporary upload file: No such file or directory
+```
+
+### `dispatched task failed: task worker answered 500 Internal Server Error`
+
+A task sent with `Pam\Shared\Tasks::dispatch()` failed on the task worker. Nobody waits for a dispatched task, so PAM
+logs the failure here: the task worker's own log has the exception. `task worker answered …` is the status your task
+handler returned; `task request failed: …` means the request to the task worker failed, for example because the
+task worker crashed. Tasks sent with `resolve()` report their failure to the caller instead, as a `null` result. See
+[Background Tasks](/runtime/tasks/#how-task-requests-work).
+
+```php title="tasks.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+use Pam\Shared\Tasks;
+
+Server::create(static function (Request $request, Response $response): Response {
+    if (Tasks::isTaskWorker()) {
+        if ($request->getHeader('x-pam-task') === 'dispatch') {
+            throw new RuntimeException('the report could not be built');
+        }
+
+        return $response->status(204)->send('');
+    }
+    Tasks::dispatch(['report']);
+
+    return $response->json(['dispatched' => true]);
+})->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+export PAM_PORT=3109
+pam start tasks.php --workers 1 --task-workers 1 > pam.log 2>&1 &
+cluster=$!
+sleep 2
+curl -s -w '\n' http://127.0.0.1:3109/
+sleep 1
+kill $cluster
+wait $cluster
+grep -m1 -F 'pam: dispatched task failed: task worker answered 500 Internal Server Error' pam.log
+```
+
+```text
+{"dispatched":true}
+pam: dispatched task failed: task worker answered 500 Internal Server Error
+```
+
+### `cannot start the request watchdog`
+
+Each worker runs a small thread that enforces the request deadline when PHP blocks the worker. The system refused to
+create it (a thread limit: `ulimit -u`, `pids.max`, `TasksMax=`). The worker serves requests, but a request that
+blocks PHP is not answered with `504` at its deadline. Raise the limit.
+
+### `pool api unavailable: client error (Connect)`
+
+The ingress of [runtime pools](/operations/clustering/#runtime-pools) could not connect to the pool's workers
+(`Connect`) or send them the request (`SendRequest`), and answered `503` with
+`{"error":"PAM worker pool unavailable"}`. The pool's workers are restarting: check the lines above for crashes.
+
+### `invalid WebSocket command from PHP: …`
+
+The PHP side of a WebSocket connection sent the server a command it does not understand, and the server ignored it.
+Applications that use PAM's [WebSocket API](/runtime/websockets/) never cause this; it means a bug in PAM or code that calls PAM's internal
+functions directly. [Report it](https://github.com/push-in/pam/issues) with the message.
+
+### `no random bytes for trace ids (getrandom failed); requests carry no traceparent`
+
+PAM creates a W3C `traceparent` for each request from the system's random source, and the source was not ready
+(early after boot on a host without enough entropy) or the call is blocked (a seccomp profile that denies
+`getrandom`). PAM reports it once, and requests are served without a `traceparent` from PAM. Allow `getrandom` in
+the seccomp profile.
+
+## Cluster Services
+
+### `cannot listen for shared memory: …`
+
+The master serves the memory of [`Pam\Shared\Table`](/runtime/cache/) to the workers over a local socket, and could not
+open it. Each worker then gets its own private memory for every table, so counters and caches are no longer shared
+between workers. A sandbox that denies Unix sockets causes it: allow `AF_UNIX` sockets for PAM.
+
+### `connection balancing disabled: …`
+
+Workers hand connections to less busy siblings over a local socket (see
+[Connection Balancing](/operations/clustering/#connection-balancing)). The worker could not open it, so it keeps
+every connection it accepts. Requests are served; only the spread across workers is less even. A sandbox that
+denies Unix sockets causes it, like the previous message.
+
+### `control plane accept failed: Too many open files (os error 24)`
+
+The [control plane](/operations/clustering/#the-control-plane) (`--admin-address`) could not accept a connection,
+usually because the master ran out of descriptors. Health checks fail while it lasts. Raise `ulimit -n` (`LimitNOFILE=`
+in a systemd unit), and check that your health checker closes its connections.
+
+## Stopping the Server
+
+### `cannot remove runtime directory …`, `cannot remove state file …`
+
+At exit, the master removes the private directory it created under `$TMPDIR` (`pam-master-<pid>-…`) and, under
+[`pam up`](/operations/process-management/), its state file. Something else removed or changed them first, or they
+are on a file system that became read-only. Nothing else depends on them after the exit; remove the leftover by hand.
+
+## Next Steps
+
+- [Workers & Supervision](/runtime/cluster-services/) explains restarts, recycling, reloads and the zygote.
+- [Clustering](/operations/clustering/) lists every `pam start` option and environment variable.
+- [Production](/runtime/production/) covers limits, logging and running PAM as a service.
+- [Errors](/reference/errors/) lists the `PAM-E` and `PAM-W` codes of the CLI.

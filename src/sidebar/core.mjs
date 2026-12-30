@@ -70,6 +70,7 @@ export default [
       item('Security & Bundle Integrity', 'runtime/security-replay-and-trust'),
       item('Performance & Benchmarks', 'runtime/benchmarks'),
       item('Compatibility', 'runtime/compatibility'),
+      item('Troubleshooting', 'runtime/troubleshooting'),
     ],
   },
   {

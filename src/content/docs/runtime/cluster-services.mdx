@@ -94,10 +94,10 @@ pam start index.php --workers 8 --max-requests 500000
 
 ## Request Deadline Watchdog
 
-Each worker enforces its own request deadline (`requestTimeoutMs`, see [Request Lifecycle](/runtime/request-lifecycle/#deadlines-and-timeouts)): it answers `504` and asks to be recycled when PHP blocks past the deadline. The master is the second line of defense. If a worker stays busy past its deadline plus a one-second allowance and `--watchdog-grace`, the master kills it with `SIGKILL` and starts a replacement:
+Each worker enforces its own request deadline (`requestTimeoutMs`, see [Request Lifecycle](/runtime/request-lifecycle/#deadlines-and-timeouts)): it answers `504` and asks to be recycled when PHP blocks past the deadline. The master is the second line of defense. If a worker stays busy past its deadline plus a one-second allowance and `--watchdog-grace`, the master starts a replacement, which takes over the worker's port and the connections waiting in it, and then retires the stuck worker. If no replacement is ready within `--graceful-timeout`, the master kills the stuck worker with `SIGKILL`:
 
 ```text
-pam: worker 3 generation 1 exceeded the hard request deadline (3-48211-17); killing it
+pam: worker 3 generation 1 exceeded the hard request deadline; replacing it
 ```
 
 ## Zero-Downtime Reloads
