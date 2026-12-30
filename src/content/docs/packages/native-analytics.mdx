@@ -1,0 +1,169 @@
+---
+title: PAM Native Analytics
+description: Product analytics from PHP on Firebase Analytics, with collection off until the app turns it on, advertising consent always denied and no advertising identifiers.
+---
+
+`pushinbr/pam-native-analytics` sends events and screen views from PHP to Google
+Analytics for Firebase. It is built for product analytics, not advertising:
+
+- collection starts disabled and stays off until the app calls
+  `setCollectionEnabled(true)`;
+- ad storage, ad user data and ad personalization are always denied, and the PHP
+  API cannot grant them;
+- Android removes the `AD_ID` and AdServices permissions and turns off ADID and
+  SSAID collection. iOS links `FirebaseAnalyticsCore`, which has no IDFA support,
+  and turns off IDFV collection and ad network registration;
+- automatic screen reporting is off: screens come only from `setScreen()`.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer (PAM Native
+1.53.1 or later):
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam doctor
+pam init my-app --template native
+cd my-app
+pam composer require pushinbr/pam-native-analytics
+pam doctor --fix
+```
+
+The plugin reuses the project's Firebase client files, the same ones push
+notifications use. Download them from the Firebase console and save them in
+`.pam/` (or at the project root):
+
+| Platform | File |
+| --- | --- |
+| Android | `.pam/google-services.json` |
+| iOS | `.pam/GoogleService-Info.plist` |
+
+Rebuild the app after installing the plugin or adding the files. Without them,
+every call is a silent no-op that reports `Unavailable`.
+
+## Quick start
+
+Ask for consent in your own UI first, then turn collection on and log events:
+
+```php
+use Pam\Native\Analytics\Analytics;
+
+Analytics::setConsent();                // analytics storage granted; ad_* stay denied
+Analytics::setCollectionEnabled(true);  // collection starts disabled
+Analytics::logEvent('content_share', ['post_type' => 'photo', 'share_channel' => 'link']);
+Analytics::setScreen('Inbox');          // screen_view with screen_name = screen_class = Inbox
+```
+
+When the person withdraws consent, turn collection off again:
+
+```php
+use Pam\Native\Analytics\Analytics;
+
+Analytics::setConsent(analyticsStorage: false);
+Analytics::setCollectionEnabled(false);
+```
+
+## API
+
+Every method is static on `Pam\Native\Analytics\Analytics`, sends one message to
+the native module and returns at once. The last argument is an optional
+completion, `Closure(AnalyticsOperationState $state, ?string $message)`:
+
+| Method | Native call |
+| --- | --- |
+| `setConsent(bool $analyticsStorage = true, ?Closure $complete = null)` | Consent mode: `analytics_storage` as given; `ad_storage`, `ad_user_data` and `ad_personalization` denied |
+| `setCollectionEnabled(bool $enabled, ?Closure $complete = null)` | `setAnalyticsCollectionEnabled` |
+| `logEvent(string $name, array $parameters = [], ?Closure $complete = null)` | `logEvent` with `bool`, `int`, `float` or `string` parameters |
+| `setScreen(string $name, ?string $class = null, ?Closure $complete = null)` | A `screen_view` event; `$class` defaults to `$name` |
+
+`AnalyticsOperationState` is `Succeeded`, `Failed` (the native call failed; the
+message says why) or `Unavailable` (no Firebase configuration in this build).
+
+```php
+use Pam\Native\Analytics\Analytics;
+use Pam\Native\Analytics\AnalyticsOperationState;
+
+Analytics::logEvent('checkout_started', ['items' => 3], function (AnalyticsOperationState $state, ?string $message): void {
+    if ($state === AnalyticsOperationState::Unavailable) {
+        // Debug build without google-services.json / GoogleService-Info.plist.
+    }
+});
+```
+
+### Names and limits
+
+The plugin checks names in PHP, before anything reaches Firebase, and throws
+`InvalidArgumentException` when one breaks a rule:
+
+- event and parameter names start with a letter, use only letters, digits and
+  `_`, and have at most 40 characters;
+- names starting with `firebase_`, `google_` or `ga_` are reserved;
+- an event has at most 25 parameters (`Analytics::MAX_PARAMETERS`), and a float
+  parameter must be finite;
+- screen names and classes follow the same pattern, up to 100 characters, so
+  `Inbox` or `order_details` but not `Order details`.
+
+String parameter values longer than 100 characters (`Analytics::MAX_TEXT_LENGTH`)
+are cut, not refused.
+
+## Platforms
+
+| Platform | Support | Native SDK |
+| --- | --- | --- |
+| Android | API 24+ | `firebase-analytics` 23.2.0 |
+| iOS | 15.0+ | `firebase-ios-sdk` 12.17.0, `FirebaseAnalyticsCore` and `FirebaseCore` |
+
+On Android, the plugin declares `INTERNET`, `ACCESS_NETWORK_STATE` and
+`WAKE_LOCK`. On iOS, it adds no usage description.
+
+## With pam-native-firebase
+
+[`pushinbr/pam-native-firebase`](../native-firebase/) 0.3.0 also links
+`FirebaseAnalyticsCore` on iOS, not the full `FirebaseAnalytics` product, so an
+app with both plugins still ships without IDFA support. Both drive the same
+Firebase Analytics instance, so consent and collection set by one apply to the
+other. On Android the manifest of this plugin keeps the advertising permissions
+out of the whole app.
+
+## Testing
+
+Answer the native module from PHP with `pushinbr/pam-native-testing`:
+
+```php
+use Pam\Native\Analytics\Analytics;
+use Pam\Native\Modules\NativeModules;
+use Pam\Native\Testing\FakeNativeModuleTransport;
+
+$transport = new FakeNativeModuleTransport();
+NativeModules::useTransport($transport);
+$transport->succeed(Analytics::MODULE, 'logEvent', []);
+
+Analytics::logEvent('content_share', ['post_type' => 'photo']);
+
+$transport->assertCalled(Analytics::MODULE, 'logEvent');
+```
+
+## Troubleshooting
+
+**Nothing shows in the Firebase console.** Collection is off until
+`setCollectionEnabled(true)` runs, and the setting persists on the device. Check
+the completion: `Unavailable` means the build has no Firebase client file. For
+live events, turn on DebugView for the device as the
+[Firebase documentation](https://firebase.google.com/docs/analytics/debugview)
+describes.
+
+**`InvalidArgumentException: Invalid analytics event name`.** The name has a
+space, a dash or a reserved prefix, or is longer than 40 characters. Use
+`snake_case`.
+
+**`InvalidArgumentException: Invalid analytics screen name`.** Screen names
+follow the same pattern: `order_details`, not `Order details`.
+
+**The iOS app still has IDFA code.** Another dependency links the full
+`FirebaseAnalytics` product (`pam-native-firebase` 0.3.0 does not: it links
+`FirebaseAnalyticsCore`). Swift Package Manager links the union of the products
+every plugin asks for.
+
+The [README](https://github.com/push-in/pam-native-analytics) has the privacy
+details for each platform.
