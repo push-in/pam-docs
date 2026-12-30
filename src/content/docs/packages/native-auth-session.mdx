@@ -1,0 +1,242 @@
+---
+title: PAM Native Auth Session
+description: OAuth 2.0 and OpenID Connect sign-in from PHP in the system's authentication browser, ASWebAuthenticationSession on iOS and Auth Tab on Android, with a checked authorization code.
+---
+
+`pushinbr/pam-native-auth-session` opens a provider's sign-in page ("Sign in with
+Google, GitHub or Microsoft") in the system's authentication browser and returns
+the URL the provider redirected to. On iOS that is `ASWebAuthenticationSession`.
+On Android it is the Auth Tab, with Custom Tabs as the fallback. This is the flow
+[RFC 8252](https://www.rfc-editor.org/rfc/rfc8252) recommends for native apps.
+
+The plugin only opens the page and reads the callback. It keeps no URL, code or
+token and logs none. Your server exchanges the code for tokens.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer (PAM Native
+1.55 or later):
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam doctor
+pam init my-app --template native
+cd my-app
+pam composer require pushinbr/pam-native-auth-session pushinbr/pam-native-auth
+```
+
+`pushinbr/pam-native-auth` is only there for its PKCE generator, used below. Any
+RFC 7636 implementation works.
+
+Declare the scheme the provider redirects to as one of the app's own URL schemes
+in `pam-native.json`, for each platform, then rebuild the app:
+
+```json title="pam-native.json"
+{
+    "android": { "deepLinks": [{ "scheme": "com.example.app" }] },
+    "ios": { "urlSchemes": ["com.example.app"] }
+}
+```
+
+Register `com.example.app:/oauth` as a redirect URI with the provider. Prefer a
+reverse-DNS scheme, as RFC 8252 does.
+
+## Quick start
+
+An authorization code flow with PKCE (S256) and `state`:
+
+```php
+use Pam\AuthSession\AuthSession;
+use Pam\AuthSession\AuthSessionResult;
+use Pam\AuthSession\AuthSessionStatus;
+use Pam\AuthSession\AuthorizationResponseException;
+use Pam\Native\Auth\Pkce;
+
+$pkce = Pkce::generate();
+$state = bin2hex(random_bytes(16));
+$url = 'https://accounts.example.com/authorize?'.http_build_query([
+    'response_type' => 'code',
+    'client_id' => 'your-client-id',
+    'redirect_uri' => 'com.example.app:/oauth',
+    'scope' => 'openid email',
+    'code_challenge' => $pkce->challenge,
+    'code_challenge_method' => 'S256',
+    'state' => $state,
+]);
+
+AuthSession::start($url, callbackScheme: 'com.example.app')->then(
+    function (AuthSessionResult $session) use ($pkce, $state): void {
+        if ($session->status !== AuthSessionStatus::Completed) {
+            return; // Cancelled: stay on the sign-in screen. Otherwise see $session->error.
+        }
+        try {
+            $code = $session->authorizationCode($state);
+        } catch (AuthorizationResponseException $refused) {
+            return; // access_denied, a forged state or no code: see $refused->reason.
+        }
+        // Send $code and $pkce->verifier to your server, which exchanges them for tokens.
+    },
+);
+```
+
+Exchange the code on your server, with
+[`league/oauth2-client`](https://github.com/thephpleague/oauth2-client) or your
+framework's OAuth client. That way a client secret, if the provider needs one,
+never ships in the app.
+
+## API
+
+### `AuthSession::start()`
+
+```php nolint
+AuthSession::start(string $authorizeUrl, string $callbackScheme, bool $ephemeral = false): Thenable
+```
+
+It returns a `Thenable` that always fulfills with an `AuthSessionResult` and
+never rejects. Only one session is open at a time.
+
+- `$authorizeUrl` is the provider's authorization URL with every parameter. It
+  must be `https`. Plain `http` is accepted only for `localhost`, `127.0.0.1`,
+  `[::1]` and the Android emulator's `10.0.2.2`, and the URL can be at most 8 KiB.
+- `$callbackScheme` is one of the app's own URL schemes (`com.example.app` for
+  `com.example.app:/oauth`).
+- `$ephemeral = true` asks for a session that shares no cookies with the browser,
+  so the person signs in again. iOS uses `prefersEphemeralWebBrowserSession`.
+  Android uses ephemeral browsing where the browser supports it (Chrome 136 and
+  later); elsewhere the page shares the browser's cookies.
+
+### `AuthSessionResult`
+
+| `status` | `url` | `error` | When |
+| --- | --- | --- | --- |
+| `Completed` | the callback URL, as received | `null` | The provider redirected to the callback scheme |
+| `Cancelled` | `null` | `null` | The person closed the page: Cancel on iOS, back or close on Android |
+| `Unavailable` | `null` | `sessionInProgress` | Another session is open |
+| | | `noBrowser` | Android: no installed browser offers Custom Tabs |
+| | | `noScreen` | No foreground activity or window to show the page over |
+| | | `unsupported` | The app was built without this plugin |
+| | | `unexpectedError`, `invalidResponse` | The system session failed in a way the plugin does not map |
+| `InvalidArguments` | `null` | `invalidUrl` | The authorization URL breaks the rules above |
+| | | `invalidScheme` | The callback scheme is not an identifier, or is one of the refused schemes below |
+
+The error codes are also constants: `AuthSession::ERROR_IN_PROGRESS`,
+`ERROR_NO_BROWSER`, `ERROR_NO_SCREEN`, `ERROR_UNSUPPORTED`, `ERROR_UNEXPECTED`,
+`ERROR_INVALID_RESPONSE`, `ERROR_INVALID_URL` and `ERROR_INVALID_SCHEME`.
+`$result->completed()` is a shortcut for `status === Completed`.
+
+### `authorizationCode()`
+
+`$result->authorizationCode(string $expectedState): string` returns the `code` of
+the redirect after checking its `state`, in constant time. It reads `code`,
+`state` and `error` from the query, or from the fragment with
+`response_mode=fragment`, and keeps the first of a repeated parameter. Otherwise
+it throws `AuthorizationResponseException`, whose `reason` is one of:
+
+| `reason` | Meaning |
+| --- | --- |
+| `notCompleted` (`NOT_COMPLETED`) | The session was cancelled or never started, so there is no URL |
+| `stateMismatch` (`STATE_MISMATCH`) | The `state` is not the one the app sent, also on an `error` redirect: drop the response |
+| `providerError` (`PROVIDER_ERROR`) | The provider answered `error=...`. `providerError` and `providerDescription` hold its text, printable ASCII only, at most 200 characters |
+| `noCode` (`NO_CODE`) | The redirect has neither `code` nor `error` |
+
+Read the code only through `authorizationCode()`, never from `$result->url`.
+
+## Callback scheme rules
+
+The session ends only on one of the app's own URL schemes:
+
+- `http`, `https`, `file`, `content`, `javascript`, `data`, `blob`, `about`,
+  `intent`, `tel`, `sms`, `mailto`, `geo` and `market` are refused on every
+  platform, before anything opens;
+- on iOS, the scheme must be in the app's `CFBundleURLTypes`, which PAM Native
+  writes from `ios.urlSchemes`;
+- on Android, the callback must resolve to one of the app's own activities. A
+  deep link with a `host` or `pathPrefix` matches when the request's
+  `redirect_uri` is on the callback scheme.
+
+The Auth Tab and `ASWebAuthenticationSession` hand the redirect straight back to
+the app that opened them. With the Custom Tabs fallback on Android, the redirect
+is an ordinary deep link: another app that registers the same scheme can receive
+it, and any app can send one while the session is open
+([RFC 8252 §8.1](https://www.rfc-editor.org/rfc/rfc8252#section-8.1)). So your
+authorization server **must** require PKCE for this client. An intercepted code
+is useless without the verifier, which never leaves the app.
+
+`Linking` listeners and deep link routes also see that deep link, so keep the
+callback path (`/oauth`) out of your routes.
+
+## Platforms
+
+| Platform | How | Requirement |
+| --- | --- | --- |
+| iOS 15+ | `ASWebAuthenticationSession`, over the app's key window | AuthenticationServices, linked by the plugin |
+| Android 8+ (API 26) | Auth Tab (`androidx.browser` 1.10.0); the redirect comes back as an activity result | A browser with Auth Tab, such as Chrome 137+ |
+| | Custom Tabs; the redirect comes back as a deep link, and closing the tab is `Cancelled` | Any browser with Custom Tabs |
+
+Android adds no permission. The plugin's manifest declares a `<queries>` entry
+for the Custom Tabs service, so that Android 11 and later let it find the
+browsers that offer one.
+
+## Testing
+
+`pushinbr/pam-native-testing` answers the native module from PHP, so the whole
+flow runs in a unit test without a device:
+
+```php
+use Pam\AuthSession\AuthSession;
+use Pam\AuthSession\AuthSessionResult;
+use Pam\Native\Modules\NativeModules;
+use Pam\Native\Testing\FakeNativeModuleTransport;
+
+$transport = new FakeNativeModuleTransport();
+NativeModules::useTransport($transport);
+$transport->succeed(AuthSession::MODULE, 'start', [
+    'status' => 1, // Completed
+    'url' => 'com.example.app:/oauth?code=abc&state=s1',
+]);
+
+AuthSession::start('https://accounts.example.com/authorize?state=s1', 'com.example.app')
+    ->then(function (AuthSessionResult $session): void {
+        assert($session->authorizationCode('s1') === 'abc');
+    });
+$transport->assertSatisfied();
+```
+
+`'status' => 2` is a cancelled session, and `3` with an `'error'` an unavailable
+one.
+
+## Troubleshooting
+
+**`InvalidArguments` with `invalidScheme`.** The scheme has a character outside
+letters, digits, `+`, `.` and `-`, or is a refused scheme such as `https`. An
+`https` App Link cannot end the session: use a custom scheme.
+
+**`Unavailable` with `unsupported`.** The app binary was built before the plugin
+was installed. Rebuild it after `pam composer require`.
+
+**`Unavailable` with `sessionInProgress`.** A second `start()` ran before the
+first session ended, for example on a double tap. Disable the button until the
+`Thenable` fulfills.
+
+**`Unavailable` with `noBrowser` on Android.** No installed browser offers Custom
+Tabs, which is common on emulator images without Chrome. Install Chrome on the
+emulator.
+
+**The page never comes back to the app.** The provider's `redirect_uri` is not on
+the callback scheme, or the scheme is missing from `android.deepLinks` or
+`ios.urlSchemes`. Compare the redirect URI registered with the provider, the one
+in the authorization URL and the scheme in `pam-native.json`.
+
+**`stateMismatch` on a real sign-in.** The `state` was generated again between
+building the URL and reading the result, for example in a component that
+re-rendered. Keep the `state` and the PKCE verifier in the closure or in the
+component's state for the duration of the session.
+
+**The person is signed in without seeing the page.** The session shares the
+browser's cookies. Pass `ephemeral: true` for "sign in with another account".
+
+If Android ends the app's process while the page is open, the result is lost and
+the person starts again. The
+[README](https://github.com/push-in/pam-native-auth-session) lists the evaluated
+alternatives and the platform tests.

@@ -1,0 +1,144 @@
+---
+title: PAM Native Lottie
+description: Lottie (Bodymovin) animations rendered natively by lottie-android and lottie-ios, paused off screen, with a bounded composition cache, from PHP or a template tag.
+---
+
+`pushinbr/pam-native-lottie` plays [Lottie](https://airbnb.io/lottie/) animations
+(Bodymovin JSON) in a native view: lottie-android 6.6 with hardware rendering on
+Android, and lottie-ios 4.5 on iOS. PHP describes the view once; frames never
+cross into PHP.
+
+The view saves work on its own:
+
+- it draws frames only while it is attached, visible and playing. With reduced
+  motion turned on (animator duration scale 0 on Android, Reduce Motion on iOS)
+  it shows the first frame;
+- one process-wide cache keeps parsed compositions: 32 entries or 12 MiB, least
+  recently used first, trimmed on memory pressure;
+- requests for the same URL share one download, and parsing runs off the main
+  thread.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer:
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam doctor
+pam init my-app --template native
+cd my-app
+pam composer require pushinbr/pam-native-lottie
+pam doctor --fix
+```
+
+Rebuild the app after installing it. The plugin needs Android 7.0 (API 24) and
+iOS 15, and asks for no permission. Remote animations need network access; files
+in the app work offline.
+
+## Quick start
+
+From PHP, wherever a screen or component returns an element:
+
+```php
+use Pam\Native\Lottie\Lottie;
+
+$visible = true;
+
+return Lottie::url('https://cdn.example.com/party/lottie.json')
+    ->size(116)
+    ->playing($visible)
+    ->fallback('🎉');
+```
+
+Or as a template tag, which the plugin registers:
+
+```html
+<Lottie :uri="$emoji['lottieUrl']" size="116" :playing="$visible" fallback="🎉" label="Animated emoji" />
+<Lottie src="assets/lottie/success.json" size="64" :loop="false" />
+```
+
+`playing(false)` pauses on the current frame and `playing(true)` resumes from it,
+so tie it to whether the tile is on screen. In a grid, pass `playing` only for the
+first visible rows and let the others show their first frame.
+
+## API
+
+### Sources
+
+| Factory | Source |
+| --- | --- |
+| `Lottie::url(string $uri)` | An absolute `https://`, `http://`, `file://` or `asset://` URL (app bundle or Android assets), up to 4 KiB. The native side downloads it, and the URL is the cache key |
+| `Lottie::fromString(string $json)` | Inline JSON, validated, up to 2 MiB (`Lottie::MAX_JSON_BYTES`), keyed by its SHA-1 |
+| `Lottie::fromFile(string $path)` | A JSON file read and validated once per path and modification time |
+
+In the template tag, `uri` maps to `url()`, `json` to `fromString()`, and `src` to
+`fromFile()`. A relative `src` resolves against `PAM_NATIVE_APP_ROOT` when it is
+defined, and against the working directory otherwise.
+
+### Options
+
+The builder methods change the instance and return it.
+
+| Method | Tag attribute | Default | Notes |
+| --- | --- | --- | --- |
+| `size(float $width, ?float $height = null)` | `size`, `height` | layout | Fixed size in dp; the height defaults to the width |
+| `loop(bool $loop = true)` | `loop` | `true` | |
+| `playing(bool $playing = true)`, `autoPlay()` | `playing`, `autoPlay` | `true` | `false` pauses on the current frame. A finished one-shot animation replays when `playing` goes from `false` to `true` |
+| `speed(float $speed)` | `speed` | `1` | 0.05 to 8 in absolute value; negative plays backwards |
+| `resizeMode(LottieResizeMode $mode)` | `resizeMode` | `Contain` | `Contain`, `Cover`, `Center` |
+| `progress(?float $progress)` | `progress` | `null` | Pins one frame (0 to 1) and pauses; `null` releases it |
+| `fallback(string $text, ?string $color = null, ?float $fontSize = null)` | `fallback`, `fallbackColor`, `fallbackSize` | none | Native text shown until the animation is ready, and when it fails. At most 64 characters; the font defaults to 60% of the smaller side |
+| `accessibilityLabel(string $label)` | `label` | none | What screen readers announce |
+| `class(string ...$classes)`, `testId(string $id)` | `class`, `testId` | | |
+
+### Events
+
+| Method | Called with |
+| --- | --- |
+| `onLoad(Closure $handler)` | The animation's duration in milliseconds (`float`) |
+| `onError(Closure $handler)` | The reason, as a `string` |
+| `onFinish(Closure $handler)` | Nothing: a non-looping animation reached its end |
+
+```php
+use Pam\Native\Lottie\Lottie;
+
+return Lottie::fromFile(__DIR__.'/assets/lottie/success.json')
+    ->size(64)
+    ->loop(false)
+    ->onFinish(function (): void {
+        // Move on to the next screen.
+    });
+```
+
+## Limits
+
+- Downloads are capped at 2 MiB, with a 10 s connect and a 15 s read timeout, on
+  two low-priority threads. One load runs per cache key.
+- The cache estimates each composition as twice its JSON size. Android keeps half
+  of it on `TRIM_MEMORY_RUNNING_LOW` and empties it in the background; iOS empties
+  it on a memory warning.
+
+## Troubleshooting
+
+**`InvalidArgumentException: Lottie URLs must be absolute http(s), file or asset
+URLs`.** `url()` got a relative path. Use `fromFile()` (or the `src` attribute)
+for a file in the project.
+
+**The fallback text stays on screen.** The animation did not load. Add
+`onError()` to see why: a download over 2 MiB, a timeout, or JSON that is not a
+Lottie composition.
+
+**The animation shows only its first frame.** The device has reduced motion
+turned on, or `playing` is `false`, or `progress()` pins a frame.
+
+**A `src` file is not found on the device.** A relative `src` resolves against
+`PAM_NATIVE_APP_ROOT`. Check that the file is inside the app's project, so it
+ships with the app.
+
+**Scrolling a grid of animations drops frames.** Every visible tile is decoding
+and drawing. Animate only the first visible tiles and pass `playing: false` to the
+others.
+
+The [README](https://github.com/push-in/pam-native-lottie) links a picker tile
+example and the iOS validation checklist.
