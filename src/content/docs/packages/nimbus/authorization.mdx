@@ -1,0 +1,219 @@
+---
+title: Authorization
+description: Decide what a signed-in user or a token may do with the Nimbus Gate, abilities, policies and can() on routes, and answer 401 or 403.
+examples:
+  template: web
+---
+
+Authentication says who is calling; authorization says what they may do. `Nimbus\Auth\Gate` (`$app->gate()`) answers "may this principal perform this ability?", where an ability is a string such as `reports:view` or `update`. Rules are closures (`define()`) or policy classes (`policy()`), and routes ask the Gate with `can()`. It ships with `pushinbr/nimbus`.
+
+## Quick Start
+
+The `web` template of `pam init` already signs users in with a session ([Authentication](/packages/nimbus/authentication/)). This example lets staff, users with a verified `@example.com` address, read a reports endpoint, and everyone else gets `403`.
+
+Define the ability in a service provider:
+
+```php title="app/Providers/AuthorizationProvider.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Providers;
+
+use App\Models\User;
+use Nimbus\App;
+use Nimbus\Auth\Principal;
+use Pam\Contracts\Http\ApplicationInterface;
+use Pam\Contracts\Package\ServiceProviderInterface;
+
+final readonly class AuthorizationProvider implements ServiceProviderInterface
+{
+    public function register(ApplicationInterface $application): void
+    {
+        if (! $application instanceof App) {
+            throw new \InvalidArgumentException('AuthorizationProvider requires Nimbus\\App.');
+        }
+        // Staff (a verified @example.com address) may read the reports.
+        $application->gate()->define(
+            'reports:view',
+            static fn (Principal $user): bool => $user instanceof User
+                && $user->hasVerifiedEmail()
+                && str_ends_with($user->email, '@example.com'),
+        );
+    }
+
+    public function boot(ApplicationInterface $application): void
+    {
+    }
+}
+```
+
+Register it in `bootstrap/app.php`, right after `AppServiceProvider`. The leading `\` matters there: the file imports `Nimbus\App`, so `App\Providers\…` alone would mean `Nimbus\App\Providers\…`.
+
+```bash test
+sed -i 's|^\$app->provider(new AppServiceProvider());|&\n$app->provider(new \\App\\Providers\\AuthorizationProvider());|' bootstrap/app.php
+grep -n 'AuthorizationProvider' bootstrap/app.php
+```
+
+```text
+59:$app->provider(new \App\Providers\AuthorizationProvider());
+```
+
+Protect a route with `can()`:
+
+```php title="routes.php" test append=routes.php
+$router->get('reports', static fn (): array => ['reports' => ['2026-12']])->can('reports:view');
+```
+
+And test the three answers. The template's `browser()` keeps the session cookie between requests and fills in the CSRF token of forms:
+
+```php title="tests/Feature/ReportsTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use Database\Factories\UserFactory;
+use Nimbus\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+final class ReportsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_guests_get_401(): void
+    {
+        $this->getJson('/reports')->assertUnauthorized();
+    }
+
+    public function test_users_without_the_ability_get_403(): void
+    {
+        UserFactory::new()->create(['email' => 'ana@example.org', 'emailVerifiedAt' => new \DateTimeImmutable()]);
+        $browser = $this->browser();
+        $browser->post('/login', ['email' => 'ana@example.org', 'password' => 'password'])->assertRedirect('/dashboard');
+
+        $browser->get('/reports')->assertForbidden();
+    }
+
+    public function test_staff_read_the_reports(): void
+    {
+        UserFactory::new()->create(['email' => 'bia@example.com', 'emailVerifiedAt' => new \DateTimeImmutable()]);
+        $browser = $this->browser();
+        $browser->post('/login', ['email' => 'bia@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
+
+        $browser->get('/reports')->assertOk()->assertJson(['reports' => ['2026-12']]);
+    }
+}
+```
+
+```bash test
+pam test
+```
+
+## How the Gate Decides
+
+`check()` runs these steps in order and stops at the first answer:
+
+1. **`before()` hooks.** Each returns `true` (allow), `false` (deny) or `null` (go on).
+2. **The policy of the subject's class**, when the check has a subject (an entity, or its class name) and the class has a policy: the policy's own `before()`, then the method named after the ability in camelCase (`view-any` calls `viewAny()`, `update` calls `update()`).
+3. **The closure** given to `define()` for the ability.
+4. **No rule.** If the subject has a policy but neither the policy nor `define()` covers the ability, the answer is **no**. Otherwise the principal's own `can()` decides. For a token, that means its abilities, except that the bare `*` scope tokens get by default does **not** count here: an ability without a rule needs an explicit scope (`reports:export`) or a namespace one (`reports:*`). `$gate->wildcardScopesGrantUndefinedAbilities()` restores the old behaviour, where `*` granted everything.
+
+A check without a principal is always `false`. The template's `User::can()` returns `false`, so a session user only gets what a rule grants.
+
+```php
+use Nimbus\Auth\Principal;
+
+$gate = $app->gate();
+
+$gate->before(static fn (Principal $user, string $ability): ?bool => $user->identifier() === '1' ? true : null);
+$gate->define('reports:export', static fn (Principal $user): bool => $user->can('reports:*'));
+$gate->policy(Product::class, ProductPolicy::class);
+```
+
+## Policies
+
+A policy is a plain class that the container builds, so its constructor can take dependencies. Each method receives the principal and, when the check has one, the entity:
+
+```php
+namespace App\Policies;
+
+use App\Models\Product;
+use Nimbus\Auth\Principal;
+
+final readonly class ProductPolicy
+{
+    public function viewAny(Principal $user): bool
+    {
+        return true;
+    }
+
+    public function update(Principal $user, Product $product): bool
+    {
+        return $product->ownerId === $user->identifier() && $user->can('products:write');
+    }
+}
+```
+
+A policy may have its own `before(Principal $user, string $ability): ?bool`, which runs before its methods.
+
+:::caution[Policies decide on their own]
+The Gate only looks at a token's scopes for an ability that has no rule (step 4). A policy that only checks ownership (`$product->ownerId === $user->identifier()`) lets **any** token of the owner through, whatever its scopes: a token issued with `orders:read` could edit the product. When a route accepts access tokens, the policy checks the scope too, as `update()` above does with `$user->can('products:write')`. Laravel works the same way, where `tokenCan()` is the policy's job. The `role:` and `role_or_permission:` middleware of [Permissions](/packages/nimbus/permissions/) check the token's scope themselves.
+:::
+
+## On Routes
+
+```php
+$router->put('products/{product}', [ProductController::class, 'update'])->can('update', 'product');
+$router->get('products', [ProductController::class, 'index'])->can('view-any', Product::class);
+$router->post('products', [ProductController::class, 'store'])->can('products:write');
+
+$router->prefix('admin')->can('admin')->group(static function (RouteRegistrar $router): void {
+    // every route of the group requires the `admin` ability
+});
+```
+
+- `can()` implies `auth()`: without a principal the answer is `401` ([Unauthenticated](/problems/unauthenticated/)); with a principal that may not, `403` ([Forbidden](/problems/forbidden/)).
+- `can('update', 'product')` names a route parameter. The Gate finds the entity class whose policy matches the parameter name (`product` → `Product`), loads the entity through the container's route binding (`bindRoute()`, or an entity that implements `RouteBindable`) and passes it to the policy.
+- A parameter that matches no policy is passed to the rule as the raw route segment, a string.
+- `can('view-any', Product::class)` calls the policy with the class name when the route has no `{product}` parameter, for checks that need no instance.
+
+## In Code
+
+Inject the Gate where the decision depends on data the route cannot know:
+
+```php
+use Nimbus\Auth\Gate;
+
+public function update(Product $product, Gate $gate, UpdateProductRequest $input): ProductResource
+{
+    $gate->authorize('update', $product);   // throws 401 without a principal, 403 when denied
+    // ...
+}
+```
+
+`allows($ability, ...$arguments)` and `denies()` return a boolean; `principal()` returns the request's principal or `null`. In views, `@can('update', $product)` and `@cannot` ask the same Gate.
+
+## Reference
+
+| Method | Purpose |
+| --- | --- |
+| `define(string $ability, Closure $callback)` | rule for one ability; the closure receives the principal and the check's arguments |
+| `policy(string $entity, string $policy)` | policy class for an entity class (subclasses included) |
+| `before(Closure $callback)` | hook run before every rule; `true`/`false` decide, `null` goes on |
+| `has(string $ability)` | whether `define()` covers the ability |
+| `check(?Principal, string $ability, array $arguments)` | the decision, for a given principal |
+| `allows()`, `denies()` | the decision for the request's principal |
+| `authorize()` | `allows()` or throw `401`/`403` |
+| `wildcardScopesGrantUndefinedAbilities(bool $grant = true)` | let the bare `*` token scope grant abilities without a rule |
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `401` on a route with `can()` | no principal: the session or token was missing or invalid ([Unauthenticated](/problems/unauthenticated/)) |
+| `403` for a token with the `*` scope | the ability has no rule, and the bare `*` no longer grants it: add a rule, an explicit scope, or call `wildcardScopesGrantUndefinedAbilities()` |
+| `403` for an ability with a subject that has a policy | neither the policy (no method for the ability) nor `define()` covers it: with a policy, an uncovered ability is denied instead of falling back to the token's scopes |
+| `Class "Nimbus\App\Providers\…" not found` at boot | `bootstrap/app.php` imports `Nimbus\App`: write `\App\Providers\…` |
+| The policy receives a string | the route parameter name matches no registered policy, so the raw segment is passed |

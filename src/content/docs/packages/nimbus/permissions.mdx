@@ -1,0 +1,198 @@
+---
+title: Roles & Permissions
+description: Store roles and permissions in the database with pushinbr/nimbus-permission, check them through the Gate and the role and permission middleware, per team when needed.
+examples:
+  template: web
+---
+
+`pushinbr/nimbus-permission` stores roles and permissions in the Arcano database. A role has permissions; a subject receives roles and direct permissions, globally or inside a team. The subject is the principal's identifier (`Principal::identifier()`), so the Gate and the middleware read the same tables your code writes. Its design follows `spatie/laravel-permission`.
+
+## Installation
+
+```bash test
+pam composer require pushinbr/nimbus-permission
+```
+
+The package's `PermissionServiceProvider` is discovered from its `composer.json`. When the application registered `ArcanoServiceProvider` (the `web` and `api` templates do), it:
+
+- registers `Nimbus\Permission\Permissions` in the container, with the application's `Cache\Repository` as a shared cache when there is one;
+- makes that instance the default of the `HasRoles` trait;
+- adds the `PermissionGate` hook to the [Gate](/packages/nimbus/authorization/);
+- registers the `role`, `permission` and `role_or_permission` middleware aliases and the `permission:*` commands.
+
+Without a database the Gate hook abstains, so installing the package changes nothing until roles are assigned.
+
+Publish the migration of its tables once, then run the migrations:
+
+```bash test
+pam bin/nimbus tinker --execute='$app->container()->get(\Nimbus\Database\ArcanoMigrationManager::class)->publish("create_permission_tables", \Nimbus\Permission\PermissionTablesMigration::class);'
+pam exec bin/migrate
+```
+
+It creates `permissions`, `roles`, `role_has_permissions`, `model_has_roles` and `model_has_permissions`. The `team_id` column is `''` for global roles and assignments and never null, so the unique keys hold on SQLite, MySQL and PostgreSQL.
+
+## Quick Start
+
+Protect one route with a permission and one with a role:
+
+```php title="routes.php" test append=routes.php
+$router->get('drafts', static fn (): array => ['drafts' => ['Release notes']])->can('posts.edit');
+$router->get('admin', static fn (): array => ['admin' => true])->auth()->middleware('role:admin');
+```
+
+Give a signed-in user the `editor` role, and the permission route opens while the admin one stays closed:
+
+```php title="tests/Feature/PermissionsTest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use Database\Factories\UserFactory;
+use Nimbus\Permission\Permissions;
+use Nimbus\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+final class PermissionsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_a_role_grants_its_permissions(): void
+    {
+        $user = UserFactory::new()->create(['email' => 'ana@example.com']);
+        $browser = $this->browser();
+        $browser->post('/login', ['email' => 'ana@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
+        $browser->get('/drafts')->assertForbidden();
+        $browser->get('/admin')->assertForbidden();
+
+        $permissions = $this->application()->container()->get(Permissions::class);
+        $permissions->createRole('editor', permissions: ['posts.edit', 'posts.publish']);
+        $permissions->assignRole($user->identifier(), 'editor');
+
+        $browser->get('/drafts')->assertOk()->assertJson(['drafts' => ['Release notes']]);
+        $browser->get('/admin')->assertForbidden(); // editor is not admin
+        self::assertSame(['posts.edit', 'posts.publish'], $permissions->permissionsOf($user->identifier()));
+    }
+}
+```
+
+```bash test
+pam test --filter PermissionsTest
+```
+
+In the `web` template, a user's identifier is its numeric id (`"1"`), so that is the subject. Apps whose tokens use another form (`user:42`) assign roles to that form instead.
+
+## Roles, Permissions and Assignments
+
+`Permissions` enters the container when the application boots. Take it as a parameter in a route or controller (`Permissions $permissions`); in a script, command or seeder, get it from the container after `$app->boot()`. In `bootstrap/app.php`, before the boot, it does not exist yet, and `get()` throws `Unable to resolve parameter $database`.
+
+```php
+use Nimbus\Permission\Permissions;
+
+$permissions = $app->container()->get(Permissions::class);
+
+$permissions->createRole('editor', permissions: ['posts.edit', 'posts.publish']); // creates what is missing
+$permissions->assignRole('user:42', 'editor');
+$permissions->givePermissionTo('user:42', 'reports.view');
+
+$permissions->hasRole('user:42', ['admin', 'editor']);     // true: any of the list
+$permissions->hasPermission('user:42', 'posts.publish');   // true: through the role
+$permissions->permissionsOf('user:42');                    // ['posts.edit', 'posts.publish', 'reports.view']
+
+$permissions->revokePermissionFromRole('editor', 'posts.publish');
+$permissions->syncRoles('user:42', ['viewer']);
+$permissions->deleteRole('editor');
+```
+
+Other methods: `createPermission()`, `deletePermission()`, `permissions()`, `roles()`, `findRole()`, `givePermissionToRole()`, `permissionsOfRole()`, `removeRole()`, `revokePermissionTo()`, `rolesOf()`, `hasAllRoles()` and `hasAnyPermission()`.
+
+On the user entity, the `HasRoles` trait gives the same methods without repeating the subject:
+
+```php
+use Nimbus\Permission\HasRoles;
+
+#[Entity(role: 'user', table: 'users')]
+class User
+{
+    use HasRoles;
+
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+}
+
+$user->assignRole('editor');
+$user->hasPermissionTo('posts.edit');
+$user->getRoleNames();
+```
+
+The trait's subject is `authIdentifier()` when the entity has it (`Nimbus\Auth\AuthUser`, as the template's `User` does), otherwise `{lowercase class}:{id}` (`user:42`). Override `permissionSubject()` when your tokens use another form. For subjects that are not entities (API clients, service accounts), `new PermissionSubject('client:billing')` has the same methods.
+
+## Teams
+
+With teams, a role can be global (empty `team_id`) or belong to a team, and so can an assignment. Inside team T, the subject's global assignments and those of team T count; outside any team, only the global ones.
+
+```php
+use Nimbus\Permission\TeamContext;
+
+$permissions->createRole('owner', 'team-7', ['projects.delete']); // a team's role
+$permissions->assignRole('user:42', 'member', 'team-7');           // a global role assigned in a team
+$permissions->hasPermission('user:42', 'projects.delete', 'team-7');
+
+// in an application middleware, once the request's team is known:
+TeamContext::set($container, $teamId);
+```
+
+Methods with a `?string $team = null` parameter use the request's `TeamContext` when the argument is missing; `Permissions::GLOBAL` (`''`) forces the global scope. `TeamContext` lives in the container's request scope and ends with the request, so it never leaks into the next request of the worker.
+
+## The Gate
+
+The `PermissionGate` hook makes a permission authorize the ability of the same name: `->can('posts.edit')`, `$app->gate()->allows('posts.edit')` and the `permission:` middleware pass when the principal has the permission. Without it, the hook returns `null` and the Gate goes on to policies, definitions and token scopes.
+
+A token principal also needs a scope that covers the permission (`*`, `posts.*` or `posts.edit`): a token issued with only `orders:read` does not get `posts.edit` from its owner's role.
+
+## Middleware
+
+```php
+$router->get('admin', AdminController::class)->auth()->middleware('role:admin|super-admin');
+$router->post('posts', [PostController::class, 'store'])->auth()->middleware('permission:posts.create');
+$router->get('reports', ReportController::class)->auth()->middleware('role_or_permission:admin|reports.view');
+```
+
+`|` separates alternatives (one is enough). They answer `401` without a principal and `403` without the role or permission; put them after `auth()`. `permission:` goes through the Gate.
+
+For a token principal, `role:` and the role branch of `role_or_permission:` count only the roles that the token's scope names as `role:<name>` (`role:admin`, `role:*` or `*`). A token issued with only `orders:read` does not pass `role:admin`, even if its owner is an admin. To allow it, put the role in the scope when you issue the token:
+
+```php
+$token = $tokens->issue('user:42', ['orders:read', 'role:admin'], ttlSeconds: 900);
+```
+
+The scope never grants a role the owner does not have, and sessions and other non-token principals keep all their roles. `$user->hasRole()` (`HasRoles`) reads the user's roles and knows nothing about the token: inside a token route, use the middleware or the Gate. Without the aliases (`new App(discoverPackages: false)` without the provider), use the classes: `new RoleMiddleware($container, ['admin'])`.
+
+## Cache
+
+Each check loads the subject's roles and permissions once per request; the result lives in the request scope and ends with it. With a shared `Cache\Repository` (Redis, database), it is also cached between requests and workers for `cacheSeconds` (300 by default).
+
+Every change made through `Permissions` invalidates both: the shared cache key includes a version that each change increments. Changes written straight to the tables need `$permissions->forgetCachedPermissions()` or `pam bin/nimbus permission:cache-reset`. To configure the cache yourself, bind your own instance before the boot: `$app->container()->instance(Permissions::class, new Permissions($databases, $app->container(), $cache, cacheSeconds: 600))`.
+
+## Console
+
+| Command | What it does |
+| --- | --- |
+| `permission:create-role editor posts.edit posts.publish [--team=T]` | creates the role and gives it the permissions |
+| `permission:create-permission posts.delete` | creates the permission |
+| `permission:assign-role user:42 editor [--team=T]` | assigns the role |
+| `permission:show [user:42] [--team=T]` | lists roles and permissions, or what the subject has |
+| `permission:cache-reset` | invalidates the cache of every worker |
+
+Run them with `pam bin/nimbus <command>`.
+
+## Troubleshooting
+
+| Symptom | Cause |
+| --- | --- |
+| `Unable to resolve parameter $database` | `Permissions` was fetched before `$app->boot()`, or `ArcanoServiceProvider` is not registered |
+| `403` although the user has the role | the role was assigned to another subject form (`user:42` while the principal's identifier is `42`) |
+| A token gets `403` on `role:admin` | the token's scope does not name `role:admin`: issue it with that scope |
+| A change made with SQL does not apply | call `forgetCachedPermissions()` or `permission:cache-reset` |
+| `role` is an unknown middleware | the provider was not discovered (`discoverPackages: false`): use `RoleMiddleware` directly |
