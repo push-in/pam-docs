@@ -117,7 +117,11 @@ In version 0.5.2, when the native side fails with an error message instead of a 
 | `DeviceKey::exists(…)`, `DeviceKey::delete(…)` | `(AuthOperationState $state, ?string $error)` |
 | `DeviceKey::deviceIdHash(Closure $complete)` | `(?string $sha256Hex, ?string $error)` |
 
-`DeviceKeyPublicKey` has `publicKey` (the SubjectPublicKeyInfo DER, base64url), `protection` (`SecureElement`, `TrustedEnvironment` or `Software`) and `created`. Register the public key with your backend at login, then sign each sensitive request; verify on the server with `openssl_verify($message, $der, $pem, OPENSSL_ALGO_SHA256)`. Messages are 1 to 64 KiB of UTF-8. Signing with StrongBox can take a few hundred milliseconds. On iOS keys survive a reinstall; on Android they do not.
+`DeviceKeyPublicKey` has `publicKey` (the SubjectPublicKeyInfo DER, base64url), `protection` (`SecureElement`, `TrustedEnvironment` or `Software`) and `created`. Register the public key with your backend at login, then sign each sensitive request; verify on the server with `openssl_verify($message, $der, $pem, OPENSSL_ALGO_SHA256)`. Messages are 1 to 64 KiB of UTF-8.
+
+A signature proves only that the key signed that exact message, so the message has to bind the request: the method, the path, a SHA-256 of the body, a timestamp and a nonce, for example `"POST|/api/transfer|{$bodySha256}|{$timestamp}|{$nonce}"`. Prefer a nonce the server issued as a challenge. The server rebuilds the message from the request it received, and refuses an old timestamp and a nonce it has already seen; a signature of a fixed text, or of the body alone, can be replayed forever.
+
+`protection` is reported by the app itself. Version 0.5.2 has no key attestation, so the server cannot rely on that field to require a hardware-backed key: a modified app can send any value. To enforce it, verify the platform attestation (Play Integrity or Android key attestation, App Attest on iOS) on the server. Signing with StrongBox can take a few hundred milliseconds. On iOS keys survive a reinstall; on Android they do not.
 
 ### Pkce
 

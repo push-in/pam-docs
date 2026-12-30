@@ -9,6 +9,8 @@ examples:
 
 The flag definitions come from your server as a JSON document, signed with Ed25519, so a proxy or a tampered cache cannot turn features on. The plugin verifies the signature, refuses expired and older documents, and keeps the last good one on the device for offline starts. It never fetches anything itself: the app downloads the document with its own HTTP client.
 
+The signature protects the document, not the decision: flags are evaluated on the device, so a modified app can turn any flag on. Flags are not authorization. The server checks access to anything paid or restricted on every request.
+
 This page describes version **0.4.0**.
 
 ## Installation
