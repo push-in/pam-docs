@@ -216,8 +216,11 @@ was installed. Rebuild it.
 
 **The iOS widget stays empty, or shows only the placeholder "PAM Native".** The
 app and the extension do not share the App Group: check that signing gave both
-bundle identifiers `group.<application-id>.pam-native`. When the app cannot open
-the group, `update()` fails with the message `group`. The extension finds the
+bundle identifiers `group.<application-id>.pam-native`. A missing App Group
+entitlement usually does not make `update()` fail: iOS still returns
+`UserDefaults` for the suite name, and the extension never sees what the app
+wrote. `update()` fails with the message `group` only when iOS returns no
+`UserDefaults` for the suite name. The extension finds the
 group by removing `.widgets` from its own bundle identifier, so an application
 ID that itself contains `.widgets` (such as `com.example.widgets.app`) breaks
 that lookup in 0.2.2.

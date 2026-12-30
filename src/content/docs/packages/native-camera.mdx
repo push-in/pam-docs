@@ -394,10 +394,15 @@ the session refused an input or output.
 **`ConfigurationFailed` with `Camera host has no lifecycle owner` (Android).**
 The view was created outside a lifecycle-aware Activity.
 
-**`CaptureFailed` with `Photo capture is not enabled`.** The mode is `Video`, the
-camera was not running yet, or `active` is `false`. `RecordingFailed` with
-`Video capture is not enabled` is the same for video. On iOS it is also sent when
-a second `startRecording()` arrives while a recording is running.
+**`CaptureFailed` with `Photo capture is not enabled`.** On iOS: the mode is
+`Video`, the camera was not running yet, or `active` is `false`. On Android: the
+photo use case was never bound, because the mode is `Video` or the camera has not
+started yet. With `active` set to `false`, Android keeps the last photo use case
+and still tries the capture; an error from CameraX then arrives as `CaptureFailed`
+with CameraX's own message. `RecordingFailed` with `Video capture is not enabled`
+is the same for video, and a CameraX recording error arrives as `RecordingFailed`.
+On iOS it is also sent when a second `startRecording()` arrives while a recording
+is running.
 
 **Codes or processor results never arrive.** `codeScanner()` or
 `frameProcessors()` was added after the camera started. Set it in the first

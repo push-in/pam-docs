@@ -27,8 +27,10 @@ pam composer require pushinbr/pam-native-gpu
 pam doctor --fix
 ```
 
-The plugin manifest accepts PAM Native 0.8.0 up to, but not including, 2.0.0,
-and requires the core capabilities `runtime.modules.v1` and `wire.binary.v1`.
+The plugin manifest declares PAM Native 0.8.0 up to, but not including, 2.0.0,
+and requires the core capabilities `runtime.modules.v1` and `wire.binary.v1`. The
+`capabilities` field only exists in the plugin schema from PAM Native 1.0.0, so
+use PAM Native 1.0.0 or later; a 0.x core rejects the manifest.
 The package needs PHP 8.5. Rebuild the app after installing it: the view exists
 only in a binary built with the plugin.
 
@@ -117,9 +119,12 @@ new GpuProgram(string $glsl, string $metal, array $uniforms = [])
 | Argument | Rule (checked in PHP) |
 | --- | --- |
 | `$glsl`, `$metal` | 1 to 65,536 bytes each, no NUL byte |
-| `$uniforms` | At most 64 entries. Names match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, values are finite `int` or `float` |
+| `$uniforms` | At most 64 entries. Names match `^[A-Za-z_][A-Za-z0-9_]{0,63}$`, values must be finite |
 
-A broken rule throws `InvalidArgumentException`. The uniforms are kept sorted by
+A broken rule throws `InvalidArgumentException`. Pass `int` or `float` values
+only: the check casts each value to `float`, so strings and booleans are not
+rejected (a string then fails on the device, in the GL thread), and a non-string
+key throws `TypeError`. The uniforms are kept sorted by
 name, so `uniformsJson()` gives the same string for the same values.
 
 ### `GpuView::make()`

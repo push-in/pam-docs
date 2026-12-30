@@ -136,7 +136,7 @@ store answers.
 | `transactionIdentifier` | `orderId` (can be empty) | the transaction `id` |
 | `verification` | purchase token | JWS |
 | `state` | `SubscriptionPurchaseState` | `SubscriptionPurchaseState` |
-| `message` | always `null` in 0.2.1 (see Troubleshooting) | always `null` in 0.2.1 |
+| `message` | `null` on success; `''` for a failure with an empty error text (see Troubleshooting) | always `null` in 0.2.1 |
 
 `SubscriptionPurchaseState` is `Purchased` (1), `Pending` (2), `Cancelled` (3) or
 `Failed` (4). A cancelled purchase arrives as `Cancelled` with an empty
@@ -217,12 +217,14 @@ failed PHPUnit assertion, is caught by the runtime and reported to
 ## Troubleshooting
 
 **A failed purchase never calls the callback.** In 0.2.1, when the store answers
-with an error (for example `Product not found.`, `Subscription offer not found.`
-or `Subscriptions require an Activity context.` on Android, or an unverified
-StoreKit transaction on iOS), `purchase()` tries to decode the error text as
-values and throws `Wire payload is truncated.`. The callback does not run, and
-the exception goes to `App::onError()`. `SubscriptionTransaction::$message` is
-therefore never set. Do not wait on the callback to re-enable a "Subscribe"
+with a non-empty error text (for example `Product not found.`, `Subscription
+offer not found.` or `Subscriptions require an Activity context.` on Android, or
+an unverified StoreKit transaction on iOS), `purchase()` tries to decode the
+error text as values and throws `Wire payload is truncated.`. The callback does
+not run, and the exception goes to `App::onError()`. When the error text is
+empty (Android forwards an empty Play `debugMessage` as is), the callback runs
+with state `Failed` and `message` `''`. A non-empty
+`SubscriptionTransaction::$message` is therefore never set. Do not wait on the callback to re-enable a "Subscribe"
 button; re-enable it on screen focus or after a timeout, and treat the server
 state as the source of truth.
 

@@ -138,7 +138,8 @@ A record is `['id', 'kind', 'name', 'timestampNs', 'durationMs', 'data']`.
 `Network` 3, `Performance` 4, `Error` 5, `Mutation` 6, `Frame` 7. Compare it with
 `RecordKind::Event->value`. `timestampNs` comes from `hrtime()`: a monotonic
 clock, not a date. The record's own `durationMs` is set only on `Network`
-records; a `Performance` record carries its duration in `data['durationMs']`. A name is 1 to 160 characters without control characters.
+records; a `Performance` record carries its duration in `data['durationMs']`. A name is 1 to 160 characters with no character in U+0000–U+001F (0.3.3 still
+accepts one trailing newline).
 
 ### `NetworkTransaction`
 
@@ -266,7 +267,7 @@ capacity or record less data.
 `$capacity` is out of range.
 
 **`Invalid DevTools record name.`** The name is empty, longer than 160
-characters or has a control character.
+characters or has a character in U+0000–U+001F other than one trailing newline.
 
 **`Unknown performance mark: feed.start`.** `measure()` names a mark that was
 never set, or was removed by `clear()`.
