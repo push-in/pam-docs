@@ -1,40 +1,167 @@
 ---
 title: PAM Native Plugin Kit
-description: Scaffold cross-platform PAM Native packages, validate manifests, and compile one typed IDL into deterministic PHP, Kotlin, and Swift contracts.
+description: Create a PAM Native plugin package, validate its manifest against the installed core's schema, compile one typed IDL into PHP, Kotlin and Swift, and run the conformance checks in CI.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-plugin-kit` is the toolkit for writing a [PAM Native plugin](/native/plugins/). It is a development dependency with one command, `pam-native-plugin`, that:
+
+- **`new`** creates a plugin package: Composer metadata, plugin manifest, IDL, PHP provider, Kotlin and Swift modules, a test entry point, a CI workflow, README, CHANGELOG and license;
+- **`validate`** checks a `pam-native.plugin.json` against the plugin schema of the PAM Native core installed next to it;
+- **`compile`** turns one typed IDL into matching PHP, Kotlin and Swift contracts;
+- **`conformance`** runs the eight checks a plugin should pass before release.
+
+Everything is plain PHP: the commands run on Linux, macOS or Windows without the Android SDK or Xcode, which makes them a good first CI job.
+
+This page describes version **0.6.4**.
+
+## Installation
+
+Add the kit as a development dependency of a PAM Native project, or of the plugin repository itself:
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
-pam composer require pushinbr/pam-native-plugin-kit
-pam doctor
-pam native dev
+pam composer require --dev pushinbr/pam-native-plugin-kit
 ```
+
+Run the command through PAM, so it uses the same PHP as the rest of the project:
 
 ```bash
-pam vendor/bin/pam-native-plugin new acme/pam-native-biometric ./pam-native-biometric
-pam vendor/bin/pam-native-plugin validate ./pam-native-biometric/pam-native.plugin.json
-pam vendor/bin/pam-native-plugin compile ./pam-native-biometric/pam-native.idl.json ./generated
+pam exec vendor/bin/pam-native-plugin
 ```
 
-`Scaffolder` creates a package plus CI; `ManifestValidator` verifies metadata,
-native sources, and contracts; `IdlCompiler` emits deterministic PHP/Kotlin/
-Swift; `Diagnostic` and `ValidationResult` expose typed findings.
+Without arguments, or with a wrong one, it prints its usage and exits with status 2. A command that fails exits with status 1.
 
-IDL coded variants are sequential integer enums beginning at `1`; gaps and
-string variants fail compilation. Commit generated output, regenerate into a
-temporary directory in CI, and require a clean diff. PAM records manifest and
-IDL digests in `.pam-native/plugins.lock.json`.
+The kit validates against the schema of the installed `pushinbr/pam-native`. Without one, it uses the copy of the PAM Native 1.61.0 schema it ships, and `validate` names which one it used.
 
-The `vendor/bin` commands are package tooling available after installation
-through `pam composer`.
+## Quick start
 
-Diagnostics use integer-backed `DiagnosticSeverity`; invalid IDL raises
-`IdlException`. Apple manifest requirements are modeled by
-`IosExtensionKind` and `SwiftPackageRequirementKind` rather than free-form
-strings.
+Create a plugin, check it, and compile its contracts:
+
+```bash test
+pam composer require --dev pushinbr/pam-native-plugin-kit:^0.6.4
+pam exec vendor/bin/pam-native-plugin new acme/pam-native-hello ../pam-native-hello
+pam exec vendor/bin/pam-native-plugin validate ../pam-native-hello/pam-native.plugin.json
+pam exec vendor/bin/pam-native-plugin conformance ../pam-native-hello
+pam exec vendor/bin/pam-native-plugin compile ../pam-native-hello/pam-native.idl.json ../pam-native-hello/generated
+test -f ../pam-native-hello/generated/Contracts.swift
+rm -rf ../pam-native-hello
+```
+
+`validate` prints `Plugin manifest is valid (pushinbr/pam-native 1.61.0 plugin schema).`, and `conformance` one `[pass]` line per check.
+
+## Commands
+
+### new
+
+```text
+pam-native-plugin new <vendor/package> <directory>
+```
+
+The package name is a lowercase Composer name, and the directory must not exist yet (`Destination already exists: …`). For `acme/pam-native-hello`, the generated package has:
+
+| File | Content |
+| --- | --- |
+| `composer.json` | type `pam-native-plugin`, `pushinbr/pam-native` `^1.61` (the installed core's minor), PSR-4 `Acme\PamNative\PamNativeHello\` |
+| `pam-native.plugin.json` | core range 1.61.0 to < 2.0.0, Android minSdk 26, iOS 15.0, one module named `acme.pam-native-hello` |
+| `pam-native.idl.json` | an `OperationState` enum and an `OperationResult` record to start from |
+| `src/PamNativeHelloPluginProvider.php` | the plugin provider |
+| `android/…/PamNativeHelloModule.kt`, `ios/Sources/PamNativeHelloModule.swift` | modules that answer a `health` method and refuse others with `Unknown method:` |
+| `tests/run.php`, `.github/workflows/ci.yml` | the test entry point (`composer test`) and a CI workflow |
+
+If a file cannot be written, the files already created are removed.
+
+### validate
+
+```text
+pam-native-plugin validate <manifest>
+```
+
+Reads the manifest (at most 1 MiB) and checks it against the JSON Schema of the core, then the rules a schema cannot express: every source directory and file the manifest names exists, the core range is not empty (`minimum` below `maximumExclusive`), capabilities and bindings are not repeated, and the PAM Native range in the README matches the manifest. Each problem prints one line to standard error, `SEVERITY [code] path: message`, for example:
+
+```text
+ERROR $.android.minSdk: Number must be greater than or equal to 24.
+ERROR $.modules[0].name: The string should match pattern: ^[a-z0-9][a-z0-9._-]{0,63}$.
+```
+
+The command exits with status 1 when any error was found. Warnings do not fail it.
+
+### compile
+
+```text
+pam-native-plugin compile <idl> <output>
+```
+
+Writes `Contracts.php`, `Contracts.kt` and `Contracts.swift` to the output directory, overwriting them. The IDL is a JSON object:
+
+```json title="pam-native.idl.json"
+{
+    "version": 1,
+    "namespace": "Acme.PamNativeHello",
+    "enums": {
+        "OperationState": { "Pending": 1, "Succeeded": 2, "Failed": 3 }
+    },
+    "records": {
+        "OperationResult": { "state": "OperationState", "message": "string?" }
+    }
+}
+```
+
+- `version` is 1; the namespace has at least two segments, each starting with an uppercase letter.
+- Enum values are integers in sequence from 1: a gap or a string value fails (`Enum X values must be sequential integers starting at 1; expected N.`).
+- Field types are `string`, `int`, `float`, `bool`, `bytes` or one of the enums, with `?` for an optional field. A record cannot contain another record.
+
+The PHP classes go to the `Acme\PamNativeHello\Generated` namespace (a `readonly` class per record, an `int`-backed enum per enum), the Kotlin ones to the `acme.pamnativehello.generated` package. The output is byte-for-byte the same on every run: commit it, regenerate into a temporary directory in CI and fail on any difference.
+
+### conformance
+
+```text
+pam-native-plugin conformance <plugin-directory> [--json]
+```
+
+Runs eight checks and prints `[pass]` or `[fail]` with the check number for each; `--json` prints the report as JSON (`schemaVersion` 1, with a `resultCode` per check, 1 for passed and 2 for failed). The command exits with status 0 only when all checks pass.
+
+| # | Check |
+| --- | --- |
+| 1 | The plugin manifest is valid and bounded |
+| 2 | The typed IDL compiles for PHP, Kotlin and Swift |
+| 3 | Generation is byte-for-byte deterministic |
+| 4 | Composer metadata declares a PAM Native plugin and a test command |
+| 5 | Android declares bounded native sources |
+| 6 | iOS declares bounded native sources |
+| 7 | A portable plugin test entry point is present |
+| 8 | Autoloaded PHP uses only extensions the Android and iOS PHP runtime includes |
+
+Check 8 needs `pushinbr/pam-native` installed next to the kit, and fails with `Install pushinbr/pam-native next to the kit: …` without it. The checks read bounded inputs (1 MiB per document, 256 native files) and refuse symbolic links that leave the plugin directory.
+
+## Using it in a plugin's CI
+
+A plugin repository can run the kit on every push, before any job that needs an SDK:
+
+```bash
+pam composer install
+pam exec vendor/bin/pam-native-plugin validate pam-native.plugin.json
+pam exec vendor/bin/pam-native-plugin conformance "$PWD"
+pam exec vendor/bin/pam-native-plugin compile pam-native.idl.json /tmp/contracts
+diff -r generated /tmp/contracts
+```
+
+Then build the plugin into a real host with `pam native plugin:harness`, as [Writing Plugins](/native/plugins/) describes.
+
+## PHP API
+
+The commands are thin wrappers over classes in `Pam\Native\PluginKit`, which a custom tool can call directly: `Scaffolder::create($package, $directory)`, `ManifestValidator::validateFile($path)` (a `ValidationResult` with `passed()` and a list of `Diagnostic`), `Idl\IdlCompiler::compileFile($path)` (an array with `php`, `kotlin` and `swift` sources; invalid input throws `Idl\IdlException`) and `ConformanceRunner::run($directory)` (a `ConformanceReport` with `passed()` and `toArray()`).
+
+## Troubleshooting
+
+**`ERROR … Number must be greater than or equal to 24.`** The manifest uses a value the installed core does not accept. Upgrade `pushinbr/pam-native`, or keep the plugin inside the range of the core your users have.
+
+**`validate` uses the bundled schema.** `pushinbr/pam-native` is not installed where the kit runs. Install it as a development dependency of the plugin so the check follows the core you test against.
+
+**`Destination already exists`.** `new` never writes into an existing directory: pick a new one.
+
+**`IDL namespace must be a qualified identifier.`** Use at least two segments, such as `Acme.Hello`.
+
+The [README](https://github.com/push-in/pam-native-plugin-kit) lists the conformance evidence in detail.

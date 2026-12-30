@@ -1,51 +1,188 @@
 ---
 title: PAM Native Sync
-description: Build offline-first synchronization with an idempotent outbox, ordered batches, cursors, tombstones, retry budgets, and deterministic conflicts.
+description: "Offline-first data for PAM Native apps from PHP: a durable outbox in SQLite, cursor-based pulls, conflict policies, retry budgets and CRDT maps, over a small JSON protocol any server can speak."
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-sync` lets a PAM Native app write while offline and reconcile with the server later. Each local change goes into an **outbox** kept in SQLite. `synchronize()` pushes the outbox to the server, then pulls the server's changes since the last **cursor** and applies them under a **conflict policy**. A change the server keeps refusing is dropped after a retry budget, so one bad record cannot block the rest.
+
+The plugin is plain PHP over the core [SQLite](/native/database/) and [HTTP](/native/networking/) modules: it adds no native code, no permission and no background work. The app decides when to sync, for example on start, after a write and when the network comes back.
+
+This page describes version **0.2.2**.
+
+## Installation
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-sync
-pam doctor
-pam native dev
 ```
+
+| Platform | Minimum |
+| --- | --- |
+| Android | API 26 |
+| iOS | 15.0 |
+
+There is no platform setup.
+
+## Quick start
 
 ```php
+use Pam\Native\Sync\ConflictPolicy;
+use Pam\Native\Sync\PolicyConflictResolver;
+use Pam\Native\Sync\Storage\SQLiteSyncStore;
+use Pam\Native\Sync\SyncEngine;
+use Pam\Native\Sync\SyncOperation;
+use Pam\Native\Sync\SyncRunReport;
+use Pam\Native\Sync\SyncRunState;
+use Pam\Native\Sync\Transport\HttpSyncTransport;
+
 $engine = new SyncEngine(
     new SQLiteSyncStore(),
-    $transport,
-    new PolicyConflictResolver(ConflictPolicy::LastWriteWins),
+    new HttpSyncTransport(
+        endpoint: 'https://api.example.com/pam-native/sync',
+        clientIdentifier: $installId,
+        tokenProvider: fn (): ?string => $session->accessToken(),
+    ),
+    new PolicyConflictResolver(ConflictPolicy::ServerWins),
 );
-$engine->upsert('todos', 'todo-42', ['title' => 'Ship'], 7, fn ($operation) => null);
-$engine->synchronize(fn (SyncRunReport $report) => null);
+
+// A local edit: saved in the outbox at once, sent on the next synchronize().
+$engine->upsert('todos', 'todo-42', ['title' => 'Ship', 'done' => false], 7, function (SyncOperation $operation): void {});
+
+$engine->synchronize(function (SyncRunReport $report): void {
+    if ($report->state === SyncRunState::Failed) {
+        // offline or server error: the outbox is kept, try again later
+    }
+});
 ```
 
-`SyncEngine` queues local mutations and coordinates push/pull;
-`SQLiteSyncStore` persists outbox/cursor/replicas/attempts/tombstones;
-`SyncTransport` is provider-neutral; conflict resolvers make decisions;
-`SyncRunReport` summarizes state/counts/conflicts.
+`7` is the server version of the record the edit started from (its `baseVersion`); use `0` for a new record. Build the engine once and keep it: a second `synchronize()` while one is running throws `LogicException: A synchronization run is already active.`
 
-Use stable idempotency IDs, monotonic server versions, transactional remote
-changes plus cursor advancement, explicit retry/tombstone policy, and a domain
-conflict strategy. HTTP, Realtime, and Laravel adapters remain separate
-packages—the engine is not a database wrapper or hidden transport.
+## API
 
-## Complete synchronization contracts
+| Member | Notes |
+| --- | --- |
+| `new SyncEngine(SyncStore $store, SyncTransport $transport, ConflictResolver $resolver = new PolicyConflictResolver(), int $batchSize = 100, int $maxAttempts = 8, int $maxPullPages = 100)` | batch 1 to 1000, attempts 1 to 100, pages 1 to 10000 |
+| `upsert(string $collection, string $recordIdentifier, array $payload, int $baseVersion, Closure $complete)` | queues a create or update; the callback receives the `SyncOperation` |
+| `delete(string $collection, string $recordIdentifier, int $baseVersion, Closure $complete)` | queues a delete |
+| `synchronize(Closure $complete)` | push, then pull; the callback receives a `SyncRunReport` |
 
-`SyncStore` is the persistence interface; implementations are
-`SQLiteSyncStore` and `InMemorySyncStore`. `SyncOperation` represents queued
-intent, `RemoteChange` represents server state, and `SyncPushResult` /
-`SyncPullResult` are transport outcomes. Implement `ConflictResolver` for
-domain-specific resolution or use `PolicyConflictResolver` for a declared
-policy.
+`SyncRunReport` has `state` (`Succeeded`; `Partial` when the server rejected some operations; `Failed`), `pushed`, `pulled`, `conflicts`, `cursor` and `message`. Collection and record identifiers are 1 to 128 characters of `A-Z a-z 0-9 _ . : -`; PHP throws `InvalidArgumentException` otherwise.
 
-`SyncOperationKind` uses `Upsert=1` and `Delete=2`; `SyncOperationState` uses
-`Pending=1`, `InFlight=2`, `Acknowledged=3`, `Failed=4`; `SyncRunState` uses
-`Succeeded=1`, `Partial=2`, `Failed=3`. `SyncPluginProvider` registers the
-engine integration.
+**Stores.** `SQLiteSyncStore(string $database = 'pam-sync.db', string $scope = 'default')` keeps the outbox, the records and the cursor in three tables (`pam_sync_outbox`, `pam_sync_records`, `pam_sync_cursors`); remote changes and the new cursor are committed in one transaction. Read your data from `pam_sync_records` with the core `SQLite` API. `InMemorySyncStore` keeps everything in memory, for tests.
+
+**Conflicts.** `PolicyConflictResolver` decides whether a pulled change replaces a record that still has a pending local edit: `ServerWins` (the default), `ClientWins`, `LastWriteWins` (compares the server time with the device time, so it depends on the device clock) or `Custom` with a closure `function (?SyncOperation $local, RemoteChange $remote): bool`.
+
+**Retries.** An operation the server rejects is retried on the next runs, up to `$maxAttempts`. Then the in-memory store drops it, and the SQLite store keeps it marked as failed, with the last error.
+
+**CRDTs.** For fields edited on several devices at once, `Crdt\LastWriteWinsMap` with a `Crdt\HybridLogicalClock` merges edits in any order to the same result: `assign()`, `remove()`, `merge()`, `snapshot()` and `restore()`.
+
+## Server protocol
+
+`HttpSyncTransport` sends every request as `POST` with a JSON body to one endpoint, with `Authorization: Bearer <token>` when the token provider returns one. A push sends the outbox; a pull sends the cursor:
+
+```json
+{"clientId": "install-1", "cursor": "c-41", "limit": 100, "operations": [
+    {"id": "9f2c…", "collection": "todos", "recordId": "todo-42", "kind": 1, "payload": {"title": "Ship"},
+     "baseVersion": 7, "clientTimestampMillis": 1767225600000, "attempts": 0}
+]}
+```
+
+The server answers with the outcome of each operation (`status` 1 applied, 2 rejected, 3 conflict, 4 still processing), the changes after the cursor, the new cursor and whether more pages follow:
+
+```json
+{"outcomes": [{"id": "9f2c…", "status": 1}],
+ "changes": [{"collection": "todos", "recordId": "todo-7", "kind": 1, "payload": {"title": "Buy milk"}, "version": 12, "serverTimestampMillis": 1767225700000}],
+ "cursor": "c-42", "hasMore": false}
+```
+
+`kind` is 1 for an upsert and 2 for a delete. A status other than 2xx fails the run with `Sync server returned HTTP <code>.`. For a Laravel backend, [`pushinbr/pam-native-sync-laravel`](/packages/native-laravel-sync/) implements this protocol. Use an `https://` endpoint: the transport does not refuse plain HTTP.
+
+## Known issues in 0.2.2
+
+- When a **pull** fails (network error, 5xx, invalid JSON), the run never reports and the engine stays "running": every later `synchronize()` throws `A synchronization run is already active.` until the app restarts (to be fixed in a later release). A failing push is reported normally.
+- `synchronize()` always sends a push request, even with an empty outbox.
+- The outbox and the records are stored unencrypted in the SQLite file. Keep secrets out of synced payloads.
+
+## Testing
+
+The engine is plain PHP: give it an `InMemorySyncStore` and a transport written in the test, and check what reaches the server and what comes back:
+
+```bash test
+pam composer require pushinbr/pam-native-sync:^0.2.2
+```
+
+```php title="tests/TodoSyncTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Sync\Contracts\SyncTransport;
+use Pam\Native\Sync\RemoteChange;
+use Pam\Native\Sync\Storage\InMemorySyncStore;
+use Pam\Native\Sync\SyncEngine;
+use Pam\Native\Sync\SyncOperationKind;
+use Pam\Native\Sync\SyncPullResult;
+use Pam\Native\Sync\SyncPushResult;
+use Pam\Native\Sync\SyncRunReport;
+use Pam\Native\Sync\SyncRunState;
+use PHPUnit\Framework\TestCase;
+
+final class TodoSyncTest extends TestCase
+{
+    public function testPushesTheOutboxAndAppliesServerChanges(): void
+    {
+        $server = new class implements SyncTransport {
+            public array $received = [];
+
+            public function push(array $operations, Closure $complete): void
+            {
+                $this->received = $operations;
+                $complete(new SyncPushResult(array_map(fn ($operation) => $operation->identifier, $operations)));
+            }
+
+            public function pull(string $cursor, int $limit, Closure $complete): void
+            {
+                $complete(new SyncPullResult('c-1', [
+                    new RemoteChange('todos', 'todo-7', SyncOperationKind::Upsert, ['title' => 'Buy milk'], 12, 1767225700000),
+                ]));
+            }
+        };
+        $store = new InMemorySyncStore();
+        $engine = new SyncEngine($store, $server);
+
+        $engine->upsert('todos', 'todo-42', ['title' => 'Ship'], 0, function (): void {});
+        $report = null;
+        $engine->synchronize(function (SyncRunReport $result) use (&$report): void {
+            $report = $result;
+        });
+
+        $this->assertSame('todo-42', $server->received[0]->recordIdentifier);
+        $this->assertSame(SyncRunState::Succeeded, $report->state);
+        $this->assertSame([1, 1, 'c-1'], [$report->pushed, $report->pulled, $report->cursor]);
+        $this->assertSame('Buy milk', $store->record('todos', 'todo-7')['payload']['title']);
+    }
+}
+```
+
+```bash test
+pam test --filter TodoSyncTest
+```
+
+To test `HttpSyncTransport` itself, answer the core `http` module's `request` method with [`pushinbr/pam-native-testing`](/packages/native-testing/) (`['statusCode' => 200, 'body' => json_encode($response)]`).
+
+## Troubleshooting
+
+**`A synchronization run is already active.`** Another run is in progress, or a failed pull left the engine stuck (see [Known issues](#known-issues-in-022)). Keep one engine, and do not start a run from the callback of another.
+
+**`Sync server returned HTTP 401.`** The token provider returned no token or an expired one. It is called for every request, so return the current access token.
+
+**`Invalid sync response: …`.** The server's JSON does not follow the [protocol](#server-protocol): check the field names and that `cursor` is a string.
+
+**A local edit disappears after a sync.** Under `ServerWins`, a pulled change replaces the record even with your edit still pending. Use `ClientWins` or a custom resolver when local edits must win.
+
+**`InvalidArgumentException: Sync identifiers must be bounded safe ASCII.`** A collection or record ID has a space, a slash or more than 128 characters.
+
+The [README](https://github.com/push-in/pam-native-sync) describes the design.

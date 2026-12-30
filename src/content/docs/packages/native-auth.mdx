@@ -1,51 +1,205 @@
 ---
 title: PAM Native Auth
-description: Store encrypted mobile credentials and generate OAuth 2.1 PKCE material with Android Keystore and Apple Keychain.
+description: Keep session tokens in the Android Keystore and the iOS Keychain, prompt for biometrics, hide sensitive screens, sign requests with a hardware-backed device key and generate PKCE pairs, from PHP.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-auth` collects the building blocks of a mobile login:
+
+- **`AuthVault`** stores secrets such as a refresh token: encrypted with a non-exportable Android Keystore key (AES-256-GCM), or as a Keychain item on iOS;
+- **`Biometrics`** shows the system fingerprint or Face ID prompt;
+- **`ScreenPrivacy`** covers the screen with a privacy shield, for example while the app is in the app switcher;
+- **`DeviceKey`** creates a P-256 key that never leaves the device (StrongBox or the TEE on Android, the Secure Enclave on iOS) and signs requests with it;
+- **`Pkce`** generates the OAuth 2.1 PKCE verifier and challenge for an [authorization session](https://github.com/push-in/pam-native-auth-session).
+
+This page describes version **0.5.2**.
+
+## Installation
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-auth
-pam doctor
-pam native dev
+pam doctor --fix
 ```
 
-The package is installed through `pam composer`. Remove it with `pam composer remove`.
+| Platform | Minimum | Native API |
+| --- | --- | --- |
+| PAM Native | 1.53.1 | |
+| Android | API 24 | Keystore, `androidx.biometric` 1.1.0, `BiometricPrompt` |
+| iOS | 15.0 | Keychain, LocalAuthentication, CryptoKit |
 
-## Vault and PKCE
+## Platform setup
+
+**Android:** the plugin declares `USE_BIOMETRIC` and `USE_FINGERPRINT`. Prompts need the app in the foreground.
+
+**iOS:** the plugin adds `NSFaceIDUsageDescription` ("Authenticate to unlock your account."); write your own reason if the store review asks for it. No Keychain access group or entitlement is needed: items use the app's default group.
+
+## Quick start
+
+Store the refresh token your server returned, and read it back on the next start:
 
 ```php
+use Pam\Native\Auth\AuthOperationState;
 use Pam\Native\Auth\AuthVault;
-use Pam\Native\Auth\Pkce;
 
-$pkce = Pkce::generate();
+$vault = new AuthVault();
 
-(new AuthVault())->store(
-    'session.refresh-token',
-    $refreshToken,
-    function ($state, ?string $error): void {},
-);
+$vault->store('session.refresh', $refreshToken, function (AuthOperationState $state, ?string $error): void {
+    // Succeeded, or Failed with the platform's message
+});
+
+$vault->retrieve('session.refresh', function (AuthOperationState $state, ?string $secret, ?string $error): void {
+    if ($state === AuthOperationState::NotFound) {
+        // not logged in on this device
+    }
+});
 ```
 
-`AuthVault` stores, retrieves, and deletes credentials. Android uses a
-non-exportable Keystore key with AES-256-GCM; Apple uses Keychain generic
-password items and defaults to `WhenUnlockedThisDeviceOnly`. `Pkce`/`PkcePair`
-produce cryptographically random OAuth 2.1 S256 verifier/challenge material.
-`CredentialAccessibility` selects native policy and `AuthOperationState`
-reports typed results.
+Ask for biometrics before showing something sensitive:
 
-Store short-lived sessions or refresh tokens, never user passwords. Rotate
-server-side and delete locally on logout/revocation. Never log credentials,
-PKCE verifiers, authorization codes, or token responses.
+```php
+use Pam\Native\Auth\BiometricAvailability;
+use Pam\Native\Auth\BiometricResult;
+use Pam\Native\Auth\Biometrics;
 
-Support: PAM Native 0.6.x, Android API 26+, iOS 15+. Passkeys and interactive
-OAuth presentation are outside the vault contract.
+Biometrics::availability(function (BiometricAvailability $availability): void {
+    if ($availability !== BiometricAvailability::Available) {
+        return; // offer the password or the device passcode instead
+    }
+    Biometrics::authenticate('Confirm the transfer', function (BiometricResult $result): void {
+        if ($result === BiometricResult::Authenticated) {
+            // continue
+        }
+    });
+});
+```
 
-Public types: `AuthVault`, `Pkce`, `PkcePair`, `CredentialAccessibility`,
-`AuthOperationState`, and the auto-discovered `AuthPluginProvider`.
+## API
+
+### AuthVault
+
+| Method | Callback |
+| --- | --- |
+| `store(string $key, string $secret, Closure $complete, CredentialAccessibility $accessibility = CredentialAccessibility::DeviceOnly)` | `(AuthOperationState $state, ?string $error)` |
+| `retrieve(string $key, Closure $complete)` | `(AuthOperationState $state, ?string $secret, ?string $error)` |
+| `exists(string $key, Closure $complete)` | `(AuthOperationState $state, ?string $error)` |
+| `delete(string $key, Closure $complete)` | `(AuthOperationState $state, ?string $error)` |
+
+`AuthOperationState` is `Succeeded`, `NotFound` or `Failed`. Keys are 1 to 128 characters of `A-Z a-z 0-9 . _ : -`, starting with a letter or digit; secrets are 1 to 64 KiB. PHP throws `InvalidArgumentException` outside these limits.
+
+`CredentialAccessibility` applies to iOS only. `DeviceOnly`, the default, keeps the item on this device. `AfterFirstUnlock` and `WhenUnlocked` let the item go into encrypted backups and be restored on another device, so a token keeps working there without a new login. Android always keeps the key on the device and ignores the value.
+
+The vault is **not** tied to biometrics: a stored secret is readable by the app without a prompt. Use `Biometrics` as a gate in your own flow, and keep the server as the real authority (short-lived tokens, rotation, revocation).
+
+### Biometrics
+
+| Method | Callback |
+| --- | --- |
+| `Biometrics::availability(Closure $complete)` | `BiometricAvailability`: `Available`, `NotEnrolled` or `Unavailable` |
+| `Biometrics::authenticate(string $reason, Closure $complete, string $cancelLabel = 'Cancel')` | `BiometricResult`: `Authenticated`, `Cancelled`, `Unavailable`, `LockedOut` or `Failed` |
+
+The reason and the cancel label are 1 to 256 bytes. A new prompt cancels the one on screen (`Cancelled`), and so does the app going to the background. Android asks for a strong (class 3) biometric, except on Android 9 and 10, where the platform prompt of version 0.5.2 does not restrict the class; iOS uses Face ID or Touch ID without the passcode fallback, and reports `LockedOut` after too many failed attempts.
+
+In version 0.5.2, when the native side fails with an error message instead of a result (an older app binary without the module, for example), the callbacks of `Biometrics` and `ScreenPrivacy` are not called and the error goes to `App::onError()` (to be fixed in a later release). Do not block a screen forever on that callback.
+
+### ScreenPrivacy
+
+`ScreenPrivacy::conceal(Closure $complete)` and `reveal(Closure $complete)` answer `ScreenPrivacyResult::Concealed`, `Revealed` or `Failed`. On Android, `conceal()` also sets `FLAG_SECURE`, which blocks screenshots and screen recording and stays set until the screen is recreated. On iOS a cover window hides the content in the app switcher, but screenshots are still possible.
+
+### DeviceKey
+
+| Method | Callback |
+| --- | --- |
+| `DeviceKey::publicKey(string $alias, Closure $complete)` | `(?DeviceKeyPublicKey $key, ?string $error)`: creates the key on first use |
+| `DeviceKey::sign(string $alias, string $message, Closure $complete)` | `(?string $signature, ?string $error)`: ECDSA P-256 with SHA-256, DER, base64url |
+| `DeviceKey::exists(…)`, `DeviceKey::delete(…)` | `(AuthOperationState $state, ?string $error)` |
+| `DeviceKey::deviceIdHash(Closure $complete)` | `(?string $sha256Hex, ?string $error)` |
+
+`DeviceKeyPublicKey` has `publicKey` (the SubjectPublicKeyInfo DER, base64url), `protection` (`SecureElement`, `TrustedEnvironment` or `Software`) and `created`. Register the public key with your backend at login, then sign each sensitive request; verify on the server with `openssl_verify($message, $der, $pem, OPENSSL_ALGO_SHA256)`. Messages are 1 to 64 KiB of UTF-8. Signing with StrongBox can take a few hundred milliseconds. On iOS keys survive a reinstall; on Android they do not.
+
+### Pkce
+
+`Pkce::generate()` returns a `PkcePair` with a random `verifier` (from 64 random bytes) and its `S256` `challenge`; `Pkce::verify($verifier, $challenge)` checks a pair. Send the challenge with the authorization request and the verifier with the code exchange, from your server.
+
+## Testing
+
+`Pkce` is plain PHP. The vault is the `auth.vault` module, which [`pushinbr/pam-native-testing`](/packages/native-testing/) can answer: `retrieve` answers with `state` (1 for `Succeeded`, 2 for `NotFound`) and `secret`.
+
+```bash test
+pam composer require pushinbr/pam-native-auth:^0.5.2
+pam composer require --dev pushinbr/pam-native-testing:^0.4.1
+```
+
+```php title="tests/SessionVaultTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Auth\AuthOperationState;
+use Pam\Native\Auth\AuthVault;
+use Pam\Native\Auth\Pkce;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class SessionVaultTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testRefreshTokenRoundTrip(): void
+    {
+        $transport = NativeTestHarness::install();
+        $transport->succeed('auth.vault', 'store', ['state' => 1]);
+        $transport->succeed('auth.vault', 'retrieve', ['state' => 1, 'secret' => 'rt_123']);
+        $transport->succeed('auth.vault', 'retrieve', ['state' => 2]);
+
+        $vault = new AuthVault();
+        $stored = null;
+        $vault->store('session.refresh', 'rt_123', function (AuthOperationState $state) use (&$stored): void {
+            $stored = $state;
+        });
+        $found = [];
+        $vault->retrieve('session.refresh', function (AuthOperationState $state, ?string $secret) use (&$found): void {
+            $found[] = [$state, $secret];
+        });
+        $vault->retrieve('session.refresh', function (AuthOperationState $state, ?string $secret) use (&$found): void {
+            $found[] = [$state, $secret];
+        });
+
+        $transport->assertSatisfied();
+        $this->assertSame(AuthOperationState::Succeeded, $stored);
+        $this->assertSame([AuthOperationState::Succeeded, 'rt_123'], $found[0]);
+        $this->assertSame([AuthOperationState::NotFound, null], $found[1]);
+    }
+
+    public function testPkcePair(): void
+    {
+        $pair = Pkce::generate();
+
+        $this->assertTrue(Pkce::verify($pair->verifier, $pair->challenge));
+        $this->assertFalse(Pkce::verify($pair->verifier, Pkce::generate()->challenge));
+    }
+}
+```
+
+```bash test
+pam test --filter SessionVaultTest
+```
+
+## Troubleshooting
+
+**`InvalidArgumentException: Credential keys must be 1-128 safe ASCII characters.`** The key has a space, a slash or an accented letter. Use names such as `session.refresh`.
+
+**`retrieve()` gives `NotFound` after a reinstall on Android.** Expected: the Keystore key and the stored items go with the app. On iOS, Keychain items can survive a reinstall; delete them when your own first-start marker is missing.
+
+**`security(-34018)` on iOS.** A Keychain error, usually from a build without a valid signing team or entitlements. Run the app signed, on a device or a correctly signed simulator build.
+
+**The biometric prompt does not show on Android.** The app must be in the foreground. `NotEnrolled` means the person has no strong biometric set up.
+
+**Screenshots of a concealed screen on iOS.** iOS does not let apps block screenshots; the shield only hides the content in the app switcher.
+
+Do not store passwords in the vault, and never log secrets, PKCE verifiers, authorization codes or token responses. The [README](https://github.com/push-in/pam-native-auth) has the production checklist.

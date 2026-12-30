@@ -162,6 +162,10 @@ export function lintFailure(output, block, lines) {
   return { line: block.line + blockLine, message: match[1] };
 }
 
+// Plugin pages whose examples run in a `native` application.
+defaultTargets.push(...['auth', 'bluetooth', 'feature-flags', 'firebase', 'health', 'intents', 'plugin-kit', 'scanner', 'sync']
+  .map((name) => join(docsRoot, `packages/native-${name}.mdx`)));
+
 function pages(targets) {
   const found = [];
   const walk = (path) => {

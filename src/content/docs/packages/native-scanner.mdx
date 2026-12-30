@@ -1,37 +1,194 @@
 ---
 title: PAM Native Scanner
-description: Scan QR and barcodes in real time with native CameraX/ML Kit and AVFoundation/Vision previews and typed results.
+description: Scan QR codes and barcodes with a live camera view, decode QR codes in picked images, and generate QR images offline, from PHP on Android and iOS.
+examples:
+  template: native
 ---
 
-Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+`pushinbr/pam-native-scanner` has two parts:
+
+- `ScannerView` (and the `<QrScanner>` tag) shows a live camera preview and reports each code it reads. Android recognizes codes with ML Kit; iOS with the Vision framework.
+- `QrImages` works without the camera: it decodes QR codes in an image the person picked, and generates a QR code as a PNG, offline.
+
+The analyzer keeps only the latest camera frame, runs off the UI thread and ignores the same value read again within a configurable interval.
+
+This page describes version **0.5.2**.
+
+## Installation
 
 ```bash
-curl -fsSL https://pamphp.com/install | sh
-pam doctor
 pam init my-app --template native
 cd my-app
 pam composer require pushinbr/pam-native-scanner
-pam doctor
-pam native dev
+pam doctor --fix
 ```
+
+| Platform | Minimum | Native SDK |
+| --- | --- | --- |
+| Android | API 24, PAM Native 1.53.1 | CameraX 1.6.1, `play-services-mlkit-barcode-scanning` 18.3.1, ZXing 3.5.4 (generation) |
+| iOS | 15.0 | AVFoundation, Vision, Core Image |
+
+On Android, the ML Kit barcode model is provided by Google Play services, not bundled in the APK. The plugin asks Play services to install it when the scanner view is created; until the download finishes, frames are skipped without an error. The scanner therefore needs a device with Google Play services.
+
+## Platform setup
+
+**Android:** the plugin declares the `CAMERA` permission and the ML Kit `barcode` dependency meta-data. The view does not show the permission prompt: ask for the camera permission with the core [permissions](/native/permissions/) API before showing it, or the view reports `PermissionDenied`.
+
+**iOS:** the plugin adds `NSCameraUsageDescription` ("Scan QR codes and barcodes."). The view asks for camera access itself the first time it starts. Replace the text with your own purpose if needed.
+
+`QrImages` needs no camera permission on either platform.
+
+## Quick start
+
+Return a scanner from a screen and handle the result:
 
 ```php
+use Pam\Native\Scanner\BarcodeFormat;
+use Pam\Native\Scanner\ScannerEventKind;
+use Pam\Native\Scanner\ScannerView;
+use Pam\Native\Scanner\ScanResult;
+
 return ScannerView::make(BarcodeFormat::QrCode, BarcodeFormat::Ean13)
     ->duplicateInterval(1200)
-    ->onResult(fn (ScanResult $result) => $this->accept($result));
+    ->onResult(function (ScanResult $result): void {
+        // $result->value, $result->format, $result->valueKind
+    })
+    ->onError(function (ScannerEventKind $kind, string $message): void {
+        // PermissionDenied: explain and link to the settings; Failure: show a fallback
+    });
 ```
 
-`ScannerView` owns preview/analyzer; `BarcodeFormat` restricts symbologies;
-`ScanResult` normalizes value/format; `ScannerEventKind` reports result,
-permission, and native failure; `CameraFacing` chooses lens.
+In a `.pam` component, `<QrScanner>` reads QR codes only:
 
-The analyzer keeps only the newest frame, works off UI, closes every image
-proxy, and suppresses duplicate values for the configured interval. Android
-bundles ML Kit so first use needs no model download. Request permission before
-mount, limit formats for speed, and validate scanned data before navigation,
-network, or payment actions.
+```xml
+<QrScanner
+    :enabled="$active"
+    duplicateInterval="1200"
+    @detected="scanned"
+    @failure="scannerFailed"
+/>
+```
 
-`BarcodeValueKind` classifies unknown, text, URL, email, phone, SMS, Wi-Fi,
-contact, calendar, geo, driver-license, ISBN and product payloads with sequential
-integer cases. `ScannerPluginProvider` registers `ScannerView` automatically.
+`@detected` receives a `ScanResult`, `@failure` an array with `kind` and `message`.
+
+## API
+
+### ScannerView
+
+Every method returns a new `ScannerView`.
+
+| Method | Default |
+| --- | --- |
+| `make(BarcodeFormat ...$formats)` | `QrCode` only when no format is given |
+| `facing(CameraFacing $facing)` | `CameraFacing::Back` |
+| `torch(bool $enabled = true)` | off |
+| `enabled(bool $enabled = true)` | on; turn it off to pause the camera without removing the view |
+| `duplicateInterval(int $milliseconds)` | 1500, kept between 0 and 60000 |
+| `onResult(Closure $handler)` | `function (ScanResult $result): void` |
+| `onError(Closure $handler)` | `function (ScannerEventKind $kind, string $message): void` |
+
+`BarcodeFormat` covers `QrCode`, `Aztec`, `DataMatrix`, `Pdf417`, `Code128`, `Code39`, `Code93`, `Codabar`, `Ean13`, `Ean8`, `Itf`, `UpcA` and `UpcE`. Ask only for the formats the feature reads: fewer formats means faster recognition and fewer false reads.
+
+`ScanResult` has `value` (the decoded text), `format` and `valueKind` (`BarcodeValueKind`: `Text`, `Url`, `Email`, `Phone`, `Sms`, `Wifi`, `Contact`, `Calendar`, `Geo`, `DriverLicense`, `Isbn`, `Product` or `Unknown`). Android takes the kind from ML Kit. iOS guesses it from the prefix of the value (`https://`, `mailto:`, `tel:`, `sms:`, `WIFI:`, `geo:`), and reports `Text` for the rest.
+
+### QrImages
+
+| Method | Callbacks |
+| --- | --- |
+| `QrImages::decode(string $uri, Closure $complete, Closure $failure)` | `$complete(list<ScanResult>)`: up to 16 distinct values, empty when there is no QR code; `$failure(string $message)` |
+| `QrImages::generate(string $text, int $pixels, Closure $complete, Closure $failure)` | `$complete(string $uri)`: a `file://` PNG in the app's private cache |
+| `QrImages::release(string $uri)` | Deletes a generated image |
+
+`decode()` accepts the `pam-file://` URI that `Files::pick()` returns and a local `file://` URI; Android also accepts a granted `content://` URI. Remote URLs are refused with `Select a local image URI.` Images are scaled down to 2048 pixels on their longest side, and inputs over 32 MiB are refused. When an image has several codes, let the person choose: never pick one on your own for a payment.
+
+`generate()` takes 1 to 2048 bytes of UTF-8 text and a size of 128 to 1024 pixels, and throws `InvalidArgumentException` outside them. The PNG has a white background, medium error correction and a quiet zone. Show it with `Image::source($uri)` and call `release()` when it leaves the screen; leftovers are pruned after 24 hours.
+
+## Security
+
+A scanned value is untrusted input. Validate it before you open a link, call an API or start a payment: a QR code on a poster can say anything. The plugin never opens a scanned value by itself, and the decode failure messages do not include the image path.
+
+## Testing
+
+`QrImages` talks to the `scanner.image` module, which [`pushinbr/pam-native-testing`](/packages/native-testing/) can answer. `decodeQrImage` answers with the values as a JSON list in `values`; `generateQrImage` with the PNG's `uri`:
+
+```bash test
+pam composer require pushinbr/pam-native-scanner:^0.5.2
+pam composer require --dev pushinbr/pam-native-testing:^0.4.1
+```
+
+```php title="tests/QrImagesTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\Scanner\BarcodeFormat;
+use Pam\Native\Scanner\QrImages;
+use Pam\Native\Testing\NativeTestHarness;
+use PHPUnit\Framework\TestCase;
+
+final class QrImagesTest extends TestCase
+{
+    protected function tearDown(): void
+    {
+        NativeTestHarness::uninstall();
+    }
+
+    public function testDecodesAPickedImage(): void
+    {
+        $transport = NativeTestHarness::install();
+        $transport->succeed('scanner.image', 'decodeQrImage', ['values' => '["https://example.com/ticket/42"]']);
+
+        $results = null;
+        QrImages::decode(
+            'pam-file:///picked/ticket.jpg',
+            function (array $found) use (&$results): void {
+                $results = $found;
+            },
+            function (string $message): void {},
+        );
+
+        $transport->assertSatisfied();
+        $this->assertSame('https://example.com/ticket/42', $results[0]->value);
+        $this->assertSame(BarcodeFormat::QrCode, $results[0]->format);
+    }
+
+    public function testRefusesARemoteImage(): void
+    {
+        $this->expectExceptionMessage('Select a local image URI.');
+        QrImages::decode('https://example.com/qr.png', function (): void {}, function (): void {});
+    }
+
+    public function testReportsAFailedGeneration(): void
+    {
+        $transport = NativeTestHarness::install();
+        $transport->fail('scanner.image', 'generateQrImage', 'QR image queue is busy.');
+
+        $failure = null;
+        QrImages::generate('https://example.com', 440, function (string $uri): void {}, function (string $message) use (&$failure): void {
+            $failure = $message;
+        });
+
+        $this->assertSame('Unable to generate the QR image.', $failure);
+    }
+}
+```
+
+```bash test
+pam test --filter QrImagesTest
+```
+
+The camera view itself needs a device: test it on a phone, including a denied permission and the app going to the background while it scans.
+
+## Troubleshooting
+
+**The view stays black and reports `PermissionDenied`.** On Android, ask for the camera permission before showing the view (`Camera permission is required`). On iOS, the person refused access: link to the app's settings.
+
+**Android reads nothing for a while after install.** Google Play services is still downloading the barcode model. On devices without Play services the scanner does not work.
+
+**The same code is reported again.** Raise `duplicateInterval()`; with `0`, every frame that contains the code reports it.
+
+**`Unable to decode the selected image.`** The file is not an image the platform can read, or it is larger than 32 MiB. On iOS, a `content://` URI is not supported: pass the `pam-file://` URI from the file picker.
+
+**`QR image size must be 128–1024 pixels.`** or **`QR payload must contain 1–2048 UTF-8 bytes without NUL.`** The arguments of `generate()` are out of range. A long payload in a small image fails instead of producing an unreadable code: raise the size.
+
+The [README](https://github.com/push-in/pam-native-scanner) has the production checklist.
