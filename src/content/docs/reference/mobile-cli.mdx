@@ -19,11 +19,11 @@ pam mobile runtime:list
 pam runtime:list
 ```
 
-`pam commands`, run inside the project, lists the short forms. These commands have no short form and are only reachable through `pam native` (or `vendor/bin/pam-native`): `plugin:harness`, `safe-area-lint`, `android:page-size`, `dev:serve`, `certify`, and the `tizen:*`, `webos:*` and `web:build` targets.
+`pam commands`, run inside the project, lists the short forms. These commands have no short form and are only reachable through `pam native` (or `vendor/bin/pam-native`): `plugin:harness`, `safe-area-lint`, `android:page-size`, `dev:serve`, `certify`, `update:bundle`, and the `tizen:*`, `webos:*` and `web:build` targets.
 
 Some rules hold for every command:
 
-- The project is an optional directory argument and defaults to the current directory. A command that only takes the project rejects any other argument (`unexpected mobile argument …`) and has no flags.
+- The project is an optional directory argument and defaults to the current directory. A command that only takes the project has no flags: a first extra argument is read as the project directory (`cannot resolve mobile project …`), and any further one is rejected (`unexpected mobile argument …`).
 - The project manifest is `pam-native.json`.
 - A failure prints `pam-native: <message>` and exits with status 1.
 - `pam native help` prints the command list.
@@ -33,7 +33,7 @@ Some rules hold for every command:
 | [Project health](#project-health) | `doctor`, `audit`, `plugin:list`, `plugin:doctor`, `plugin:harness` |
 | [PHP runtime](#php-runtime) | `runtime:list`, `runtime:info`, `runtime:use`, `runtime:install`, `runtime:update` |
 | [Scaffolding](#scaffolding) | `make:screen`, `make:component`, `make:feature`, `make:native-view` |
-| [Development](#development) | `dev`, `ios:dev`, `dev:serve`, `devices`, `logs`, `screenshot`, `devtools`, `diagnostics` |
+| [Development](#development) | `dev`, `ios:dev`, `dev:serve`, `devices`, `logs`, `screenshot`, `devtools`, `diagnostics`, `safe-area-lint` |
 | [Android](#android) | `prepare`, `codegen`, `build`, `run`, `package`, `benchmark`, `profile`, `android:page-size`, `android:diagnostics` |
 | [iOS](#ios) | `ios:prepare`, `ios:doctor`, `ios:build`, `ios:run`, `ios:package`, `ios:devices`, `ios:logs`, `ios:screenshot`, `ios:devtools`, `ios:diagnostics` |
 | [Signing and release](#signing-and-release) | `sign`, `ios:sign`, `release`, `production:certify`, `update:bundle` |
@@ -143,7 +143,7 @@ pam native runtime:info
 pam native runtime:install [project]
 ```
 
-Downloads the verified Android PHP runtime of the selected series for all four ABIs, with `curl` and `tar`, from the `pam-android-runtime.tar.gz` asset of the latest [PAM release](https://github.com/push-in/pam/releases). It installs it under the PAM installation (`share/pam/runtime/android/<id>`) and writes the lock. The Android SDK is not needed. The PAM Native engine itself is compiled by CMake with the app, so nothing else is downloaded.
+Downloads the Android PHP runtime of the selected series for all four ABIs, with `curl` and `tar`, from the `pam-android-runtime.tar.gz` asset of the latest [PAM release](https://github.com/push-in/pam/releases), and checks it against the SHA-256 file published in the same release. That catches a damaged download; it does not prove who published the release. It installs it under the PAM installation (`share/pam/runtime/android/<id>`) and writes the lock. The Android SDK is not needed. The PAM Native engine itself is compiled by CMake with the app, so nothing else is downloaded.
 
 `pam native build` and `pam native doctor --fix` install a missing runtime on their own. Use this command to install it ahead of time, for example in a CI cache step.
 
@@ -211,7 +211,7 @@ The same session on the booted iOS Simulator, with hot reload on `127.0.0.1:3910
 pam native dev:serve [project]
 ```
 
-Runs only the hot reload server, for a debug app that is already installed: no build and no reinstall. It sets up `adb reverse` and retries every 3 seconds while adb fails; set `PAM_NATIVE_DEV_NO_ADB=1` to skip adb, for a device that reaches the host over the network.
+Runs only the hot reload server, for a debug app that is already installed: no build and no reinstall. It sets up `adb reverse` and retries every 3 seconds while adb fails; set `PAM_NATIVE_DEV_NO_ADB=1` to skip adb, for an emulator or a tunnel to the host's loopback. The server listens on `127.0.0.1` only.
 
 ### devices
 
@@ -252,6 +252,14 @@ pam native diagnostics [project] [--device ANDROID_SERIAL]
 ```
 
 Captures a diagnostic snapshot from the running debug app and prints it as JSON. It reads from Android when `--device` is given, when the app is running on Android, or on a host other than macOS; otherwise it reads from the iOS Simulator. `android:diagnostics` and `ios:diagnostics` pick the platform explicitly. [Debugging](/native/debugging/) describes the snapshot.
+
+### safe-area-lint
+
+```text
+pam native safe-area-lint <frame>... [--insets l,t,r,b] [--viewport WxH] [--policy edge-to-edge|system|in-window] [--json] [--explicit-only]
+```
+
+Lays out render frames captured with `Pam\Native\Tooling\SafeAreaLint::frame()` with the real engine and exits 1 when text, inputs, buttons, pressables or the end of a list land inside a system inset. Without `--insets` it checks a three-button navigation bar and gesture navigation; repeat `--insets` to check other configurations. It needs no SDK or device. [Safe Areas](/native/safe-areas/#the-safe-area-lint) covers capturing frames and every option.
 
 ## Android
 
@@ -338,7 +346,7 @@ Everything here except `ios:sign` needs macOS with Xcode. `pam build`, `pam run`
 pam native ios:prepare [project]
 ```
 
-Generates the Xcode project in `.pam-native/ios/App` and writes the runtime and plugin locks. On first use it downloads the verified PHP XCFramework of the selected runtime from the PAM release, and the prebuilt engine of the PAM Native release; both are cached.
+Generates the Xcode project in `.pam-native/ios/App` and writes the runtime and plugin locks. On first use it downloads the PHP XCFramework of the selected runtime from the PAM release, checked against the SHA-256 pinned in the PAM installation (`share/pam/runtime/ios-runtimes.json`; for a runtime missing there, the SHA-256 file of the same release), and the prebuilt engine of the PAM Native release, checked against the SHA-256 file of that same release; both are cached.
 
 ### ios:doctor
 
@@ -363,7 +371,7 @@ pam native ios:run [project]
 pam native ios:package [project]
 ```
 
-Archives and exports the signed `.ipa` to `dist/<product>-<versionName>-ios.ipa`, with a `.sha256`. It requires `PAM_IOS_DEVELOPMENT_TEAM` (your 10-character team ID) and `PAM_IOS_EXPORT_OPTIONS_PLIST` (the path of your export options); see [`ios:sign`](#iossign) and [App Store Submission](/native/app-store-submission/).
+Archives and exports the signed `.ipa` to `dist/<product>-<versionName>-ios.ipa`, with a `.sha256`. It passes `-allowProvisioningUpdates` to `xcodebuild`, so Xcode may create or renew certificates and provisioning profiles with the Apple account signed in to Xcode. It requires `PAM_IOS_DEVELOPMENT_TEAM` (your 10-character team ID) and `PAM_IOS_EXPORT_OPTIONS_PLIST` (the path of your export options); see [`ios:sign`](#iossign) and [App Store Submission](/native/app-store-submission/).
 
 ### ios:devices, ios:logs and ios:devtools
 
@@ -377,7 +385,7 @@ List the available simulators, stream the app's log from the booted simulator, a
 
 ## Signing and release
 
-PAM never creates, stores or uploads signing credentials. They come from the environment, so a CI secret store works as is.
+PAM does not store or upload signing credentials, and never writes signing passwords into the project. The keystore, its passwords and the iOS team come from the environment, so a CI secret store works as is. On iOS, [`ios:package`](#iospackage) lets Xcode create or renew certificates and provisioning profiles with the Apple account signed in to Xcode.
 
 ### sign
 
@@ -385,7 +393,7 @@ PAM never creates, stores or uploads signing credentials. They come from the env
 pam sign [project]
 ```
 
-Checks the Android release signing variables (`PAM_ANDROID_KEYSTORE`, `PAM_ANDROID_KEY_ALIAS`, `PAM_ANDROID_KEYSTORE_PASSWORD`, `PAM_ANDROID_KEY_PASSWORD`) and that the keystore file exists. It lists what is missing and exits 1, or prints `Android release signing is configured for <keystore>.`
+Checks the Android release signing variables (`PAM_ANDROID_KEYSTORE`, `PAM_ANDROID_KEY_ALIAS`, `PAM_ANDROID_KEYSTORE_PASSWORD`, `PAM_ANDROID_KEY_PASSWORD`) and that the keystore file exists. It lists what is missing and exits 1, or prints `Android release signing is configured for <project name>.`
 
 ### ios:sign
 
@@ -417,7 +425,7 @@ The strict gate before a store upload: `doctor`, `plugin:doctor`, `audit --deny-
 pam native update:bundle [project] [output]
 ```
 
-Builds the signed-update payload of the app's PHP and components for an over-the-air update: a deterministic `PNA1` archive, `artifacts/pam-update.pna` by default (at most 256 MiB, and 8 MiB per file). It prints the path, the SHA-256 and the size, and needs no SDK. [OTA Updates](/native/ota-updates/) covers signing and serving it.
+Builds the unsigned payload of the app's PHP and components for an over-the-air update: a deterministic `PNA1` archive, `artifacts/pam-update.pna` by default (at most 256 MiB, and 8 MiB per file). It prints the path, the SHA-256 and the size, and needs no SDK. Sign it as in [OTA Updates](/native/ota-updates/) before serving it.
 
 ```bash test
 pam native update:bundle
