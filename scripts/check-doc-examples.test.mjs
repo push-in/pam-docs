@@ -71,11 +71,16 @@ test('meta: quoted and bare values, flags, and Expressive Code ranges ignored', 
 });
 
 test('examples frontmatter: template and server, api/index.php by default', () => {
-  assert.deepEqual(examplesConfig('---\ntitle: X\n---\nbody'), { template: 'api', server: 'index.php' });
+  assert.deepEqual(examplesConfig('---\ntitle: X\n---\nbody'), { template: 'api', server: 'index.php', env: {} });
   assert.deepEqual(
     examplesConfig('---\ntitle: X\nexamples:\n  template: raw\n  server: "server.php"\ndescription: y\n---\n'),
-    { template: 'raw', server: 'server.php' },
+    { template: 'raw', server: 'server.php', env: {} },
   );
+  assert.deepEqual(
+    examplesConfig('---\nexamples:\n  env: APP_ENV=local  CACHE_TTL=\n---\n'),
+    { template: 'api', server: 'index.php', env: { APP_ENV: 'local', CACHE_TTL: '' } },
+  );
+  assert.throws(() => examplesConfig('---\nexamples:\n  env: app-env\n---\n'), /"app-env" is not NAME=value/);
 });
 
 test('php source: <?php added once, member excerpts wrapped in a class, lines mapped', () => {

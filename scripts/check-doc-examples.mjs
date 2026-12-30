@@ -4,8 +4,8 @@
  *
  *   node scripts/check-doc-examples.mjs [page.mdx | directory ...]
  *
- * Without arguments it checks getting-started/, basics/ and the plugin pages
- * listed in defaultTargets. For each page:
+ * Without arguments it checks getting-started/, basics/, packages/nimbus/ and
+ * the plugin pages listed in defaultTargets. For each page:
  *
  * - every ```php block is linted with `pam -l`, unless its meta says `nolint`
  *   (a block without `<?php` gets it prepended; class members and array
@@ -18,7 +18,9 @@
  *   `curl` fails on an HTTP error status, and `127.0.0.1:3000` or
  *   `localhost:3000` in it point to a server the script starts with
  *   `pam <examples.server>` (`index.php` by default), started again when a
- *   block changed the application since.
+ *   block changed the application since. `examples.env` (`APP_ENV=local`,
+ *   pairs separated by spaces) adds environment variables to that server and
+ *   to the bash blocks, as a deployment would set them.
  *
  * Failures print `path:line: message`; the exit code is 1 when any example
  * failed. PAM_BIN selects the binary (default `pam` on PATH).
@@ -35,6 +37,7 @@ const docsRoot = join(root, 'src/content/docs');
 const defaultTargets = [
   'getting-started',
   'basics',
+  'packages/nimbus',
   ...['analytics', 'auth-session', 'image', 'lottie', 'svg'].map((plugin) => `packages/native-${plugin}.mdx`),
 ].map((target) => join(docsRoot, target));
 const pam = process.env.PAM_BIN || 'pam';
@@ -84,10 +87,10 @@ export function parseMeta(meta) {
   };
 }
 
-/** The `examples:` frontmatter of a page: { template, server }. */
+/** The `examples:` frontmatter of a page: { template, server, env }. */
 export function examplesConfig(source) {
   const frontmatter = /^---\n([\s\S]*?)\n---/.exec(source);
-  const config = { template: 'api', server: 'index.php' };
+  const config = { template: 'api', server: 'index.php', env: {} };
   if (!frontmatter) {
     return config;
   }
@@ -96,6 +99,15 @@ export function examplesConfig(source) {
     const entry = /^\s+(template|server):\s*['"]?([^'"\s]+)['"]?\s*$/.exec(line);
     if (entry) {
       config[entry[1]] = entry[2];
+      continue;
+    }
+    const env = /^\s+env:\s*['"]?(.*?)['"]?\s*$/.exec(line);
+    for (const pair of env ? env[1].split(/\s+/).filter(Boolean) : []) {
+      const variable = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(pair);
+      if (!variable) {
+        throw new Error(`examples.env: "${pair}" is not NAME=value`);
+      }
+      config.env[variable[1]] = variable[2];
     }
   }
   return config;
@@ -205,9 +217,10 @@ function listening(port) {
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 class AppServer {
-  constructor(directory, script) {
+  constructor(directory, script, env = {}) {
     this.directory = directory;
     this.script = script;
+    this.env = env;
     this.process = null;
     this.output = '';
   }
@@ -217,7 +230,7 @@ class AppServer {
     this.output = '';
     this.process = spawn(pam, [this.script], {
       cwd: this.directory,
-      env: { ...process.env, PAM_PORT: String(this.port) },
+      env: { ...process.env, ...this.env, PAM_PORT: String(this.port) },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     });
@@ -309,7 +322,13 @@ async function checkPage(path, workspace, report) {
   if (tests.length === 0) {
     return { failed, tests: 0, linted: linted.length };
   }
-  const config = examplesConfig(source);
+  let config;
+  try {
+    config = examplesConfig(source);
+  } catch (error) {
+    fail(tests[0].line, error.message);
+    return { failed, tests: tests.length, linted: linted.length };
+  }
   let app;
   try {
     app = join(workspace, `app-${relative(root, path).replace(/\.mdx?$/, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+/, '')}`);
@@ -318,7 +337,7 @@ async function checkPage(path, workspace, report) {
     fail(tests[0].line, error.message);
     return { failed, tests: tests.length, linted: linted.length };
   }
-  const server = new AppServer(app, config.server);
+  const server = new AppServer(app, config.server, config.env);
   let dirty = true;
   // file → the last block that wrote it: the files still lint at the end of the page.
   const written = new Map();
@@ -393,6 +412,7 @@ async function checkPage(path, workspace, report) {
         timeout: 120_000,
         env: {
           ...process.env,
+          ...config.env,
           PATH: pamDirectory ? `${pamDirectory}:${process.env.PATH}` : process.env.PATH,
           PAM_PORT: String(server.port ?? 3000),
         },
