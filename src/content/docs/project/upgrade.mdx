@@ -145,14 +145,15 @@ the next function.
 
 **Likelihood of impact: Low**
 
-PHP settings changed with `ini_set()`, `set_time_limit()`, `error_reporting()`,
-`set_include_path()` or `ini_restore()`, the time zone, the locale, the
-mbstring settings, the `mt_srand()` and `srand()` seeds, the default stream and
+The time limit set with `set_time_limit()` (`max_execution_time`), the time
+zone, the locale, the `mb_internal_encoding()` encoding, the `mt_srand()` and `srand()` seeds, the default stream and
 libxml contexts, `putenv()` and `$_ENV`, the working directory, the `umask()`,
 the error and exception handlers, `pcntl_signal()` handlers and the stream
 wrappers the worker had go back to the worker's values when the request ends.
 Code that set one of these in a request and relied on it in later requests must
-set it in the bootstrap script instead.
+set it in the bootstrap script instead. Other PHP settings changed with
+`ini_set()`, `error_reporting()`, `set_include_path()` or `ini_restore()` stay
+in the worker, as in FrankenPHP, RoadRunner and Octane.
 
 ### Smaller Changes
 

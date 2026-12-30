@@ -1,16 +1,17 @@
 ---
 title: PAM 2.2.45
-description: Security release. libcurl from Ubuntu 7.81.0-1ubuntu1.33 completes the CVE-2026-8932 fix, the Composer preload and the CLI project lookup skip directories other users can write, and per-request PHP state is reset as under PHP-FPM.
+description: Security release. libcurl from Ubuntu 7.81.0-1ubuntu1.33 completes the CVE-2026-8932 fix, the Composer preload and the CLI project lookup skip directories other users can write, and the time limit and process state a request changes are reset when it ends.
 ---
 
-PAM 2.2.45 (released 2026-12-28) is a security release; upgrade every
+PAM 2.2.45 (released 2026-12-30) is a security release; upgrade every
 installation. The x86_64 engine's libcurl is built from Ubuntu's
 `7.81.0-1ubuntu1.33` source package, which completes the fix for
 CVE-2026-8932. `pam <script>`, `pam start` and the CLI's project lookup no
 longer trust a Composer autoload or a project file in a directory that another
-user could have written, and the process state, PHP settings and shutdown
+user could have written, and the process state, time limit and shutdown
 functions a request changes go back to the worker's values when the request
-ends, as under PHP-FPM.
+ends. Other PHP settings changed with `ini_set()` stay in the worker, as in the
+workers of FrankenPHP, RoadRunner and Octane.
 
 There is no PAM 2.2.44 release. 2.2.44 was tagged, but its build stopped on the
 libcurl pin, so 2.2.45 is the first release with these changes. Install it from
@@ -73,13 +74,16 @@ An existing installation moves to this exact release with
   since the response is already sent, and an uncaught exception is logged
   without stopping the next function.
 - **State a request changes no longer carries over to the next requests of the
-  worker.** PHP settings (`ini_set()`, `set_time_limit()`, `error_reporting()`,
-  `set_include_path()`), the time zone, locale and mbstring settings, the
+  worker.** The time limit of `set_time_limit()` (`max_execution_time`), the
+  time zone, the locale, the `mb_internal_encoding()` encoding, the
   `mt_srand()` and `srand()` seeds, the default stream and libxml contexts,
   `putenv()` and `$_ENV`, the working directory, the `umask()`, the error and
   exception handlers, `pcntl_signal()` handlers and a stream wrapper the worker
   had before the request go back to the worker's values when the request ends.
-  What the bootstrap script set stays.
+  What the bootstrap script set stays. Other PHP settings a request changes
+  with `ini_set()`, `error_reporting()`, `set_include_path()` or `ini_restore()`
+  stay in the worker, as in FrankenPHP, RoadRunner and Octane: Symfony's and
+  CodeIgniter's session handlers set `session.save_path` once and rely on it.
 - **The `web` starter defaults to English.** `pam init --template web` writes
   `APP_LOCALE=en` in `.env.example` and uses `en` when `APP_LOCALE` is unset;
   `APP_LOCALE=pt_BR` keeps Portuguese as the default.
@@ -236,5 +240,5 @@ See [Upgrading to 2.2.45](/project/upgrade/#upgrading-to-2245-from-2243).
 The embedded PHP is still 8.5.14.
 
 The complete list of changes is the
-[`2.2.45` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.45/CHANGELOG.md#2245---2026-12-28)
+[`2.2.45` section of `CHANGELOG.md`](https://github.com/push-in/pam/blob/v2.2.45/CHANGELOG.md#2245---2026-12-30)
 and the [GitHub release](https://github.com/push-in/pam/releases/tag/v2.2.45).
