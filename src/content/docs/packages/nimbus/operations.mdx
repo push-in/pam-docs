@@ -1,0 +1,372 @@
+---
+title: Operations
+description: Run a Nimbus API in production on PAM - zero-downtime reloads and draining, liveness and readiness endpoints, maintenance mode, sizing workers and memory, and runbooks for common incidents.
+examples:
+  template: api
+---
+
+This page covers what keeps a Nimbus API healthy once it serves traffic: how workers start, reload and drain,
+the `/health` and `/ready` endpoints, maintenance mode, sizing and the first checks for common incidents. Metrics,
+logs and traces are in [Observability](/packages/nimbus/observability/); building and shipping the application is in
+[Deployment](/packages/nimbus/deployment/). The runtime side is in [Production](/runtime/production/).
+
+## Installation
+
+Everything on this page ships with `pushinbr/nimbus`. The `bin/nimbus down` and `bin/nimbus up` commands need
+`symfony/console`, which the `pam init` templates already require.
+
+## Quick Start
+
+Register the health endpoints and the maintenance middleware in `bootstrap/app.php`. The maintenance middleware goes
+first, so sessions, the database and authentication do not run while the application is down:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Health\HealthCheck;
+use Nimbus\Health\HealthEndpoints;
+use Nimbus\Health\HealthRegistry;
+use Nimbus\Health\HealthResult;
+use Nimbus\Health\HealthState;
+use Nimbus\Maintenance\MaintenanceMiddleware;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->middleware(MaintenanceMiddleware::fromEnvironment($root));
+
+$readiness = (new HealthRegistry())->add('storage', new class ($root) implements HealthCheck {
+    public function __construct(private string $root) {}
+
+    public function check(): HealthResult
+    {
+        return is_writable($this->root . '/storage')
+            ? new HealthResult(HealthState::Healthy)
+            : new HealthResult(HealthState::Unhealthy, ['reason' => 'storage is not writable']);
+    }
+});
+(new HealthEndpoints($readiness))->register($app); // GET /health and GET /ready
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+```bash test
+mkdir -p storage/framework
+curl -s http://127.0.0.1:3000/health
+curl -s http://127.0.0.1:3000/ready
+```
+
+```text
+{"status":"ok","checks":[]}
+{"status":"ok","checks":{"storage":{"state":1,"details":[]}}}
+```
+
+Put the application in maintenance mode, check that requests get `503` while the health endpoints and the holder of
+the secret still get through, and bring it back:
+
+```bash test
+(umask 077 && openssl rand -hex 16 > storage/maintenance-secret)
+pam exec bin/nimbus down --retry=60 --secret="$(cat storage/maintenance-secret)"
+# Application is in maintenance mode (/path/to/app/storage/framework/down).
+# Bypass: visit /<secret> or send the X-Maintenance-Bypass header.
+sleep 1
+```
+
+```bash test
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/ping || true
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/health
+curl -s -o /dev/null -w '%{http_code}\n' -H "X-Maintenance-Bypass: $(cat storage/maintenance-secret)" http://127.0.0.1:3000/api/ping
+```
+
+```text
+503
+200
+200
+```
+
+```bash test
+pam exec bin/nimbus up
+# Application is live.
+sleep 1
+```
+
+```bash test
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3000/api/ping
+```
+
+```text
+200
+```
+
+Each worker looks at the maintenance file at most once a second, so a change reaches every worker within a second,
+without a reload.
+
+## Zero-Downtime Lifecycle
+
+`pam start index.php --workers N` starts a master that owns the listening sockets, and `N` PHP workers. The master
+handles:
+
+| Event | Effect |
+| --- | --- |
+| `SIGTERM` (or `SIGINT`) | Stops accepting new work, lets in-flight requests finish for up to `--graceful-timeout` milliseconds (15000 by default), and exits with status 0. |
+| `SIGHUP` | Reload: starts a complete new generation, waits until it is ready, then drains the old one. A generation that fails to boot is discarded and the old one keeps serving. |
+| `--max-requests N` | Not a signal: a worker that reaches the limit asks for a replacement and drains only once the replacement is ready. |
+
+While a worker drains, HTTP/1 responses carry `Connection: close`, HTTP/2 connections get a `GOAWAY`, and new
+connections are passed to live siblings. See [Workers & Supervision](/runtime/cluster-services/) for the details.
+
+For an application managed by PAM (`pam up`), `pam reload NAME` sends the reload, and `pam deploy` switches to a new
+release only after it answers.
+
+### Jobs and the Scheduler at Shutdown
+
+Queues and the scheduler run in the ticks of the task workers (`--task-workers N`). A tick is a request like any
+other: on `SIGTERM` the running tick finishes before the task worker exits, within the same `--graceful-timeout`. A
+job cut in the middle (a kill, an out-of-memory) returns to the queue when its lease expires and runs again, so job
+handlers must be idempotent.
+
+### Draining Inside PHP
+
+From the moment a worker starts draining, `pam_draining()` returns `true`. `Nimbus\Health\DrainState` uses it to make
+`/ready` answer `503`. Your code can use the same signal to avoid starting long work:
+
+```php
+if (function_exists('pam_draining') && pam_draining()) {
+    return $response->json(['retry' => true], 503)->header('retry-after', '1');
+}
+```
+
+## Health Checks
+
+`Nimbus\Health\HealthEndpoints` registers two routes:
+
+| Route | Checks | `200` | `503` |
+| --- | --- | --- | --- |
+| `/health` (liveness) | Only that the worker answers | Always, also while draining | Only when a liveness check (the optional third constructor argument) is `Unhealthy` |
+| `/ready` (readiness) | The checks in the readiness registry | Every check `Healthy` or `Degraded` | A check is `Unhealthy` or threw an exception, or the worker is draining |
+
+Liveness never looks at dependencies: when the database goes down, the orchestrator takes the pods out of the load
+balancer through readiness, but does not restart all of them in a loop. Both answers are JSON with
+`Cache-Control: no-store`. A check that throws is reported as `Unhealthy` with the exception class, never its message.
+
+Nimbus ships checks for the database and Redis:
+
+```php
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Database\DatabaseHealthCheck;
+use Nimbus\Health\HealthEndpoints;
+use Nimbus\Health\HealthRegistry;
+use Nimbus\Redis\RedisHealthCheck;
+
+$readiness = (new HealthRegistry())
+    ->add('database', new DatabaseHealthCheck($app->container()->get(ArcanoManager::class)))
+    ->add('redis', new RedisHealthCheck($redis)); // pushinbr/nimbus-redis
+
+(new HealthEndpoints($readiness))->register($app);
+```
+
+```json
+{"status":"ok","checks":{"database":{"state":1,"details":{"latency_ms":0.84}}}}
+```
+
+The states are `1` (`Healthy`), `2` (`Degraded`) and `3` (`Unhealthy`).
+
+To take one instance out of the load balancer by hand, set `NIMBUS_DRAIN_FILE` (for example `/tmp/drain`): while
+that file exists, `/ready` answers `503` and current traffic is still served.
+
+The master's control plane (`pam start --admin-address`) offers `/live`, `/ready` and `/startup` without running PHP.
+Use both: the control plane proves the processes are up; the application's `/ready` proves the database answers.
+
+## Maintenance Mode
+
+`bin/nimbus down` puts the application in maintenance mode: every request gets a `503` with `Retry-After`, except
+the health and metrics endpoints, the paths you allow and the holders of the bypass secret. `bin/nimbus up` ends it.
+Without the `MaintenanceMiddleware` of the [Quick Start](#quick-start), `down` only writes a file and nothing changes.
+
+Always pass the application root to `MaintenanceMiddleware::fromEnvironment($root)`. `bin/nimbus` writes the file
+under the application root; without the argument the middleware looks in the server's working directory, so with
+`pam start` run from another directory (a systemd service without `WorkingDirectory`) the two sides would look at
+different files.
+
+```bash
+pam exec bin/nimbus down --retry=120 --secret="$(openssl rand -hex 16)" --allow='/webhooks/*' --message="Back at 10:00 UTC."
+pam exec bin/nimbus up
+```
+
+| `down` option | Effect |
+| --- | --- |
+| `--secret=<token>` | Secret that passes maintenance: 16 to 255 characters among letters, digits, `.`, `_`, `~` and `-` |
+| `--retry=<seconds>` | Value of the `Retry-After` header, 1 second to 7 days |
+| `--allow=<path>` | A path still served; repeat it for more paths; a trailing `*` allows a prefix (`/webhooks/*`) |
+| `--status=503` | Status of the answer, 400 to 599 |
+| `--message=<text>` | A short, single-line text for the `title` of the answer |
+
+Each `down` replaces the previous state completely. `up` deletes the file, and says
+`Application was not in maintenance mode.` when there was none.
+
+### The Answer
+
+The answer goes through the application's error renderer. With the default Problem Details:
+
+```json
+{"type":"https://pamphp.com/problems/service-unavailable/","title":"Back at 10:00 UTC.","status":503,"code":14}
+```
+
+It carries `Retry-After` when `--retry` was given, and `Cache-Control: no-store`. Code `14` is
+`ProblemCode::ServiceUnavailable`. Without `--message`, the title is `Service Unavailable`.
+
+### What Stays Up
+
+- `/health`, `/ready`, `/metrics` and `/metrics/*`, so the orchestrator does not restart the pods and Prometheus
+  keeps scraping. Pass a second argument to change the list:
+  `MaintenanceMiddleware::fromEnvironment($root, except: ['/health', '/ready'])`.
+- The `--allow` paths. Paths are compared without the query string. An exact path ignores a trailing slash, like the
+  router (`/health/` passes too); with a trailing `*`, the prefix counts as written.
+- Requests with the secret:
+  - in the `X-Maintenance-Bypass: <secret>` header, for scripts and smoke tests;
+  - in a browser, by opening `/<secret>`: the answer sets the `nimbus_maintenance` cookie (`HttpOnly`,
+    `SameSite=Lax`, `Secure` over HTTPS, valid for 12 hours) and redirects to `/`.
+
+The cookie holds its expiry and an HMAC derived from the secret, never the secret itself. A `down` with another
+secret invalidates the earlier cookies. Comparisons use `hash_equals()`.
+
+Handle the secret with care:
+
+- Visiting `/<secret>` puts the secret in the URL path, and paths appear in the access logs of PAM and of proxies.
+  Automation should send the `X-Maintenance-Bypass` header instead, and run `up` as soon as the work is done. Use a
+  new random secret (`openssl rand -hex 16`) for each maintenance window.
+- `--secret` on the command line is visible in the process list while the command runs and, when typed, in the shell
+  history. On a shared server, run `down` from a deploy script, with the value from an environment variable or a file
+  with restricted permissions.
+
+### The State File
+
+The state lives in `storage/framework/down` (JSON) under the application root, or at the path in
+`NIMBUS_MAINTENANCE_FILE`. With `NIMBUS_MAINTENANCE_FILE`, use the same value for the process that runs `bin/nimbus`
+and for the workers; with several servers, point it to a shared volume or run the command on each server.
+
+- The file holds the SHA-256 of the secret, not the secret. Whoever can read the file can still build a bypass
+  cookie, so keep `storage/` out of the public document root. The file is written with mode `0644`, so workers running
+  as another user can read it (an unreadable file would answer `503` everywhere, `/health` included). To hide it from
+  other local users, restrict the directory instead: `chmod 0750 storage/framework`, with the server user's group.
+- The file is written atomically (a temporary file, then `rename()`), so a worker never reads half a state.
+- A file that exists but is not valid JSON also counts as maintenance (a `503` without a secret). Run `up` to leave.
+
+### Maintenance and Draining
+
+They are different tools. Draining (`NIMBUS_DRAIN_FILE` or `SIGTERM`) takes one instance out of the load balancer
+and lets the others serve. Maintenance answers `503` on every instance, with `/ready` still `200`, so the balancer
+does not route around it.
+
+## Sizing
+
+### Workers
+
+Each worker is a PHP process with an event loop: PAM's I/O (async database, Redis, the HTTP client) does not block
+the worker, so one worker serves several requests at the same time. CPU work in PHP does block it.
+
+- An API that mostly waits on the database or HTTP: start with `--workers` equal to the vCPUs of the pod.
+- An API with heavy PHP CPU work (reports, images, cryptography): the same, and move the work to a queue.
+- On Kubernetes, prefer more pods with 2 to 4 workers over a few large pods: the autoscaler has finer steps, and a
+  lost pod takes less capacity with it.
+
+Confirm with `pam top` or with `pam_event_loop_lag_seconds`: a lag above 10 ms under load points to a saturated CPU or
+a blocking call.
+
+### Memory and `memory_limit`
+
+Pod memory ≈ RSS of the master + workers × steady RSS of one worker + room for peaks (uploads, large responses).
+Measure the RSS after warm-up, under real traffic, with `nimbus_worker_resident_memory_bytes` or `pam top`.
+
+- `memory_limit` applies per worker and is shared by every request in flight in it. Exhausting it replaces the
+  worker with everything that was running, so size it for the peak, not the average.
+- The container memory limit must stay above `workers × memory_limit` + the master, or the kernel kills the pod
+  (`OOMKilled`) before PHP complains.
+- The listener options `maxInflightBodyBytes` (a quarter of `memory_limit` by default) and `maxConcurrentRequests`
+  (4096 by default) cap how much one worker accepts at once.
+
+### `--max-requests`
+
+Third-party extensions and packages can leak. `--max-requests` is the second line of defense: start around 100000 and
+lower it if the RSS keeps growing in a soak test. Recycling is make-before-break and drops no request, and PAM lowers
+the limit by up to 25% per worker so workers do not all recycle together.
+
+### Database Connections
+
+`pods × workers × maxIdleConnections` must stay below the database's `max_connections`, with room for migrations and
+administrative access. With many pods, put PgBouncer (transaction mode) in front of PostgreSQL.
+
+## Runbooks
+
+### High Latency
+
+1. `pam top` or the metrics: is the event loop lag high? Then the CPU is saturated or PHP makes a blocking call.
+2. CPU at the pod limit: add replicas or workers; find the slow routes by `http_route` in the request duration
+   histogram.
+3. Low lag and high latency: the time goes to a dependency. Open a slow trace and look for the query or HTTP span
+   that dominates; check the database connections and `QueryBudgetMiddleware`.
+
+### A Spike of 5xx
+
+1. Group `http_server_request_duration_seconds_count{http_response_status_code=~"5.."}` by `http_route`.
+2. One route: find the error in the error tracker or in the log, by `requestId`.
+3. Every route: a dependency is down (the pods' `/ready` answers `503` with the failing check) or a recent deploy
+   broke something; roll back to the previous image (`helm rollback` or `pam rollback`).
+
+### Pod OOMKilled or RSS Growing
+
+1. Compare `nimbus_worker_resident_memory_bytes` with the container limit: did `workers × RSS + master` pass it?
+2. Steady growth under steady traffic is a leak: lower `--max-requests`, then find the route with `pam heap` and the
+   leak detector (`leakDetectionSampleRate`, see [Memory & State](/runtime/memory-and-state/#detecting-leaks)).
+3. Peaks: uploads or large responses; cap them with `maxInflightBodyBytes` and `maxResponseBytes`, or stream.
+
+### A Worker Restarting in a Loop
+
+1. `pam logs` or `kubectl logs`: a fatal error at boot (an extension, `.env`, the schema) or during a request?
+2. A failed reload keeps the old generation serving: fix the cause and send `SIGHUP` again.
+3. The watchdog stops a stuck worker when a request passes its deadline (`php_request_timeout` in the log): find the
+   route and move the work to a queue.
+
+### Readiness Flapping
+
+1. Which check fails? The `/ready` body shows the state and details of each check.
+2. A slow database or Redis takes down `/ready` of every pod at once: raise the readiness probe's `timeoutSeconds`
+   and investigate the dependency. Never point the liveness probe at `/ready`.
+3. During a rollout it is expected: draining pods answer `draining`.
+
+### Database Connections Exhausted
+
+1. Compute `pods × workers × maxIdleConnections` and compare it with `max_connections`.
+2. Lower `maxIdleConnections`, add PgBouncer, or cap the autoscaler's `maxReplicas`.
+
+### A Renewed TLS Certificate
+
+PAM reads the certificate and key again when a new worker starts: send `SIGHUP` to the master (or `pam reload`). With
+Caddy or nginx in front, renewal is theirs.
+
+## Troubleshooting
+
+- **`bin/nimbus down` ran but responses are unchanged.** The `MaintenanceMiddleware` is not registered, or it looks
+  at another file: pass `$root` to `fromEnvironment()`, and use the same `NIMBUS_MAINTENANCE_FILE` for the command and
+  the workers.
+- **Everything answers `503`, `/health` included.** The workers cannot read the state file, or the file is not valid
+  JSON. Fix the permissions or run `bin/nimbus up`.
+- **`/ready` answers `{"status":"draining"}`.** The worker is draining (a reload, `--max-requests`, `SIGTERM`) or
+  `NIMBUS_DRAIN_FILE` exists.
+
+## Reference
+
+| Class | Purpose |
+| --- | --- |
+| `Nimbus\Health\HealthEndpoints` | `register($app or $router, $livePath = '/health', $readyPath = '/ready')` |
+| `Nimbus\Health\HealthRegistry` | `add(string $name, HealthCheck $check)`, `run()` |
+| `Nimbus\Health\HealthCheck` | `check(): HealthResult` |
+| `Nimbus\Health\HealthResult` | `(HealthState $state, array $details = [])` |
+| `Nimbus\Health\DrainState` | `draining()`: `pam_draining()` or `NIMBUS_DRAIN_FILE` |
+| `Nimbus\Maintenance\MaintenanceMiddleware` | `fromEnvironment(?string $root, array $except = DEFAULT_EXCEPT)` |
+| `Nimbus\Maintenance\MaintenanceMode` | The state file: `current()`, `down()`, `up()` |

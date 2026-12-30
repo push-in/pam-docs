@@ -1,0 +1,227 @@
+---
+title: Retries, Circuit Breakers & Deadlines
+description: Handle failing calls in Nimbus with RetryPolicy and CircuitBreaker, wrap writes in a transaction per operation or per request, and give every request a cooperative deadline.
+examples:
+  template: api
+---
+
+Nimbus ships small primitives for calls that fail: `Nimbus\Resilience\RetryPolicy` (retry with exponential backoff),
+`Nimbus\Resilience\CircuitBreaker`, `Nimbus\Transactions\TransactionManager` with `TransactionalMiddleware` (a
+transaction per operation or per request) and `DeadlineMiddleware` (a cooperative request deadline). They ship with
+`pushinbr/nimbus`, so a project created by `pam init` already has them.
+
+## Installation
+
+Nothing to install. Transactions need a database: register the `ArcanoServiceProvider` as shown in
+[Factories & Seeders](/packages/nimbus/factories/).
+
+## Quick Start
+
+A route that calls a flaky dependency through a retry policy and a circuit breaker. The dependency here fails the
+first two calls of each request, so the retry succeeds on the third attempt:
+
+```php append=routes.php test
+use Nimbus\Resilience\CircuitBreaker;
+use Nimbus\Resilience\CircuitOpenException;
+use Nimbus\Resilience\RetryPolicy;
+use Pam\Http\Response;
+
+$breaker = new CircuitBreaker(failureThreshold: 2, cooldownSeconds: 30);
+
+$router->get('api/quote', static function (Response $response) use ($breaker): Response {
+    $calls = 0;
+    $flaky = static function () use (&$calls): int {
+        if (++$calls < 3) {
+            throw new RuntimeException('carrier timeout');
+        }
+        return 1290;
+    };
+
+    $retry = new RetryPolicy(attempts: 3, initialDelayMilliseconds: 5);
+    $price = $retry->run(static fn (int $attempt): int => $flaky());
+
+    try {
+        $breaker->call(static fn (): never => throw new RuntimeException('carrier down'));
+    } catch (CircuitOpenException) {
+        return $response->json(['priceInCents' => $price, 'attempts' => $calls, 'carrier' => 'circuit open']);
+    } catch (RuntimeException) {
+        // counted by the breaker
+    }
+
+    return $response->json(['priceInCents' => $price, 'attempts' => $calls, 'carrier' => $breaker->state()->name]);
+});
+```
+
+```bash test
+curl -s http://127.0.0.1:3000/api/quote
+curl -s http://127.0.0.1:3000/api/quote
+curl -s http://127.0.0.1:3000/api/quote
+```
+
+```text
+{"priceInCents":1290,"attempts":3,"carrier":"Closed"}
+{"priceInCents":1290,"attempts":3,"carrier":"Open"}
+{"priceInCents":1290,"attempts":3,"carrier":"circuit open"}
+```
+
+The breaker is created once per worker, so it counts failures across requests: after two failures in a row it opens,
+and the third request does not call the carrier at all.
+
+## Retries
+
+`RetryPolicy` runs an operation and, when it throws, runs it again, waiting `initialDelayMilliseconds` and then
+twice as long each time (10, 20, 40 ms with the defaults):
+
+```php
+use Nimbus\Resilience\RetryPolicy;
+
+$retry = new RetryPolicy(
+    attempts: 3,
+    initialDelayMilliseconds: 50,
+    when: static fn (\Throwable $error): bool => $error instanceof \PDOException,
+);
+
+$balance = $retry->run(static fn (int $attempt): int => $ledger->balance($accountId));
+```
+
+`run()` passes the attempt number, starting at 1, and returns the result of the first attempt that succeeds. When the
+attempts run out, or `when` returns `false`, the last exception is thrown. Without `when`, every exception is retried.
+
+The wait uses `usleep()`, which blocks the whole worker, not only the request's Fiber. Keep the delays short on a
+request path. For HTTP calls, use `retry()` of the Nimbus HTTP client instead: inside PAM it waits with
+`Pam\Async\delay()`, so the other requests of the worker keep running. For queued jobs, let the queue retry the job
+instead of waiting.
+
+## Circuit Breakers
+
+`CircuitBreaker` stops calling a service after `failureThreshold` failures in a row, and tries again only after
+`cooldownSeconds`:
+
+```php
+use Nimbus\Resilience\CircuitBreaker;
+use Nimbus\Resilience\CircuitOpenException;
+
+$app->container()->singleton(CircuitBreaker::class, static fn () => new CircuitBreaker(failureThreshold: 5, cooldownSeconds: 30));
+
+final readonly class ShippingQuotes
+{
+    public function __construct(private CircuitBreaker $breaker, private CarrierApi $carrier) {}
+
+    public function quote(string $zip): ?int
+    {
+        try {
+            return $this->breaker->call(fn (): int => $this->carrier->priceInCents($zip));
+        } catch (CircuitOpenException) {
+            return null; // the carrier is down: answer without a quote instead of waiting for its timeout
+        }
+    }
+}
+```
+
+| State (`CircuitState`) | Behavior |
+| --- | --- |
+| `Closed` (1) | Calls the operation. A success resets the failure count. |
+| `Open` (2) | Throws `CircuitOpenException` without calling the operation. |
+| `HalfOpen` (3) | After `cooldownSeconds`, calls go through again: a success closes the circuit, a failure opens it again. |
+
+`state()` returns the current state. Exceptions of the operation are thrown as usual; the breaker only counts them.
+
+The state lives in the object. Registered as a singleton, one breaker covers the whole worker across requests, and
+each worker and each server has its own circuit. Use one breaker per external service.
+
+## Transactions
+
+`Nimbus\Transactions\TransactionManager` is the contract `transaction(callable $operation): mixed`. With Arcano, the
+`ArcanoServiceProvider` registers the `ArcanoManager` as its implementation:
+
+```php
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Transactions\TransactionManager;
+
+final readonly class PlaceOrder
+{
+    public function __construct(private TransactionManager $transactions, private ArcanoManager $arcano) {}
+
+    public function __invoke(Order $order, Payment $payment): Order
+    {
+        return $this->transactions->transaction(function () use ($order, $payment): Order {
+            $this->arcano->entityManager()->persist($order)->persist($payment)->run();
+            return $order;
+        });
+    }
+}
+```
+
+An exception inside the callback rolls the transaction back and is thrown again. The callback's return value is the
+return value of `transaction()`. Depending on the contract instead of `ArcanoManager` keeps the service testable with
+a fake implementation.
+
+### One Transaction per Request
+
+`TransactionalMiddleware` wraps the whole handler in a transaction: an uncaught exception rolls back everything the
+request wrote.
+
+```php
+use Nimbus\Middleware\TransactionalMiddleware;
+use Nimbus\Transactions\TransactionManager;
+
+$transactional = new TransactionalMiddleware($app->container()->get(TransactionManager::class));
+
+$router->post('api/checkout', [CheckoutController::class, 'store'])->middleware($transactional);
+```
+
+Only exceptions roll back. An error response returned without an exception, such as a hand-built `422`, commits what
+the request wrote. Do not dispatch jobs, send e-mails or call HTTP services that depend on the commit from inside the
+transaction: they can go out before a rollback.
+
+## Request Deadlines
+
+`DeadlineMiddleware` gives every request a `Nimbus\Runtime\Deadline`. When the handler returns after the deadline,
+the response becomes a `504` Problem Details (`ProblemCode::Timeout`):
+
+```php
+use Nimbus\Middleware\DeadlineMiddleware;
+
+$app->middleware(new DeadlineMiddleware($app->container(), seconds: 10));
+```
+
+The deadline is cooperative: the middleware does not interrupt running code, and work the handler finished is not
+undone. In long loops, check the deadline and stop early:
+
+```php
+use Nimbus\Runtime\Deadline;
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+public function export(Request $request, Response $response, Deadline $deadline): Response
+{
+    foreach ($this->reports->pages() as $page) {
+        $deadline->throwIfExpired(); // HttpException 504
+        $this->writer->append($page);
+    }
+    return $response->json(['status' => 'ok']);
+}
+```
+
+`expired()` returns a `bool`; `throwIfExpired()` throws an `HttpException` with status `504`. The `Deadline` lives in
+the request scope, so only routes behind `DeadlineMiddleware` can receive it. Give the HTTP client and the database
+timeouts below the request deadline, so external calls fail before it.
+
+## Troubleshooting
+
+- **The whole worker stalls while a retry waits.** `RetryPolicy` sleeps with `usleep()`. Lower
+  `initialDelayMilliseconds`, or use the HTTP client's `retry()`, which waits without blocking inside PAM.
+- **One worker's circuit is open and another's is closed.** Each worker has its own breaker. That is expected: the
+  circuit protects the calls of one process.
+- **A `504` came back but the data was saved.** The deadline is checked after the handler returns, so what the
+  handler wrote stays written. Call `throwIfExpired()` before each write or expensive step.
+
+## Reference
+
+| Class | Constructor | Methods |
+| --- | --- | --- |
+| `Nimbus\Resilience\RetryPolicy` | `(int $attempts = 3, int $initialDelayMilliseconds = 10, ?callable $when = null)` | `run(callable $operation): mixed` |
+| `Nimbus\Resilience\CircuitBreaker` | `(int $failureThreshold = 5, int $cooldownSeconds = 30)` | `call(callable $operation): mixed`, `state(): CircuitState` |
+| `Nimbus\Middleware\TransactionalMiddleware` | `(TransactionManager $transactions)` | Middleware (`process()`) |
+| `Nimbus\Middleware\DeadlineMiddleware` | `(Container $container, float $seconds)` | Middleware (`process()`) |
+| `Nimbus\Runtime\Deadline` | `(float $seconds)` | `expired(): bool`, `throwIfExpired(): void` |
