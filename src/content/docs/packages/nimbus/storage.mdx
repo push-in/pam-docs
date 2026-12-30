@@ -205,14 +205,13 @@ final class AvatarTest extends TestCase
 }
 ```
 
-`assertExists($paths, $contents)` and `assertMissing($paths)` check the faked disk. `UploadedFile::fromContents($bytes, 'me.png')` builds an uploaded file for code that takes one directly.
+`assertExists($paths, $contents)` and `assertMissing($paths)` check the faked disk. When the provider serves the storage routes, the faked disk signs `temporaryUrl()` and `temporaryUploadUrl()` as the real local disk does, so a test can follow a download or upload link with `$this->client()`. `UploadedFile::fromContents($bytes, 'me.png')` builds an uploaded file for code that takes one directly.
 
 ## Troubleshooting
 
 - **`Register Nimbus\Storage\StorageServiceProvider to use storage().`** The provider is missing from `bootstrap/app.php`.
 - **`Unable to generate public url ...: No generator was configured`.** `url()` on a local disk needs `STORAGE_URL` (or a `url` entry in the disk).
 - **`Disk local has no upload URLs; register the storage routes for local disks.`** Pass `routes: '/files'` to the provider.
-- **`Unable to generate temporary url ...` in a test.** A disk from `Storage::fake()` has no signed routes, so `temporaryUrl()` and `temporaryUploadUrl()` fail on it. Keep URL generation out of the code path under test, or test it against the real local disk with `APP_KEY` set.
 - **`APP_KEY must be set as base64:<32 random bytes>`.** Signed URLs need the key; generate one as shown in [Installation](#installation).
 - **An uploaded file is always invalid with `error` `1`.** It is larger than `upload_max_filesize`. Raise the PHP setting or use a direct upload.
 
