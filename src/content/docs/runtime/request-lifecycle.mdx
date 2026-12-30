@@ -217,7 +217,54 @@ Server::create(static function (Request $request, Response $response): Response 
 })->listen(3000, '127.0.0.1', ['requestTimeoutMs' => 1000]);
 ```
 
-Under `pam start`, the master also enforces the deadline from outside: a worker that stays busy past its deadline plus `--watchdog-grace` (250 ms by default) and a fixed one-second allowance is killed with `SIGKILL` and replaced.
+Under `pam start`, the master also enforces the deadline from outside: a worker that stays busy past its deadline plus `--watchdog-grace` (250 ms by default) and a fixed one-second allowance is replaced, and killed with `SIGKILL` if no replacement is ready within `--graceful-timeout` (see [Troubleshooting](/runtime/troubleshooting/#worker-1-generation-1-exceeded-the-hard-request-deadline-replacing-it)).
+
+### Cancelled Requests
+
+When the client disconnects while the request waits on a PAM operation, or the deadline passes during such a wait, PAM throws `Pam\Http\RequestCancelled` (a `RuntimeException`) into the request Fiber, at the wait. In the timeout case the client already has its `504`. Catch it when a handler must tell "the client left" apart from "the work failed", for example to skip an error report or to release something early, and then let it propagate:
+
+```php title="index.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\RequestCancelled;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+use function Pam\Async\delay;
+
+$cancelled = 0;
+
+Server::create(static function (Request $request, Response $response) use (&$cancelled): Response {
+    if ($request->path === '/stats') {
+        return $response->json(['cancelled' => $cancelled]);
+    }
+
+    try {
+        delay(2.0); // stands for a slow call to another service
+    } catch (RequestCancelled $left) {
+        $cancelled++;  // not a failure: nobody is waiting for the answer
+        throw $left;
+    }
+
+    return $response->json(['report' => 'ready']);
+})->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+# the client gives up after 0.3 s
+curl -s --max-time 0.3 http://127.0.0.1:3000/report || true
+sleep 0.2
+curl -s http://127.0.0.1:3000/stats
+```
+
+```text
+{"cancelled":1}
+```
+
+A response returned after the cancellation is discarded, so catching the exception cannot "save" the request. Cleanup that waits again (in a `catch`, a `finally` or a destructor) gets `RequestCancelled` again at each wait: keep I/O after a disconnect short and best-effort. After 64 such waits, PAM drops the request and PHP force-closes its Fiber. Code that wraps errors, such as an HTTP client that turns failures into its own exception type, should rethrow `RequestCancelled` unchanged, as Nimbus does.
 
 ### Cancelled Requests
 
