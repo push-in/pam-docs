@@ -1,0 +1,313 @@
+---
+title: Observability
+description: Logs, request lifecycle observers, Prometheus metrics with a protected endpoint, OpenTelemetry traces, Sentry and Grafana dashboards for a Nimbus API on PAM.
+examples:
+  template: api
+---
+
+A Nimbus application on PAM has three sources of signals: its log (`Psr\Log\LoggerInterface`, written by the
+runtime), its own Prometheus metrics (request latency, worker memory and the series you add), and PAM's runtime
+metrics and traces. This page shows how to turn each one on. The runtime side is in
+[Observability & Diagnostics](/runtime/observability/).
+
+## Installation
+
+Logs and Prometheus metrics ship with `pushinbr/nimbus`. Traces, the extra series of jobs, queues, cache and database,
+and the Grafana dashboards come from `pushinbr/nimbus-otel`; error reporting from `pushinbr/nimbus-sentry`:
+
+```bash
+pam composer require pushinbr/nimbus-otel pushinbr/nimbus-sentry
+```
+
+## Quick Start
+
+Record the request metrics, add a counter of your own, and serve them on `/metrics/app`:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Metrics\MetricsEndpoint;
+use Nimbus\Metrics\MetricsRegistry;
+use Nimbus\Metrics\RequestMetrics;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+
+$metrics = MetricsRegistry::shared(); // one registry for every worker of the cluster
+$app->container()->instance(MetricsRegistry::class, $metrics);
+$app->observe(new RequestMetrics($metrics, $app->container()));
+MetricsEndpoint::fromEnvironment($metrics)->register($app); // GET /metrics/app
+
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+```php append=routes.php test
+use Nimbus\Metrics\MetricsRegistry;
+use Pam\Http\Response;
+
+$router->post('api/orders', static function (MetricsRegistry $metrics, Response $response): Response {
+    $metrics->counter('orders_created_total', 'Orders created.', ['channel'])->inc(['channel' => 'api']);
+
+    return $response->json(['created' => true], 201);
+});
+```
+
+```bash test
+curl -s -X POST http://127.0.0.1:3000/api/orders > /dev/null
+curl -s http://127.0.0.1:3000/metrics/app | grep -E '^(orders_created_total|http_server_request_duration_seconds_count)'
+```
+
+```text
+http_server_request_duration_seconds_count{http_request_method="POST",http_route="/api/orders",http_response_status_code="201"} 1
+orders_created_total{channel="api"} 1
+```
+
+The route label is the route template (`/orders/{id}`), never the concrete URL, so the number of series stays small;
+requests that match no route count as `unmatched`. Labels are values you choose from a fixed set, never something
+taken from the request.
+
+## Logs
+
+Inside PAM, `Psr\Log\LoggerInterface` resolves to the runtime's structured log. Inject it where you need it:
+
+```php
+use Pam\Http\Response;
+use Psr\Log\LoggerInterface;
+
+final readonly class CheckoutController
+{
+    public function __construct(private LoggerInterface $log) {}
+
+    public function store(CheckoutInput $input, Response $response): Response
+    {
+        // ...
+        $this->log->info('checkout.created', ['order_id' => $order->id, 'total_in_cents' => $order->total]);
+        // ...
+    }
+}
+```
+
+- The runtime writes JSON to stderr: 5xx errors always, and an access log when the `accessLog` listener option is on
+  (sample it with `accessLogSampleRate` under heavy traffic). Credential parameters in the query string (`token`,
+  `access_token`, `password`, `signature` and others) are written as `[FILTERED]`; see
+  [Production](/runtime/production/) for the list and `accessLogRedactQuery`.
+- Each line carries the `requestId` and the `traceparent` of the request. Turn on the `telemetryHeaders` listener
+  option to send `x-request-id` and `traceparent` back, so a client can quote the id and you find the log line and the
+  trace.
+- Uncaught exceptions are logged with their message; the client only gets the generic Problem Details.
+- In a container, keep the log on stdout and stderr and collect it with the cluster's agent (Fluent Bit, Vector,
+  Promtail).
+- Never log request bodies, tokens, passwords or personal data.
+
+For an application managed by PAM, `pam logs` reads or follows the log, `pam monit` shows process health and
+capacity, and `pam top` shows live metrics.
+
+## Request Lifecycle Observers
+
+A `Nimbus\Lifecycle\RequestLifecycleObserver` receives `starting($request)` and
+`finished($request, $response, $failure)` around the whole pipeline. Profilers, tracers and `RequestMetrics` are
+observers:
+
+```php
+use Nimbus\Lifecycle\RequestLifecycleObserver;
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Psr\Log\LoggerInterface;
+
+final class SlowRequestLog implements RequestLifecycleObserver
+{
+    /** @var \WeakMap<Request, float> */
+    private \WeakMap $started;
+
+    public function __construct(private LoggerInterface $log)
+    {
+        $this->started = new \WeakMap();
+    }
+
+    public function starting(Request $request): void
+    {
+        $this->started[$request] = hrtime(true) / 1e6;
+    }
+
+    public function finished(Request $request, Response $response, ?\Throwable $failure): void
+    {
+        $elapsed = hrtime(true) / 1e6 - ($this->started[$request] ?? 0.0);
+        if ($elapsed > 500) {
+            $this->log->warning('slow request', ['path' => $request->path, 'ms' => (int) $elapsed]);
+        }
+    }
+}
+
+$app->observe(new SlowRequestLog($logger));
+```
+
+Observers start in registration order and finish in reverse order, before the request scope is destroyed. An
+observer that throws in `finished()` is logged and does not stop the others or the cleanup of the container.
+
+## Metrics
+
+### The Built-In Series
+
+`RequestMetrics` records:
+
+| Series | Type |
+| --- | --- |
+| `http_server_request_duration_seconds{http_request_method, http_route, http_response_status_code}` | Histogram, with the bucket boundaries OpenTelemetry recommends |
+| `nimbus_worker_resident_memory_bytes{worker}` | Gauge, sampled at most every 5 seconds per worker (`worker` is `PAM_WORKER_ID`); a worker that stopped reporting disappears after 30 seconds |
+| `nimbus_workers` | Gauge: workers that reported in the last 30 seconds |
+
+`MetricsRegistry::shared()` keeps the series in a PAM shared table owned by the master: a scrape of any worker returns
+the totals of the instance, and counters survive worker recycling and reloads. Outside PAM, each process has its own
+registry. Add your own series with `counter()`, `gauge()`, `histogram()` and `callbackGauge()`.
+
+### Who Can Read `/metrics/app`
+
+`MetricsEndpoint` checks one of two rules, depending on `NIMBUS_METRICS_TOKEN`:
+
+- **Without a token**, only peers on loopback or a private network (a Prometheus inside the cluster), and never a
+  request that carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP`, because a reverse proxy on the same host would
+  make every Internet client look local.
+- **With `NIMBUS_METRICS_TOKEN` set** (16 characters or more), only requests that send
+  `Authorization: Bearer <token>`, from any address. A Prometheus on the private network then needs the token too.
+
+Everyone else gets a `404`, as if the route did not exist. Block the path on your public proxy as well. In
+[maintenance mode](/packages/nimbus/operations/#maintenance-mode), `/metrics` and `/metrics/*` stay up.
+
+### Runtime Metrics
+
+PAM's own `/metrics` (on the control plane, `pam start --admin-address`, or on the application listener for local
+peers) has the runtime metrics: requests, errors, event loop lag, RSS, the state of each worker and the cache. Scrape
+both sources:
+
+```yaml title="prometheus.yml"
+scrape_configs:
+  - job_name: nimbus-app
+    metrics_path: /metrics/app
+    static_configs: [{ targets: ['10.0.0.5:3000'] }]
+  - job_name: pam-runtime
+    authorization: { credentials_file: /etc/prometheus/pam-admin-token }
+    static_configs: [{ targets: ['10.0.0.5:3010'] }]
+```
+
+### More Series With `nimbus-otel`
+
+`Nimbus\Telemetry\Telemetry::fromEnvironment()->install($app)` wires everything above from the environment, and adds
+the series and spans of jobs, queues, the cache and the database:
+
+```php
+use Nimbus\Telemetry\Telemetry;
+
+$telemetry = Telemetry::fromEnvironment()->install($app); // also traces the Http facade
+
+$worker = new JobWorker($queue, $telemetry->job(new SendInvoiceHandler()));  // nimbus_jobs_total, nimbus_job_duration_seconds
+$telemetry->queueDepth('default', $queue->size(...));                          // nimbus_queue_depth{queue="default"}
+$cache = new Repository($telemetry->cacheStore($redisStore, 'redis'));        // nimbus_cache_lookups_total
+```
+
+```bash title=".env"
+NIMBUS_METRICS=1                    # Prometheus metrics on NIMBUS_METRICS_PATH (default /metrics/app)
+NIMBUS_METRICS_TOKEN=...            # optional, 16 characters or more
+```
+
+| Series | Source |
+| --- | --- |
+| `db_client_operation_duration_seconds{db_operation_name}` | Every query of the container's Arcano provider; the label is the first SQL keyword (`SELECT`, `INSERT`, ..., `OTHER`), never the query text |
+| `nimbus_jobs_total{job, outcome}`, `nimbus_job_duration_seconds{job}` | Job handlers passed through `$telemetry->job()` |
+| `nimbus_queue_depth{queue}` | Queues registered with `$telemetry->queueDepth()`, read at scrape time |
+| `nimbus_cache_lookups_total{store, result}` | Reads of the stores passed through `$telemetry->cacheStore()` |
+
+With everything off, `install()` registers nothing. In Prometheus, the `job` label of the job series becomes
+`exported_job`, because it collides with the scrape's own `job` label.
+
+## Traces
+
+With the OpenTelemetry SDK installed and an OTLP endpoint configured, `Telemetry` creates spans for requests
+(`GET /orders/{id}`), queries (SQL with placeholders, never the values), jobs and outgoing HTTP calls (method, host and
+port only, with `traceparent` sent along):
+
+```bash
+pam composer require open-telemetry/sdk open-telemetry/exporter-otlp guzzlehttp/guzzle
+```
+
+```bash title=".env"
+OTEL_PHP_AUTOLOAD_ENABLED=true
+OTEL_SERVICE_NAME=orders-api
+OTEL_EXPORTER_OTLP_ENDPOINT=https://collector.example
+OTEL_EXPORTER_OTLP_PROTOCOL=http/json
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1
+```
+
+The OTLP exporter sends through a PSR-18 client with PSR-17 factories, which the SDK does not ship: `guzzlehttp/guzzle`
+provides both. PAM reads the same variables and exports its own server span; the Nimbus spans become its children.
+PAM samples at the source, so use a `parentbased_*` sampler: the SDK then follows PAM's decision, and the spans of a
+request stay together. `NIMBUS_TRACING=0` turns off only the Nimbus spans.
+
+## Error Reporting With Sentry
+
+```bash
+pam composer require sentry/sentry
+```
+
+```php
+use Nimbus\Sentry\SentryJobHandler;
+use Nimbus\Sentry\SentryReporter;
+
+$sentry = SentryReporter::fromEnvironment($app->container())?->install($app); // SENTRY_DSN, SENTRY_ENVIRONMENT, SENTRY_RELEASE
+$handler = $sentry === null ? new SendInvoiceHandler() : new SentryJobHandler(new SendInvoiceHandler(), $sentry);
+```
+
+Failures that become a 5xx and jobs that throw are reported; 4xx `HttpException`s and requests the client cancelled
+are not errors. An event carries the method, the route template and the request id; the query string, body, cookies
+and headers are never sent.
+
+A worker serves several requests at the same time, so the reporter gives each request its own Sentry scope:
+breadcrumbs, the user and tags set during a request stay in that request, including the Fibers it starts with
+`Pam\Async\async()`. Configure the worker's scope at boot; code that runs outside the request's Fiber (your own
+`new \Fiber`, an event loop callback) writes to the worker's scope and never reaches a request's event.
+
+## Grafana Dashboards
+
+`pushinbr/nimbus-otel` ships three dashboards in `resources/grafana/`:
+
+| File | UID | Shows |
+| --- | --- | --- |
+| `nimbus-http.json` | `nimbus-http` | Rate, 5xx ratio and latency by route, the slowest routes, status codes, workers, RSS, draining |
+| `nimbus-jobs.json` | `nimbus-jobs` | Runs by job and outcome, failure ratio, p95 by job, depth and state of each queue |
+| `nimbus-cache-db.json` | `nimbus-cache-db` | Hit ratio by cache store, queries and p95 by operation |
+
+Import them in Grafana 10.4 or newer (*Dashboards > New > Import*, then pick the Prometheus data source), or provision
+them from files. The UIDs are fixed, so importing a new version replaces the old one. The Prometheus data source must
+scrape both `/metrics/app` and PAM's `/metrics`. The package's test suite fails when a dashboard queries a series no
+code writes.
+
+Suggested alerts:
+
+```yaml
+- alert: NimbusHighErrorRate
+  expr: sum(rate(http_server_request_duration_seconds_count{http_response_status_code=~"5.."}[5m]))
+      / sum(rate(http_server_request_duration_seconds_count[5m])) > 0.02
+  for: 10m
+- alert: NimbusSlowRequests
+  expr: histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket[5m]))) > 0.5
+  for: 10m
+- alert: NimbusQueueBacklog
+  expr: max(nimbus_queue_depth) > 1000
+  for: 15m
+```
+
+## Troubleshooting
+
+- **`/metrics/app` answers `404`.** The scrape comes from a public address, or through a proxy that adds
+  `X-Forwarded-For`. Scrape from the private network, or set `NIMBUS_METRICS_TOKEN` and send the bearer token.
+- **Each scrape shows different numbers.** The registry is per process: use `MetricsRegistry::shared()` (or
+  `NIMBUS_METRICS=1` with `nimbus-otel`), which keeps one set of series for the whole instance.
+- **`No PSR-17 url factory found` in the log, and no spans.** Install `guzzlehttp/guzzle` (or another PSR-18 client
+  with PSR-17 factories).
+- **Nimbus spans are separated from PAM's.** The sampler is `traceidratio`; use `parentbased_traceidratio`.
