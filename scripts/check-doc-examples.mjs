@@ -40,7 +40,23 @@ const defaultTargets = [
   'basics',
   'runtime',
   'packages/nimbus',
-  ...['analytics', 'auth-session', 'image', 'lottie', 'svg'].map((plugin) => `packages/native-${plugin}.mdx`),
+  ...[
+    '3d',
+    'analytics',
+    'auth-session',
+    'camera',
+    'devtools',
+    'gpu',
+    'image',
+    'live-activities',
+    'lottie',
+    'nfc',
+    'payments',
+    'subscriptions',
+    'svg',
+    'testing',
+    'widgets',
+  ].map((plugin) => `packages/native-${plugin}.mdx`),
 ].map((target) => join(docsRoot, target));
 const pam = process.env.PAM_BIN || 'pam';
 // The PAM Native CLI reference runs its examples in a `native` application.

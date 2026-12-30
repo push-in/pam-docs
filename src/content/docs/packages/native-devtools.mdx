@@ -1,42 +1,293 @@
 ---
 title: PAM Native DevTools package
-description: Record bounded events, redacted snapshots, performance measures, errors, and full network transactions for deterministic diagnostics.
+description: An in-memory PHP recorder for events, state snapshots, mutations, frames, performance marks, errors and network transactions, with key-based redaction, a versioned JSON export and step-by-step replay.
 ---
 
+`pushinbr/pam-native-devtools` is a recorder that lives in your PHP process. You
+call it from your own code to note events, state snapshots, mutations, frame
+metrics, performance marks, errors and network transactions. It keeps them in a
+bounded list in memory, exports them as one JSON document and replays them in
+order, for a bug report or a test.
+
+It is plain PHP. It has no plugin manifest, no native module, no screen and no
+permission, and it records nothing on its own: only what your code passes to
+it. It is not the on-device performance overlay, which is part of PAM Native
+itself (see [DevTools](/native/devtools/)).
+
+This page describes pam-native-devtools 0.3.3.
+
+## Installation
+
 Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
-create a Native application, and add this package through PAM Composer:
+create a Native application, and add the package through PAM Composer. The
+package needs PHP 8.5 with `ext-json` and accepts PAM Native 0.8 up to 1.x.
+Install it as a development dependency:
 
 ```bash
 curl -fsSL https://pamphp.com/install | sh
 pam doctor
 pam init my-app --template native
 cd my-app
-pam composer require pushinbr/pam-native-devtools
-pam doctor
-pam native dev
+pam composer require --dev pushinbr/pam-native-devtools
 ```
 
-```php
-$tools->snapshot('session', $session);
-$tools->mark('feed.start');
-$request = $tools->network('GET', $url, $headers);
+Since PAM Native 1.56, release and update bundles (`pam mobile package` and a
+release `pam mobile build`) leave every `require-dev` package out and write the
+bundle's autoloader without them. A debug build has the classes, and a release
+build does not.
 
+## Platform setup
+
+There is nothing to declare. The package adds no Android permission or manifest
+entry, no Info.plist key, no entitlement, no app extension and no
+`pam-native.json` option, and it runs on every platform the PAM Native host
+supports.
+
+### Debug and release
+
+The package has no debug or release switch: `new DevTools()` records in any
+build that contains the class. Keeping it out of a release build is your job.
+Install it with `--dev`, as above, and create the recorder only in a
+development build and only when the class exists:
+
+```php
+use Pam\Native\BuildConfiguration;
+use Pam\Native\BuildMode;
+use Pam\Native\DevTools\DevTools;
+
+$tools = BuildConfiguration::mode() === BuildMode::Development && class_exists(DevTools::class)
+    ? new DevTools()
+    : null;
+
+$tools?->event('app.start');
+```
+
+`BuildConfiguration::mode()` reads the build mode the host sets: Android sets
+`development` for a debug build and `production` for a release build (or
+`benchmark` for the benchmark build type), and iOS sets `production` when the
+app runs from a release bundle. When `PAM_NATIVE_MODE` is not set at all,
+`mode()` answers `Development`, so this guard fails open: the main protection is
+installing the package with `--dev`, which keeps it out of the release bundle.
+Write every call as `$tools?->...`, so the release build skips it. If you
+install the package with a plain `pam composer require`, the release build keeps
+it and the guard on the mode is the only protection.
+
+A recorder left on in a release build is a privacy risk. It keeps state,
+headers, bodies, full URLs, exception messages and the argument values in error
+traces in memory, and redaction only
+matches whole key names (see [Redaction](#redaction)).
+
+## Quick start
+
+Record a snapshot, time a request and export the result:
+
+```php
+use Pam\Native\DevTools\DevTools;
+
+$tools = new DevTools();
+$tools->snapshot('session', ['userId' => 42, 'token' => 'abc123']);
+
+$tools->mark('feed.start');
+$request = $tools->network('GET', 'https://api.example.com/feed', ['Authorization' => 'Bearer abc123']);
 try {
-    $request->complete(200, $responseHeaders, $body);
+    // Your HTTP client runs here.
+    $request->complete(200, ['Content-Type' => 'application/json'], ['items' => [1, 2, 3]]);
 } catch (Throwable $error) {
     $request->fail($error->getMessage());
     throw $error;
 }
+$milliseconds = $tools->measure('feed.load', 'feed.start');
 
-$tools->measure('feed.load', 'feed.start');
+$json = $tools->exportJson();
+// $json holds the snapshot, the request and the measure. Neither 'abc123' nor
+// 'Bearer abc123' is in it: both sit under keys the redactor knows.
 ```
 
-`DevTools` records events, snapshots, marks/measures, errors, and network work.
-`NetworkTransaction` must always complete or fail. `Redactor` recursively
-bounds/redacts values; `RecordKind` and `NetworkState` type exported records.
+The package does not send or save the export. Write it to a file, print it in a
+debug screen or attach it to an issue yourself, after reading it.
 
-Depth, collection size, and strings are bounded; sensitive keys are redacted;
-oldest records are discarded under pressure. Keep it in development/diagnostic
-builds, add product-specific sensitive keys, and review exported JSON before
-attaching it to any issue. This package complements the native overlay and
-navigation timeline; it does not ship a visual production UI.
+## API
+
+All classes are in the `Pam\Native\DevTools` namespace.
+
+### `DevTools`
+
+```php nolint
+new DevTools(int $capacity = 1024, Redactor $redactor = new Redactor())
+```
+
+`$capacity` is the number of records kept, from 32 to 10,000. When the list is
+full, the oldest record is dropped and counted in `metrics()['dropped']`.
+
+| Method | Records | Returns |
+| --- | --- | --- |
+| `event(string $name, mixed $data = null)` | `Event` | the record id |
+| `snapshot(string $name, mixed $state)` | `StateSnapshot` | the record id |
+| `mutation(string $name, mixed $previous, mixed $next)` | `Mutation`, data `['previous' => ..., 'next' => ...]` | the record id |
+| `frame(string $name, array $metrics)` | `Frame`; the metrics are your own, such as `['frameMs' => 7.2]` | the record id |
+| `error(Throwable $error, array $context = [])` | `Error`, named after the exception class, with `message`, `file`, `line`, `trace` and `context` | the record id |
+| `mark(string $name)` | nothing; stores the current time under the name, replacing an older mark | `void` |
+| `measure(string $name, string $from, ?string $to = null)` | `Performance`, with `from`, `to` and `durationMs` | the duration in milliseconds, from mark `$from` to mark `$to`, or to now |
+| `network(string $method, string $url, array $headers = [], mixed $body = null)` | nothing until the transaction ends | a `NetworkTransaction` |
+| `timeline()` | | the records, as arrays |
+| `metrics()` | | `records`, `dropped` and a count per kind |
+| `recording()` | | a `TimelineRecording` of the records |
+| `exportJson()` | | `recording()->toJson()` |
+| `replay()` | | a `ReplaySession` over a copy of the records |
+| `clear()` | | removes the records, the marks and the dropped count |
+
+A record is `['id', 'kind', 'name', 'timestampNs', 'durationMs', 'data']`.
+`kind` is the integer value of `RecordKind`: `Event` 1, `StateSnapshot` 2,
+`Network` 3, `Performance` 4, `Error` 5, `Mutation` 6, `Frame` 7. Compare it with
+`RecordKind::Event->value`. `timestampNs` comes from `hrtime()`: a monotonic
+clock, not a date. The record's own `durationMs` is set only on `Network`
+records; a `Performance` record carries its duration in `data['durationMs']`. A name is 1 to 160 characters with no character in U+0000–U+001F (0.3.3 still
+accepts one trailing newline).
+
+### `NetworkTransaction`
+
+`complete(int $status, array $headers = [], mixed $body = null)`, `fail(string $message)`
+and `cancel()` end the transaction and append one `Network` record, named after
+the method, with the URL, the state (`NetworkState`: `Completed` 2, `Failed` 3,
+`Cancelled` 4), the request headers and body and the response. Only the first
+call counts; later ones are ignored. A transaction that never ends is never
+recorded. `network()` accepts a method of 3 to 12 letters (it is upper-cased)
+and a URL that passes `FILTER_VALIDATE_URL`.
+
+### Redaction
+
+Every recorded value goes through the `Redactor`:
+
+| Rule | Limit |
+| --- | --- |
+| A string array key equal, ignoring case, to a listed key | value replaced with `[redacted]` |
+| Default keys | `authorization`, `cookie`, `set-cookie`, `password`, `token`, `secret`, `api_key` |
+| Nesting | a value nested deeper than 8 levels becomes `[max-depth]` |
+| Arrays | the first 256 entries are kept |
+| Strings | the first 4,096 characters are kept |
+| Objects | `['class' => ..., 'properties' => ...]` with the public properties only |
+| Resources | `[resource]` |
+| Error messages of `fail()` | 2,048 characters |
+
+The match is on the whole key. `access_token`, `refresh_token`, `x-api-key`,
+`apiKey` and a property named `apiToken` are kept as they are, and so are
+values inside strings: a token in a URL query string or an exception message is
+recorded. So is the `trace` of `error()`, a string from `getTraceAsString()`
+that can hold argument values (a password passed to a function, for one), because
+PAM Native does not turn on `zend.exception_ignore_args`. Passing your own list replaces the defaults, and the list is
+compared with the lower-cased key, so write it in lower case and repeat the
+defaults you want:
+
+```php
+use Pam\Native\DevTools\DevTools;
+use Pam\Native\DevTools\Redactor;
+
+$tools = new DevTools(redactor: new Redactor([
+    'authorization', 'cookie', 'set-cookie', 'password', 'token', 'secret', 'api_key',
+    'access_token', 'refresh_token', 'x-api-key',
+]));
+$tools->event('login', ['access_token' => 'abc', 'X-Api-Key' => 'k']);
+```
+
+### `TimelineRecording` and `ReplaySession`
+
+`toJson()` writes `{"schemaVersion": 2, "metrics": {"records", "dropped"}, "timeline": [...]}`.
+`TimelineRecording::fromJson()` reads it back, byte for byte the same, and
+refuses a document over 8 MiB or 10,000 records, another schema version, ids
+that do not increase, an unknown kind or a negative duration.
+
+`ReplaySession` walks the records in order. `next($consumer)` passes the next
+record to the closure and returns `false` at the end, `replay($consumer)`
+passes all the remaining ones and returns how many, `seekToId($id)` moves the
+cursor to a record, `latestSnapshot($name)` returns the data of the last
+snapshot with that name at or before the cursor (or `null`), and `reset()`
+goes back to the start.
+
+```php
+use Pam\Native\DevTools\DevTools;
+use Pam\Native\DevTools\TimelineRecording;
+use Pam\Native\DevTools\ReplaySession;
+
+$tools = new DevTools();
+$first = $tools->snapshot('cart', ['items' => 1]);
+$tools->snapshot('cart', ['items' => 2]);
+
+$replay = new ReplaySession(TimelineRecording::fromJson($tools->exportJson()));
+$replay->seekToId($first);
+$cart = $replay->latestSnapshot('cart'); // ['items' => 1]
+```
+
+## Testing
+
+The package talks to no native module, so a test needs neither a device nor
+`FakeNativeModuleTransport`: create a `DevTools`, record and assert on the
+export or the replay. The consumer of `replay()` is an ordinary closure, but
+the test below still collects inside it and asserts after the call.
+
+```php title="tests/DevToolsPageTest.php"
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\DevTools\DevTools;
+use Pam\Native\DevTools\RecordKind;
+use PHPUnit\Framework\TestCase;
+
+final class DevToolsPageTest extends TestCase
+{
+    public function testTheExportIsRedactedAndReplaysInOrder(): void
+    {
+        $tools = new DevTools(32);
+        $tools->snapshot('session', ['userId' => 42, 'token' => 'abc123']);
+        $request = $tools->network('GET', 'https://api.example.com/feed', ['Authorization' => 'Bearer abc123']);
+        $request->complete(200, body: ['items' => 3]);
+
+        $json = $tools->exportJson();
+        $this->assertStringNotContainsString('abc123', $json);
+
+        $kinds = [];
+        $tools->replay()->replay(function (array $record) use (&$kinds): void {
+            $kinds[] = $record['kind'];
+        });
+        $this->assertSame([RecordKind::StateSnapshot->value, RecordKind::Network->value], $kinds);
+    }
+}
+```
+
+## Troubleshooting
+
+**`Timeline recording contains an invalid row.` from `exportJson()`,
+`recording()` or `replay()`.** A network transaction takes its id when
+`network()` is called, but its record is appended when it ends. If anything
+else was recorded in between, the ids are no longer increasing and 0.3.3
+refuses its own recording. Until this is fixed, record nothing while a
+transaction is open, or read `timeline()`, which does not check the order.
+
+**`Timeline recording has an invalid size.` from `fromJson()`.** The document
+is over 8 MiB. `exportJson()` has no such limit, so a large recording (many
+long strings near 10,000 records) can export but not import. Lower the
+capacity or record less data.
+
+**`DevTools capacity must be between 32 and 10000.`** The constructor's
+`$capacity` is out of range.
+
+**`Invalid DevTools record name.`** The name is empty, longer than 160
+characters or has a character in U+0000–U+001F other than one trailing newline.
+
+**`Unknown performance mark: feed.start`.** `measure()` names a mark that was
+never set, or was removed by `clear()`.
+
+**`Invalid network transaction.`** The method is not 3 to 12 letters, or the
+URL is not absolute.
+
+**`Unknown timeline record 7.`** (`OutOfBoundsException`) `seekToId()` was
+given an id that is not in the recording, for example a record already dropped
+for capacity.
+
+**Records are missing.** The list was full and the oldest records were dropped:
+check `metrics()['dropped']`. An open `NetworkTransaction` is not in the list
+until `complete()`, `fail()` or `cancel()`.
+
+**A secret is in the export.** Its key is not on the redactor's list, or it is
+inside a string. Add the key in lower case, and read the JSON before you share
+it.
