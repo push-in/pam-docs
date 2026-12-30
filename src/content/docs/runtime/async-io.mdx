@@ -229,6 +229,59 @@ fclose($socket);
 
 For most code, the object API in [Streams & SSE](/runtime/streams/) is more convenient: it adds a bounded `highWaterMark`, chunk iteration and piping.
 
+### Waiting on a Library's Socket
+
+A client library that drives its own protocol over a socket (a database driver in non-blocking mode, for instance) usually knows when the next step would block: it sent a query and needs the answer. `Pam\Async\socketReady()` is for that moment. It waits for the socket without reading from it, so the library keeps full control of the bytes:
+
+```php nolint
+function socketReady($stream, int $fileDescriptor, bool $write, float $deadline): bool
+```
+
+- `$write` is `false` to wait until the socket is readable, `true` for writable.
+- `$deadline` is an absolute `microtime(true)` timestamp, not a duration, so a loop of several waits shares one budget. The function returns `false` when the deadline passes (at once if it already has) and `true` when the socket is ready.
+- `$fileDescriptor` is the socket's OS descriptor, from `pam_native_stream_fd($stream)`. With it, the request Fiber suspends and the C core watches the descriptor, without polling. Pass `-1` when you do not have one: the function then waits with `waitForStreams()`, which also works outside a request.
+
+The Postgres driver of Nimbus waits for its server this way. The example below waits on a pipe from a child process, which behaves the same:
+
+```php title="index.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+use function Pam\Async\socketReady;
+
+Server::create(static function (Request $request, Response $response): Response {
+    $process = proc_open(['sh', '-c', 'sleep 0.1; echo pong'], [1 => ['pipe', 'w']], $pipes);
+    $answer = $pipes[1];
+    stream_set_blocking($answer, false);
+    $descriptor = function_exists('pam_native_stream_fd') ? (int) (pam_native_stream_fd($answer) ?: -1) : -1;
+
+    // Nothing is written for 0.1 s: a 20 ms deadline passes first.
+    $early = socketReady($answer, $descriptor, false, microtime(true) + 0.02);
+    // The same wait with one second left returns as soon as "pong" arrives.
+    $ready = socketReady($answer, $descriptor, false, microtime(true) + 1.0);
+    $line = trim((string) fgets($answer));
+    fclose($answer);
+    proc_close($process);
+
+    return $response->json(['early' => $early, 'ready' => $ready, 'line' => $line]);
+})->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+curl -s http://127.0.0.1:3000/
+```
+
+```text
+{"early":false,"ready":true,"line":"pong"}
+```
+
+Other requests on the worker keep running during both waits. A [future](#futures) of the same request does not: futures only run inside `await()` or `all()`, so a socket that another future of the request would write to never becomes ready while you wait on it.
+
 ## DNS, Files, Processes and Signals
 
 PAM ships native versions of the other common blocking calls, run by the C core. They are documented in [Filesystem & Processes](/runtime/filesystem/):

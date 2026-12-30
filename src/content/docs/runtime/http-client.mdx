@@ -81,7 +81,7 @@ $response = $client->request('DELETE', 'https://api.example.com/orders/42');
 
 The full signatures are:
 
-```php
+```php nolint
 public function get(string $url, array $headers = [], ?CancellationToken $cancellation = null): ClientResponse;
 public function post(string $url, string $body = '', array $headers = [], ?CancellationToken $cancellation = null): ClientResponse;
 public function request(string $method, string $url, array $headers = [], string $body = '', ?CancellationToken $cancellation = null): ClientResponse;

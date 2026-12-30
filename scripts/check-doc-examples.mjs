@@ -4,8 +4,9 @@
  *
  *   node scripts/check-doc-examples.mjs [page.mdx | directory ...]
  *
- * Without arguments it checks getting-started/, basics/, packages/nimbus/ and
- * the plugin pages listed in defaultTargets. For each page:
+ * Without arguments it checks getting-started/, basics/, runtime/,
+ * packages/nimbus/ and the plugin pages listed in defaultTargets. For each
+ * page:
  *
  * - every ```php block is linted with `pam -l`, unless its meta says `nolint`
  *   (a block without `<?php` gets it prepended; class members and array
@@ -37,6 +38,7 @@ const docsRoot = join(root, 'src/content/docs');
 const defaultTargets = [
   'getting-started',
   'basics',
+  'runtime',
   'packages/nimbus',
   ...['analytics', 'auth-session', 'image', 'lottie', 'svg'].map((plugin) => `packages/native-${plugin}.mdx`),
 ].map((target) => join(docsRoot, target));

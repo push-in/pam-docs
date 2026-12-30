@@ -185,6 +185,65 @@ $copied = Streams::pipe(
 );
 ```
 
+### Your Own Streams
+
+`Streams::pipe()` takes interfaces, not the classes above: `Pam\Stream\ReadableStream` (`read(?int $length = null, ?float $timeout = null): string`, `eof(): bool`, `close(): void`) and `Pam\Stream\WritableStream` (`write(string $data, ?float $timeout = null): int`, `close(): void`). `Pam\Stream\DuplexStream` extends both; `Readable`, `Writable` and `Duplex` implement them.
+
+Implement `ReadableStream` to pipe data that is not a PHP stream, for example rows produced by your own code. `pipe()` calls `read()` until `eof()` returns `true` and skips empty chunks; it does not close either side:
+
+```php title="index.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+use Pam\Stream\ReadableStream;
+use Pam\Stream\Streams;
+
+final class CsvRows implements ReadableStream
+{
+    /** @param list<list<string|int>> $rows */
+    public function __construct(private array $rows)
+    {
+    }
+
+    public function read(?int $length = null, ?float $timeout = null): string
+    {
+        $row = array_shift($this->rows);
+
+        return $row === null ? '' : implode(',', $row) . "\n";
+    }
+
+    public function eof(): bool
+    {
+        return $this->rows === [];
+    }
+
+    public function close(): void
+    {
+        $this->rows = [];
+    }
+}
+
+Server::create(static function (Request $request, Response $response): Response {
+    $file = fopen('php://temp', 'w+b');
+    $bytes = Streams::pipe(new CsvRows([['id', 'name'], [1, 'Ada'], [2, 'Linus']]), Streams::writable($file));
+    rewind($file);
+
+    return $response->json(['bytes' => $bytes, 'csv' => stream_get_contents($file)]);
+})->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+curl -s http://127.0.0.1:3000/
+```
+
+```text
+{"bytes":22,"csv":"id,name\n1,Ada\n2,Linus\n"}
+```
+
 :::tip
 Regular files are always "ready" to the kernel, so wrapping a local file does not make reads asynchronous. For large local files, prefer [`Pam\Filesystem\File`](/runtime/filesystem/#reading-and-writing-files), which runs on the runtime's helper pool.
 :::

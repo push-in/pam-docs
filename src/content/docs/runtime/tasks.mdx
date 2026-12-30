@@ -39,7 +39,7 @@ Server::create(static function (Request $request, Response $response) use ($pool
 
 ### Configuration
 
-```php
+```php nolint
 public function __construct(
     int $maxWorkers = 4,                       // 1..256 concurrent processes per pool
     int $maxOutputBytes = 8 * 1024 * 1024,     // per stream; extra output is dropped and flagged
