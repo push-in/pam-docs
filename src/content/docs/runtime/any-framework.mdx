@@ -1,0 +1,241 @@
+---
+title: Run Any PHP Framework on PAM
+description: Serve any PHP framework or front controller from PAM workers with a small worker script - superglobals or PSR-15 - and know which state PAM resets between requests and which stays in the worker.
+examples:
+  template: api
+---
+
+PAM does not need a package per framework. A **worker script** is a PHP file you pass to `pam start`: it boots the
+application once, then hands every request to it. PAM keeps the worker in memory, so configuration, routes,
+container services and loaded classes are built once per worker instead of once per request.
+
+There are two ways to write the worker script:
+
+| Path | The application reads the request from | Use it for |
+| --- | --- | --- |
+| [Superglobals](#superglobals-worker-script) | `$_SERVER`, `$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`; it answers with `header()`, `http_response_code()` and `echo` | A classic front controller (`index.php`) and any framework that runs under PHP-FPM |
+| [PSR-15](#psr-15-worker-script) | A PSR-7 `ServerRequestInterface`; it returns a PSR-7 response | Frameworks and applications that are a PSR-15 request handler |
+
+Some frameworks already have an integration. Use it when there is one:
+
+| Framework | How it runs on PAM |
+| --- | --- |
+| Laravel | [Laravel on PAM](/laravel/overview/) and [Octane](/laravel/octane/) |
+| Symfony | [`pushinbr/pam-symfony-runtime`](/packages/symfony/), a Symfony Runtime |
+| Leaf | [`pushinbr/pam-leaf`](/packages/leaf/) |
+| CodeIgniter 4 | [`pushinbr/pam-codeigniter`](/packages/codeigniter/), in CodeIgniter's worker mode |
+| Slim 4, Mezzio | PSR-15, see [Slim and Mezzio](/packages/psr-frameworks/) |
+| Nimbus | Native, see [Nimbus](/packages/nimbus/) |
+| Anything else (Yii, Laminas MVC, Flight, Tempest, your own) | One of the two worker scripts on this page |
+
+The examples on this page were run with PAM 2.2.43.
+
+## Superglobals Worker Script
+
+`Pam\Http\Server::createNative()` registers a handler that reads the request the way a PHP-FPM script does. Before
+each call, PAM fills the superglobals for that request. Whatever the handler sends with `header()`,
+`http_response_code()` and `echo` becomes the response.
+
+The script below stands in for a framework: the `Kernel` is built once per worker, and `handle()` runs once per
+request.
+
+```php title="index.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+final class Kernel
+{
+    private int $handled = 0;
+
+    public function handle(): void
+    {
+        $this->handled++;
+        header('content-type: application/json');
+        http_response_code(isset($_GET['name']) ? 200 : 400);
+        echo json_encode([
+            'method' => $_SERVER['REQUEST_METHOD'],
+            'name' => $_GET['name'] ?? null,
+            'handled by this worker' => $this->handled,
+        ]);
+    }
+}
+
+// Runs once per worker: boot the framework here.
+$kernel = new Kernel();
+
+Server::createNative(static function (Response $response) use ($kernel): void {
+    // Runs once per request.
+    $kernel->handle();
+})->listen((int) (getenv('PAM_PORT') ?: 3000), options: ['maxConcurrentRequests' => 1]);
+```
+
+```bash test
+curl -s 'http://127.0.0.1:3000/hello?name=Ada'
+```
+
+```json
+{"method":"GET","name":"Ada","handled by this worker":1}
+```
+
+`maxConcurrentRequests: 1` gives each worker one request at a time, as under PHP-FPM and FrankenPHP: a framework's
+kernel and container are not safe for a second request that starts while the first one waits on PAM (a
+`Pam\Async\delay()`, a `Pam\Http\Client` call). Raise it only for code written for concurrent requests, such as
+Nimbus or `Pam\Http\Server` handlers that keep request state in the request scope. Add workers to serve more
+requests at once.
+
+Run it in production with `pam start index.php --workers 4`, and while you work on it with `pam dev index.php`. The
+counter grows on every request a worker serves, because the `Kernel` lives in the worker: that is the state rule of
+the next section.
+
+### Porting a Front Controller
+
+A typical framework front controller does three things on every request: it requires the autoloader, builds the
+application, and runs it. In a worker script, the first two move out of the handler:
+
+```php title="index.php" nolint
+<?php
+
+declare(strict_types=1);
+
+// Once per worker. PAM already loaded vendor/autoload.php.
+$app = My\Framework\Application::fromConfig(__DIR__ . '/config');
+
+Pam\Http\Server::createNative(static function () use ($app): void {
+    // Once per request: what index.php used to run after the boot.
+    $request = My\Framework\Request::fromGlobals();
+    $response = $app->handle($request);
+    $response->send();       // header() + echo
+    $app->terminate($request, $response);
+})->listen((int) (getenv('PAM_PORT') ?: 3000), options: ['maxConcurrentRequests' => 1]);
+```
+
+Check these points in the framework before you rely on it:
+
+- **No `exit()` at the end of a request.** A front controller that ends with `exit` or `die` makes PAM replace the
+  worker after that request (see [Fatal Errors and `exit()`](/runtime/request-lifecycle/#fatal-errors-and-exit)).
+  Return from the handler instead.
+- **Request objects are built per request.** A request, the current user or a locale cached in a static property or
+  a container singleton leaks into the next request. Frameworks with a worker mode (Symfony's `ResetInterface`
+  services, Laravel Octane, CodeIgniter 4 worker mode) already reset these; for others, reset them at the start of
+  the handler.
+- **The framework does not send output before the handler runs.** Output written during the boot is not part of
+  any response.
+
+## PSR-15 Worker Script
+
+When the application is a PSR-15 `RequestHandlerInterface`, hand it to `handler()` of a Nimbus application. PAM
+builds a PSR-7 request for every HTTP request and writes the PSR-7 response back. The PSR-7 implementation comes from
+`pushinbr/pam-http-psr`:
+
+```bash test
+pam composer require pushinbr/pam-http-psr
+```
+
+```php title="index.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Psr7\Factory;
+use Psr\Http\Message\ResponseFactoryInterface;
+use Psr\Http\Message\ResponseInterface;
+use Psr\Http\Message\ServerRequestInterface;
+use Psr\Http\Server\RequestHandlerInterface;
+
+final readonly class HelloHandler implements RequestHandlerInterface
+{
+    public function __construct(private ResponseFactoryInterface $responses)
+    {
+    }
+
+    public function handle(ServerRequestInterface $request): ResponseInterface
+    {
+        $name = $request->getQueryParams()['name'] ?? 'world';
+        $response = $this->responses->createResponse()->withHeader('content-type', 'text/plain');
+        $response->getBody()->write("Hello, {$name}!");
+
+        return $response;
+    }
+}
+
+$app = new Nimbus\App();
+$app->handler(new HelloHandler(new Factory()));
+$app->listen((int) (getenv('PAM_PORT') ?: 3000));
+```
+
+```bash test
+curl -s 'http://127.0.0.1:3000/?name=Ada'
+```
+
+```text
+Hello, Ada!
+```
+
+PSR-15 middleware goes through `$app->middleware()`. [Slim and Mezzio](/packages/psr-frameworks/) shows the same
+path with two real frameworks, and [PSR Interoperability](/packages/psr/) describes the PSR-7 classes.
+
+## State Between Requests
+
+A worker serves many requests, one after another. With `maxConcurrentRequests` above 1, several can be in flight in
+the same worker while one of them waits on PAM, and the objects your boot code created are shared between them. PAM
+resets what belongs to a request; everything else stays in the worker.
+
+**Reset after every request** (also after an exception, a timeout or a client disconnect), as in PAM 2.2.43
+[`runtime/bootstrap.php`](https://github.com/push-in/pam/blob/v2.2.43/runtime/bootstrap.php):
+
+| State | What PAM does | Code |
+| --- | --- | --- |
+| Superglobals | `$_GET`, `$_POST`, `$_COOKIE`, `$_FILES`, `$_REQUEST`, `$_SERVER` and `$_SESSION` are emptied | [L1547-L1548](https://github.com/push-in/pam/blob/v2.2.43/runtime/bootstrap.php#L1547-L1548) |
+| Headers and status | The SAPI header list, a raw `HTTP/` status line and the response code are reset before the next request | [L1790-L1799](https://github.com/push-in/pam/blob/v2.2.43/runtime/bootstrap.php#L1790-L1799) |
+| Output buffers | Buffers the application left open are flushed into the body of a completed response, or dropped for a failed one | [L1535-L1539](https://github.com/push-in/pam/blob/v2.2.43/runtime/bootstrap.php#L1535-L1539) |
+| Session | An active session is written and closed, and the session ID is cleared | [L1540-L1544](https://github.com/push-in/pam/blob/v2.2.43/runtime/bootstrap.php#L1540-L1544) |
+| Request scope | `RequestScope` cleanups run, then `FiberContext` values are cleared | [L1529](https://github.com/push-in/pam/blob/v2.2.43/runtime/bootstrap.php#L1529), [L1560](https://github.com/push-in/pam/blob/v2.2.43/runtime/bootstrap.php#L1560) |
+
+**Stays in the worker** until it is replaced:
+
+- static properties, `static` variables, globals and constants;
+- objects your boot code created, such as the framework kernel and container singletons;
+- open connections, file handles and sockets those objects hold;
+- **PHP settings changed with `ini_set()` or `set_time_limit()`**: a change made during a request is still in effect
+  in the next requests of that worker. Set per-request values at the start of each request, or set them once at
+  boot.
+
+The full lists, with examples of each pitfall, are in [Request Lifecycle](/runtime/request-lifecycle/#what-pam-resets)
+and [Memory & State](/runtime/memory-and-state/).
+
+### Connections
+
+A database or Redis connection kept by a boot-time object is reused by the next request. That saves the connect
+time, but the connection carries its own state: a transaction a failed request left open, session variables such as
+`SET time_zone`, or a broken socket. End transactions inside the request and reset that state in a `defer()`
+callback, as [Pitfall 4](/runtime/memory-and-state/#pitfall-4-connections-inherited-across-requests) shows. When
+workers are forked from a booted application (`PAM_PREFORK_BOOT=app`), close the connections opened during boot in
+`pam_before_fork()`, so each worker opens its own ([Fork Hooks](/runtime/cluster-services/#fork-hooks)).
+
+## Recycling Workers
+
+`pam start --max-requests N` replaces each worker after it served about `N` requests (the limit is staggered per
+worker, up to 25% lower, so workers do not all restart at once; the default is 10,000,000). The replacement boots
+before the old worker stops, so no request is refused:
+
+```bash
+pam start index.php --workers 4 --max-requests 50000
+```
+
+PAM also replaces a worker after a PHP fatal error, an exhausted `memory_limit` or an `exit()`, because the engine
+cannot serve another request after one of them; that request gets a `500`. An uncaught exception does not replace the
+worker. See [Recycling After N Requests](/runtime/request-lifecycle/#recycling-after-n-requests).
+
+A low `--max-requests` hides a leak instead of fixing it. The [leak detector](/runtime/memory-and-state/#detecting-leaks)
+shows which request grows the memory of a worker.
+
+## Next Steps
+
+- [Request Lifecycle](/runtime/request-lifecycle/): boot, dispatch, deadlines and graceful shutdown
+- [Memory & State](/runtime/memory-and-state/): patterns for long-lived state
+- [HTTP Server](/runtime/http/): the full `Pam\Http\Server` contract
+- [Production](/runtime/production/): workers, limits and deployment

@@ -24,6 +24,7 @@ export default [
       item('Request Lifecycle', 'runtime/request-lifecycle'),
       item('Workers & Supervision', 'runtime/cluster-services'),
       item('Memory & State', 'runtime/memory-and-state'),
+      item('Run Any PHP Framework', 'runtime/any-framework'),
       item('PHP Runtime Manager', 'runtime/php-runtime-manager'),
       item('Composer Integration', 'runtime/composer'),
       item('Package Commands', 'getting-started/extending-cli'),

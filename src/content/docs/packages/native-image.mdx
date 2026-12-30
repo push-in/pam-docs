@@ -1,0 +1,135 @@
+---
+title: PAM Native Image
+description: Remote and sandboxed images decoded, resized, cached and cancelled natively by Coil 3 on Android and SDWebImage on iOS, from one PHP builder.
+---
+
+`pushinbr/pam-native-image` adds `NativeImage`, an image view whose download,
+decoding, resizing, memory and disk caches and cancellation all run in the
+platform's own image pipeline: [Coil 3](https://coil-kt.github.io/coil/) on
+Android and [SDWebImage](https://github.com/SDWebImage/SDWebImage) on iOS. PHP
+only describes the view; no image bytes cross into PHP.
+
+Use it for grids, avatars, feeds and catalogs, where many remote images load,
+scroll off screen and come back.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer:
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam doctor
+pam init my-app --template native
+cd my-app
+pam composer require pushinbr/pam-native-image
+pam doctor --fix
+```
+
+Rebuild the app after installing it: the plugin adds Coil 3.3.0 (with its OkHttp
+network fetcher) to the Android build and SDWebImage 5.21.7 to the iOS app. It
+needs Android 8.0 (API 26) and iOS 15.
+
+## Quick start
+
+Return a `NativeImage` wherever a screen or component returns an element:
+
+```php
+use Pam\Native\Image\ImageCachePolicy;
+use Pam\Native\Image\ImageContentMode;
+use Pam\Native\Image\NativeImage;
+
+return NativeImage::make('https://cdn.example.com/poster.webp')
+    ->contentMode(ImageContentMode::Cover)
+    ->cachePolicy(ImageCachePolicy::MemoryAndDisk)
+    ->crossfade(120);
+```
+
+Give the view a size with `style()`, as with any other element, and describe the
+image in the surrounding UI for screen readers: the view itself has no label.
+
+## API
+
+`NativeImage` is immutable: every method returns a copy.
+
+| Method | Default | Notes |
+| --- | --- | --- |
+| `NativeImage::make(string $source)` | | An `https://` URL or a path relative to the app's private data directory (see [Sources](#sources)) |
+| `contentMode(ImageContentMode $mode)` | `Contain` | `Contain`, `Cover`, `Fill`, `Center` |
+| `cachePolicy(ImageCachePolicy $policy)` | `MemoryAndDisk` | `MemoryAndDisk`, `Memory`, `Disk`, `Disabled` |
+| `crossfade(int $milliseconds = 120)` | 120 ms | Fade-in when the image arrives, clamped to 0–1,000 ms |
+| `placeholder(string $source)` | none | Accepted, with the same source rules, but not implemented yet: neither platform shows it |
+| `style(Style $style)` | | Size and layout, like any element |
+| `onEvent(Closure $handler)` | | `function (ImageEventKind $kind, array $values)` |
+
+`MemoryAndDisk` and `Disk` keep an unencrypted copy of the image in the app's
+cache folder (Coil on Android, SDWebImage on iOS). For sensitive images, such as
+ID documents, use `Memory` or `Disabled`.
+
+`ImageEventKind::Loaded` comes with the decoded `width` and `height` in pixels,
+and `ImageEventKind::Failed` with a `message`:
+
+```php
+use Pam\Native\Image\ImageEventKind;
+use Pam\Native\Image\NativeImage;
+
+NativeImage::make('https://cdn.example.com/avatar.jpg')
+    ->onEvent(function (ImageEventKind $kind, array $values): void {
+        if ($kind === ImageEventKind::Failed) {
+            error_log('avatar failed: '.($values['message'] ?? ''));
+        }
+    });
+```
+
+## Sources
+
+A source is either an `https://` URL or a relative path inside the app's private
+data directory: `filesDir` on Android and Application Support on iOS. The
+builder throws `InvalidArgumentException` for anything else:
+
+- other schemes (`http://`, `file://`, `content://`, `pam-file://`);
+- absolute paths, paths with a `.` or `..` segment, and paths that end with `/`;
+- empty sources, sources with a NUL byte, and sources over 8 KiB.
+
+Files that PAM Native's `Files` API saved live in the `pam-files` folder of that
+directory, so prefix the `path` of their `FileReference`:
+
+```php
+use Pam\Native\FileReference;
+use Pam\Native\Image\NativeImage;
+
+function savedPhoto(FileReference $photo): NativeImage
+{
+    return NativeImage::make('pam-files/'.$photo->path);
+}
+```
+
+The native side resolves the path again and refuses one that leaves the data
+directory.
+
+## Troubleshooting
+
+**`InvalidArgumentException: Image sources must be HTTPS URLs or relative sandbox
+paths`.** The source is `http://` or another scheme. Serve images over HTTPS.
+For a file the person picked, use the `pam-files/` path above, not
+`$file->uri()`.
+
+**`Image sandbox paths must be normalized and relative`.** The path starts with
+`/`, ends with `/`, or has a `.` or `..` segment. Build it from the data
+directory's relative path. Repeated slashes (`a//b.png`) are accepted as one.
+
+**A local file never shows and the view sends `Failed`.** The path is
+relative to the data directory itself, not to `pam-files`. Add the `pam-files/`
+prefix for files from the `Files` API.
+
+**Images load again after scrolling back.** `cachePolicy(ImageCachePolicy::Disabled)`
+or `Disk` keeps no decoded copy in memory. Use `MemoryAndDisk`, the default, for
+lists.
+
+**Nothing appears after installing the plugin.** The app binary was built
+before the plugin was installed. Rebuild it.
+
+Before release, test the screens that use the view with the device in low memory
+and offline, and run `pam production certify`. The
+[README](https://github.com/push-in/pam-native-image) has the changelog of the
+native pipelines.

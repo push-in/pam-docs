@@ -1,0 +1,213 @@
+---
+title: PAM Native SVG
+description: Native SVG icons, progress rings and vector graphics, parsed once per content hash and animated on the render thread, built in PHP or loaded from existing markup.
+---
+
+`pushinbr/pam-native-svg` draws vector graphics in a native view. Android keeps a
+retained node tree on Canvas, with RenderNode layers on Android 10 and later.
+iOS builds a Core Animation `CAShapeLayer` tree. PHP builds or loads the markup,
+and the native side parses each distinct document once and runs animations
+itself. A progress ring that updates 30 times a second never renders PHP again
+and never parses a path again.
+
+It has no dependency beyond the platform SDKs and asks for no permission.
+
+## Installation
+
+Every PAM Native product runs on the PAM runtime. Install and verify PAM first,
+create a Native application, and add the plugin through PAM Composer:
+
+```bash
+curl -fsSL https://pamphp.com/install | sh
+pam doctor
+pam init my-app --template native
+cd my-app
+pam composer require pushinbr/pam-native-svg
+pam doctor --fix
+```
+
+Rebuild the app after installing it. The plugin needs Android 7.0 (API 24) and
+iOS 15.
+
+## Quick start
+
+An icon from a file, tinted, and a progress ring:
+
+```php
+use Pam\Native\Svg\ProgressRing;
+use Pam\Native\Svg\Svg;
+
+$icon = Svg::fromFile(__DIR__.'/assets/icons/send.svg')->tint('#1d9bf0')->size(24);
+
+$ring = ProgressRing::make(0.4)->size(44)->strokeWidth(3)->color('#1d9bf0');
+```
+
+A check mark built in PHP that draws itself when `$done` turns true:
+
+```php
+use Pam\Native\Svg\Path;
+use Pam\Native\Svg\Svg;
+use Pam\Native\Svg\SvgAnimation;
+use Pam\Native\Svg\SvgProperty;
+
+$done = true;
+
+return Svg::make(24, 24)
+    ->add(Path::make('M5 12l5 5L19 7')->id('check')->fill('none')->stroke('#1d9bf0', 2)->pathLength(1)->trim(0, 0))
+    ->animate(SvgAnimation::to('check', SvgProperty::TrimEnd, $done ? 1 : 0)->duration(260));
+```
+
+The same views as template tags, which the plugin registers:
+
+```html
+<SvgIcon src="assets/icons/send.svg" tint="#1d9bf0" size="24" label="Send" />
+<ProgressRing :progress="$fraction" size="44" stroke="3" color="#1d9bf0" track="#1d9bf040" />
+<ProgressRing indeterminate size="24" />
+```
+
+A relative `src` resolves against `PAM_NATIVE_APP_ROOT` when it is defined, and
+against the working directory otherwise.
+
+## Building documents
+
+`Svg::make(float $width = 24, float $height = 24)` starts an empty document whose
+`viewBox` defaults to `0 0 width height`. `add()` appends nodes. `Svg` is
+immutable: every method returns a copy.
+
+```php
+use Pam\Native\Svg\{Circle, G, Line, LineCap, LinearGradient, Rect, Stop, Svg, Transform};
+
+return Svg::make(24, 24)
+    ->add(
+        LinearGradient::make('fade', 0, 0, 0, 1)->stops(Stop::at(0, '#fff'), Stop::at(1, '#fff', 0)),
+        Rect::make(0, 0, 24, 24, rx: 6)->fillGradient('fade'),
+        G::make(
+            Circle::make(12, 12, 10)->fill('none')->stroke('currentColor', 2)
+                ->strokeDasharray([4, 2])->strokeLinecap(LineCap::Round),
+            Line::make(4, 12, 20, 12)->stroke('currentColor', 2)->opacity(0.6),
+        )->transform(Transform::rotate(-90, 12, 12)),
+    )
+    ->size(24)            // layout size in dp; the height defaults to the width
+    ->color('#ffffff');   // the value of currentColor
+```
+
+| Kind | Classes |
+| --- | --- |
+| Shapes | `Path` (full path data, arcs included, or the `moveTo()` / `lineTo()` builder), `Circle`, `Ellipse`, `Rect`, `Line`, `Polyline`, `Polygon` |
+| Structure | `G`, `ClipPath` |
+| Paint | `LinearGradient`, `RadialGradient`, `Stop` |
+
+Every node takes `fill`, `fillGradient`, `fillOpacity`, `fillRule`, `stroke`,
+`strokeGradient`, `strokeWidth`, `strokeLinecap`, `strokeLinejoin`,
+`strokeMiterlimit`, `strokeDasharray`, `strokeDashoffset`, `strokeOpacity`,
+`pathLength`, `trim(start, end)`, `opacity`, `transform`, `clipPath` and `id`.
+
+## Existing markup
+
+`Svg::fromString(string $markup)` and `Svg::fromFile(string $path)` load an SVG
+you already have. These documents cannot be edited with `add()`, but they can be
+sized, tinted, fitted and animated:
+
+| Method | What it does |
+| --- | --- |
+| `size(float $width, ?float $height = null)` | Layout size in dp |
+| `tint(?string $color)` | Recolors every painted fill and stroke, gradients included, and keeps each node's alpha, like an icon `tintColor` |
+| `color(string $color)` | Sets `currentColor` |
+| `fit(SvgFit $fit)` | `Contain`, `Cover`, `Stretch` |
+| `accessibilityLabel()`, `class()`, `testId()` | As on other elements |
+
+Supported markup: `svg` (nested), `g`, `a`, `switch`, `symbol` and `use`, `defs`,
+`path`, `circle`, `ellipse`, `rect`, `line`, `polyline`, `polygon`,
+`linearGradient`, `radialGradient`, `clipPath`, `<style>` with tag, class and id
+selectors, `style=""`, presentation attributes, `preserveAspectRatio`,
+`pathLength`, `display` and `visibility`.
+
+**Not supported:** `text`, `mask`, `filter`, `pattern`, `image`, markers and CSS
+animations. Convert text to paths in your design tool before exporting.
+
+Markup is limited to 256 KiB, must be UTF-8, and must not declare a DOCTYPE or
+entities.
+
+Load only SVG you ship or trust: markup from users or a server can make `<use>`
+expand into millions of nodes and crash the app.
+
+## Native animations
+
+`animate()` takes up to 64 `SvgAnimation`s, each one aimed at a node `id`:
+
+```php
+use Pam\Native\Svg\{Circle, Path, Svg, SvgAnimation, SvgEasing, SvgProperty};
+
+$fraction = 0.6;
+
+return Svg::make(24, 24)
+    ->add(
+        Path::make('M4 12h16')->id('progress')->stroke('#1d9bf0', 2)->pathLength(1),
+        Circle::make(12, 12, 9)->id('spinner')->fill('none')->stroke('#1d9bf0', 2)->strokeDasharray([14, 42]),
+    )
+    ->animate(
+        SvgAnimation::to('progress', SvgProperty::TrimEnd, $fraction)->duration(200)->easing(SvgEasing::EaseOut),
+        SvgAnimation::to('spinner', SvgProperty::Rotation, 360)->from(0)->duration(900)
+            ->easing(SvgEasing::Linear)->repeatForever()->origin(12, 12),
+    )
+    ->onAnimationEnd(function (string $id, SvgProperty $property): void {
+        // An animation that does not repeat forever reached its target.
+    });
+```
+
+The animatable properties are `Opacity`, `StrokeDashoffset`, `TrimStart`,
+`TrimEnd`, `Rotation`, `Scale`, `TranslateX`, `TranslateY` and `StrokeWidth`.
+
+- The native view owns the timeline. A new target animates from the value on
+  screen, so pushing progress 0.30, 0.31, 0.32 never restarts the curve, and a
+  spec equal to the running one is ignored.
+- On first mount the property jumps to the target, unless `from()` or
+  `animateOnMount()` is set.
+- `repeat(int $times, bool $reverse = false)` and `repeatForever()` (which needs
+  `from()` and a positive duration), `delay()`, and `origin()` for the pivot of
+  rotation and scale, which defaults to the center of the node's bounds.
+- Durations and delays go up to 60,000 ms.
+- No frames run while the view is hidden or detached. With reduced motion turned
+  on (animator duration scale 0 on Android, Reduce Motion on iOS) animations jump
+  to their end.
+
+## Progress ring
+
+`ProgressRing::make(float $progress)` and `ProgressRing::indeterminate()` build a
+ring with `size()`, `strokeWidth()`, `color()`, `trackColor()`, `duration()`,
+`lineCap()` and `accessibilityLabel()`. Its markup does not contain the progress
+value, so every ring shares one parsed document and a new progress is only an
+animation target.
+
+## Memory
+
+- PHP keeps validated sources in an LRU of 128 entries or 4 MiB. `fromFile()` also
+  indexes files by path, modification time and size, so each icon is read and
+  hashed once per worker.
+- The native side keeps parsed documents in a process-wide LRU of 64 documents
+  or 2 MiB, trimmed on memory pressure.
+
+## Troubleshooting
+
+**`Documents loaded with fromString()/fromFile() cannot be edited`.** `add()` and
+`viewBox()` only work on `Svg::make()`. Tint, size or animate the loaded
+document, or edit the file.
+
+**`SVG markup cannot declare a DOCTYPE or entities`.** The export kept an XML
+prologue with `<!DOCTYPE` or `<!ENTITY>`. Remove it, or export as plain SVG.
+
+**Text or an embedded image is missing.** `text`, `image`, `mask`, `filter` and
+`pattern` are not drawn. Convert text to outlines in the design tool.
+
+**An animation does nothing.** The animation's `id` matches no node, or it is the
+first mount and the property jumped to the target. Set `from()` or
+`animateOnMount()` to see it run on mount.
+
+**`Infinite animations require from() and a positive duration`.** Add `from()`
+to a `repeatForever()` animation.
+
+**An icon keeps its original colors.** `color()` changes only `currentColor`.
+Use `tint()` to recolor every fill and stroke.
+
+The [full API reference](https://github.com/push-in/pam-native-svg/blob/v0.1.1/docs/svg.md)
+also compares the plugin with `react-native-svg`.
