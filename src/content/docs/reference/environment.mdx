@@ -16,6 +16,7 @@ Variables in the last two sections are **set by PAM**. Read them from your appli
 | `PAM_ERROR_FORMAT` | unset | `json` prints CLI errors as a JSON envelope, like `--json-errors` |
 | `PAM_DEV_EVENTS` | unset | `1`, `json` or `jsonl` makes `pam dev` emit machine-readable development events |
 | `PAM_DEV_ARTIFACT_BUDGET_BYTES` | 8 GiB | Size budget for generated development artifacts (256 MiB minimum) |
+| `PAM_TRUSTED_DIRS` | unset | Directories (absolute paths separated by `:`, or `*` for all) whose Composer autoload `pam` may preload and whose project files the CLI may read, even when another user owns them or others can write them (2.2.45 and later). Read from `pam`'s own environment only, never from a project file. See the [2.2.45 notes](/project/release-2-2-45/#what-to-check-when-you-upgrade) |
 
 ## Installation and Updates
 

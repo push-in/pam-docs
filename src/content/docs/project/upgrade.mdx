@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.43 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.45 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.43   # install one exact release
+pam self-update v2.2.45   # install one exact release
 pam --version
 pam doctor
 ```
@@ -65,7 +65,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.43 sh
+  | PAM_VERSION=v2.2.45 sh
 ```
 
 ### Updating Packages
@@ -88,6 +88,85 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.45 From 2.2.43
+
+The [release record](/project/release-2-2-45/) lists what changed. 2.2.45 is a
+security release: upgrade every installation with `pam self-update`. There is
+no 2.2.44 release; its tag never shipped, so 2.2.43 moves straight to 2.2.45.
+The embedded PHP is still 8.5.14.
+
+### Composer Preload and Project Lookup Need a Trusted Directory
+
+**Likelihood of impact: Medium**
+
+`pam <script>` and `pam start` preload a Composer autoload, and the CLI looks
+for `pam.json`, `pam-native.json`, `artisan` or `composer.json`, only in
+directories that nobody but the user (or root) could have written. The walk up
+stops at a directory owned by another user, writable by others (a sticky `/tmp`
+included) or writable by a group other than the user's own. Commands that a
+`pam.json` or a `vendor/composer/installed.json` registers are ignored when
+others could write that file. `pam` says why on stderr:
+
+```text
+pam: not preloading the Composer autoload of /srv/app: /srv/app is owned by uid 1001, not by you or root (…)
+pam: ignoring /srv/app/pam.json: the project lookup stops at /srv/app, which is owned by uid 1001, not by you or root (fix the owner or permissions, or add it to PAM_TRUSTED_DIRS)
+```
+
+This happens when a service user runs code another user deployed, when root
+runs a project on a volume owned by the host user (`docker run -v $PWD:/app`),
+and when the project is writable by a group the process is not in or by
+everyone. A script that relies on the preload, like the `pam init` templates,
+then fails with a class not found. Give the project to the user that runs
+`pam` (or to root), remove the extra write permission (`chmod o-w`), require
+`vendor/autoload.php` in the script, or list the directory in
+`PAM_TRUSTED_DIRS` (absolute paths separated by `:`, `*` for all):
+
+```bash
+docker run -e PAM_TRUSTED_DIRS=/app …
+sudo -u www-data env PAM_TRUSTED_DIRS=/srv/app pam start …
+```
+
+`pam` reads `PAM_TRUSTED_DIRS` from its own environment only, never from the
+project's `pam.json`, `.env` or `composer.json`.
+
+### Shutdown Functions Run at the End of the Request
+
+**Likelihood of impact: Low**
+
+A function a request registers with `register_shutdown_function()` runs when
+that request ends, in order, and leaves the worker's list, as under PHP-FPM.
+Before, it ran only when the worker exited. A function the bootstrap script
+registered still runs when the worker exits. Its output is dropped, since the
+response is already sent, and an uncaught exception is logged without stopping
+the next function.
+
+### Request State Is Reset Between Requests
+
+**Likelihood of impact: Low**
+
+The time limit set with `set_time_limit()` (`max_execution_time`), the time
+zone, the locale, the `mb_internal_encoding()` encoding, the `mt_srand()` and `srand()` seeds, the default stream and
+libxml contexts, `putenv()` and `$_ENV`, the working directory, the `umask()`,
+the error and exception handlers, `pcntl_signal()` handlers and the stream
+wrappers the worker had go back to the worker's values when the request ends.
+Code that set one of these in a request and relied on it in later requests must
+set it in the bootstrap script instead. Other PHP settings changed with
+`ini_set()`, `error_reporting()`, `set_include_path()` or `ini_restore()` stay
+in the worker, as in FrankenPHP, RoadRunner and Octane.
+
+### Smaller Changes
+
+**Likelihood of impact: Low**
+
+- `pam init --template web` defaults to English (`APP_LOCALE=en`);
+  `APP_LOCALE=pt_BR` keeps Portuguese.
+- `benchmarks/octane/run.sh` exports `server_cpuset`, `server_cores` and
+  `cpu_us_per_request` in its CSV and runs the dynamic scenarios a second time
+  on one CPU.
+- For contributors, `pushinbr/pam-octane` is developed only in
+  [push-in/pam-octane](https://github.com/push-in/pam-octane); `packages/octane`
+  is gone and the readiness suite moved to `benchmarks/octane-readiness/`.
 
 ## Upgrading to 2.2.43 From 2.2.42
 
