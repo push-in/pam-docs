@@ -1,6 +1,8 @@
 ---
 title: OpenAPI
 description: Generate the OpenAPI 3.1 document of a Nimbus application from its routes, serve an API reference page, type clients with community generators and catch breaking changes in CI.
+examples:
+  env: APP_ENV=local
 ---
 
 `pushinbr/nimbus-openapi` builds the OpenAPI 3.1 document of an application from its registered routes. Optional metadata on each route (a name, a summary, tags, the input and the output) describes the request and the response. The package also serves the document with an interactive reference page, writes minimal client stubs and compares two documents for breaking changes. Up to Nimbus 0.7 this code was part of `pushinbr/nimbus`; the namespaces did not change.
@@ -90,7 +92,7 @@ $router->get('api/orders/{id}', static fn (int $id): OrderResource => new OrderR
 ]))->where('id', RouteConstraint::Integer)->name('orders.show')->tags(['Orders'])->output(OrderResource::class);
 ```
 
-The `StoreOrder` parameter of the handler is found on its own; `->input(StoreOrder::class)` says the same thing explicitly. Serve the document and the reference page, outside production only:
+The `StoreOrder` parameter of the handler is found on its own; `->input(StoreOrder::class)` says the same thing explicitly. Serve the document and the reference page in development only. The check lists the environments that may serve it, so an unset or misspelled `APP_ENV` leaves the routes out:
 
 ```php title="bootstrap/app.php" test
 <?php
@@ -105,7 +107,7 @@ $root = dirname(__DIR__);
 $app = new App();
 $app->routes($root . '/routes.php');
 
-if (getenv('PAM_ENV') !== 'production') {
+if (in_array(getenv('APP_ENV') ?: getenv('PAM_ENV'), ['local', 'development', 'testing'], true)) {
     OpenApiDocs::register($app, title: 'Orders API', version: '1.0.0'); // GET /docs and GET /docs/openapi.json
 }
 
@@ -215,7 +217,7 @@ OpenApiDocs::register($app, assetUrl: '/assets/scalar/standalone.js');  // Scala
 `/docs` is an HTML page with the interactive reference of [Scalar](https://github.com/scalar/scalar), one exact version (`OpenApiDocs::SCALAR_VERSION`) from the jsDelivr CDN, checked by the browser against its `integrity` hash: if the file changes, the browser does not run it. The response carries a `Content-Security-Policy` that allows only that script: nothing inline, connections only to the page's origin, and no framing (`frame-ancestors 'none'`). To avoid the CDN, serve `dist/browser/standalone.js` of the npm package `@scalar/api-reference` from the application and pass its path as `assetUrl` (the policy then allows `'self'`). An `https://` URL on another host requires its `assetIntegrity` (`sha384-...`).
 
 :::caution[The document lists every route]
-The document has every route the application registered, internal and admin routes included, and `OpenApiDocs::register()` serves it to anyone who asks. Register it only where the API is public or only outside production, as the quick start does, or write the document to a file at build time (below) and publish that. The page runs on the application's origin: in an application with cookie sessions (the `web` template, the admin panel), prefer serving it in development only or from a separate origin.
+The document has every route the application registered, internal and admin routes included, and `OpenApiDocs::register()` serves it to anyone who asks. Register it only where the API is public or only in development, as the quick start does, or write the document to a file at build time (below) and publish that. The page runs on the application's origin: in an application with cookie sessions (the `web` template, the admin panel), prefer serving it in development only or from a separate origin.
 :::
 
 ## Generating the Document and Clients
@@ -302,7 +304,7 @@ if ($changes !== []) {
 
 | Symptom | Cause |
 | --- | --- |
-| `GET /docs` is `404` | `OpenApiDocs::register()` was not called, or the `PAM_ENV` check left it out |
+| `GET /docs` is `404` | `OpenApiDocs::register()` was not called, or the environment check left it out (`APP_ENV` or `PAM_ENV` is not `local`, `development` or `testing`) |
 | A generated client has no response fields | the `JsonResource` has no `public static function openApiSchema(): array` |
 | An operation has no `requestBody` | the handler takes no `Input` parameter and the route has no `->input()` |
 | A path parameter is a `string` in the document | the route has no `->where()` with a `RouteConstraint` |

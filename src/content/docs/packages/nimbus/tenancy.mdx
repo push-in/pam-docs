@@ -300,7 +300,7 @@ The column must exist in the table, and the entity must map it. The property may
 Use `pushinbr/nimbus-tenancy` 0.8.1 or later, which requires `pushinbr/nimbus` 0.8.2: before them, `select()` did not apply the tenant scope and updates did not check the tenant.
 
 :::danger[What the protection does not cover]
-- **A scope given to a query replaces the tenant scope.** With Arcano 0.2.15 and older, a query has one scope, so `select()->scope(new SoftDeleteScope())`, `select()->scope()` and the `scope` option of `load()` (`load('order', ['scope' => false])`) on a protected role read the rows of every tenant. Add filters with `where()`, which keeps the tenant scope.
+- **A scope given to a query replaces the tenant scope.** Until `pushinbr/nimbus-tenancy` makes its scope a required Arcano scope, a query has one scope, whatever the Arcano version: `select()->scope(new SoftDeleteScope())`, `select()->scope()` and the `scope` option of `load()` (`load('order', ['scope' => false])`) on a protected role read the rows of every tenant. Add filters with `where()`, which keeps the tenant scope.
 - **Hand-written SQL** (`$arcano->database()`, `query()`, `insert()`, the database query builder) is outside the protection: add `WHERE tenant_id = ?` yourself.
 - **The `exists` and `unique` validation rules** count rows in the table without the tenant scope: `exists:orders,id` accepts an order of another tenant. Put the tenant column in the rule, `Rule::exists('orders', 'id')->where('tenant_id', $tenant->identifier())`, or load the entity through the repository, which applies the scope and returns `null` for another tenant's row.
 :::

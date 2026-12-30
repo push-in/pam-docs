@@ -1,6 +1,6 @@
 ---
 title: Audit Log
-description: Record who created, changed and deleted Arcano entities, and your own activity entries, in one queryable log with pushinbr/nimbus-audit. Secrets are never recorded.
+description: Record who created, changed and deleted Arcano entities, and your own activity entries, in one queryable log with pushinbr/nimbus-audit. Credential-named fields are never recorded.
 ---
 
 `pushinbr/nimbus-audit` writes an activity log to the `activity_log` table: the changes of the entities that use the `Auditable` trait, and the entries your code writes with `activity()`. Each entry has a log name (`default`, `billing`...), an event, a description, a subject (type and id), a causer (the identifier of the authenticated principal), its properties as JSON and, when enabled, the client's IP address and user agent. Its design follows `spatie/laravel-activitylog` and `owen-it/laravel-auditing`.
@@ -206,7 +206,7 @@ Entities reached only through a cascade (a relation saved with its parent) write
 
 ## Secrets
 
-Credentials never reach the log, whatever the entity declares:
+Credential-named fields and keys never reach the log in clear, whatever the entity declares:
 
 - Fields named as one of `Nimbus\Database\EntityFields::SECRETS` (`password`, `password_hash`, `remember_token`, `api_token`, `token_hash`, `secret`, `two_factor_secret`, `two_factor_recovery_codes`, `totp_secret`, `recovery_codes`) are left out. The name is compared lowercase and without `_` or `-`, by property and by column, so `passwordHash`, `apiToken` and `twoFactorSecret` are left out too. This is the same list the nimbus-admin panel hides.
 - Other fields whose name contains one of `EntityFields::SECRET_NAME_PARTS` (`password`, `passwd`, `pwd`, `secret`, `token`, `apikey`, `privatekey`, `credential`, `authorization`, `cookie`, `session`, `jwt`, `csrf`, `xsrf`, `dsn`, `signingkey`, `encryptionkey`, `hmackey`, `accesskey`, `recoverycode`) are recorded as `***` when they hold text, a list or an object. `null`, a number, a boolean, a date and an enum are kept, so `passwordChangedAt` and `tokenExpiresAt` stay useful in the trail.

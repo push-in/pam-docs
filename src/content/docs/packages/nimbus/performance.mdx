@@ -1,6 +1,8 @@
 ---
 title: Performance
 description: What makes a Nimbus application fast on PAM workers, how to catch N+1 queries with a query budget, how to paginate large tables, and how to benchmark it fairly.
+examples:
+  env: APP_ENV=local
 ---
 
 A Nimbus application runs inside long-lived [PAM workers](/packages/arcano/nimbus/): the work of booting is done once per worker, and each request only runs your routes. This page lists what that buys, the tools Nimbus has to keep requests cheap, and how to measure your own application against another runtime without fooling yourself.
@@ -27,7 +29,7 @@ Non-blocking sessions are opt-in on purpose: each wait costs a suspension and a 
 
 ## Query Budgets
 
-`Nimbus\Middleware\QueryBudgetMiddleware` counts the queries of each request and their time, and with `failOnViolation: true` turns an N+1 loop into a failing request. `ArcanoServiceProvider` registers the `QueryMonitor` it reads. Turn it on in development and in tests:
+`Nimbus\Middleware\QueryBudgetMiddleware` counts the queries of each request and their time, and with `failOnViolation: true` turns an N+1 loop into a failing request. `ArcanoServiceProvider` registers the `QueryMonitor` it reads. Turn it on in development and in tests (here when `APP_ENV` or `PAM_ENV` is `local`, `development` or `testing`):
 
 ```bash test
 mkdir -p app/Models storage
@@ -57,7 +59,7 @@ $app->provider(new ArcanoServiceProvider(
     new ArcanoSchemaCompiler($root . '/app/Models', $root . '/storage/cache/arcano-schema.php'),
 ));
 
-if (getenv('PAM_ENV') !== 'production') {
+if (in_array(getenv('APP_ENV') ?: getenv('PAM_ENV'), ['local', 'development', 'testing'], true)) {
     $app->middleware(new QueryBudgetMiddleware(
         $app->container()->get(QueryMonitor::class),
         new QueryBudget(maximumQueries: 20, maximumElapsedMilliseconds: 200.0, maximumDuplicateQueries: 5),
