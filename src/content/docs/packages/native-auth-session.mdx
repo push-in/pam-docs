@@ -83,7 +83,9 @@ AuthSession::start($url, callbackScheme: 'com.example.app')->then(
 Exchange the code on your server, with
 [`league/oauth2-client`](https://github.com/thephpleague/oauth2-client) or your
 framework's OAuth client. That way a client secret, if the provider needs one,
-never ships in the app.
+never ships in the app. Keep the session or refresh token your server returns in
+[`AuthVault`](/packages/native-auth/) (`pam-native-auth`), never in preferences or
+plain files.
 
 ## API
 
@@ -118,7 +120,7 @@ never rejects. Only one session is open at a time.
 | | | `unsupported` | The app was built without this plugin |
 | | | `unexpectedError`, `invalidResponse` | The system session failed in a way the plugin does not map |
 | `InvalidArguments` | `null` | `invalidUrl` | The authorization URL breaks the rules above |
-| | | `invalidScheme` | The callback scheme is not an identifier, or is one of the refused schemes below |
+| | | `invalidScheme` | The callback scheme is not an identifier, is one of the refused schemes below, or is not declared in `android.deepLinks` / `ios.urlSchemes` (checked before the page opens) |
 
 The error codes are also constants: `AuthSession::ERROR_IN_PROGRESS`,
 `ERROR_NO_BROWSER`, `ERROR_NO_SCREEN`, `ERROR_UNSUPPORTED`, `ERROR_UNEXPECTED`,
@@ -161,7 +163,7 @@ is an ordinary deep link: another app that registers the same scheme can receive
 it, and any app can send one while the session is open
 ([RFC 8252 §8.1](https://www.rfc-editor.org/rfc/rfc8252#section-8.1)). So your
 authorization server **must** require PKCE for this client. An intercepted code
-is useless without the verifier, which never leaves the app.
+is useless without the verifier, which only the app and your server know.
 
 `Linking` listeners and deep link routes also see that deep link, so keep the
 callback path (`/oauth`) out of your routes.
@@ -183,25 +185,45 @@ browsers that offer one.
 `pushinbr/pam-native-testing` answers the native module from PHP, so the whole
 flow runs in a unit test without a device:
 
-```php
+```php title="tests/AuthSessionTest.php"
+<?php
+
+declare(strict_types=1);
+
 use Pam\AuthSession\AuthSession;
 use Pam\AuthSession\AuthSessionResult;
 use Pam\Native\Modules\NativeModules;
 use Pam\Native\Testing\FakeNativeModuleTransport;
+use PHPUnit\Framework\TestCase;
 
-$transport = new FakeNativeModuleTransport();
-NativeModules::useTransport($transport);
-$transport->succeed(AuthSession::MODULE, 'start', [
-    'status' => 1, // Completed
-    'url' => 'com.example.app:/oauth?code=abc&state=s1',
-]);
+final class AuthSessionTest extends TestCase
+{
+    public function testTheCallbackCarriesTheCode(): void
+    {
+        $transport = new FakeNativeModuleTransport();
+        NativeModules::useTransport($transport);
+        $transport->succeed(AuthSession::MODULE, 'start', [
+            'status' => 1, // Completed
+            'url' => 'com.example.app:/oauth?code=abc&state=s1',
+        ]);
 
-AuthSession::start('https://accounts.example.com/authorize?state=s1', 'com.example.app')
-    ->then(function (AuthSessionResult $session): void {
-        assert($session->authorizationCode('s1') === 'abc');
-    });
-$transport->assertSatisfied();
+        $session = null;
+        AuthSession::start('https://accounts.example.com/authorize?state=s1', 'com.example.app')
+            ->then(function (AuthSessionResult $result) use (&$session): void {
+                $session = $result;
+            });
+
+        $transport->assertSatisfied();
+        $this->assertInstanceOf(AuthSessionResult::class, $session);
+        $this->assertSame('abc', $session->authorizationCode('s1'));
+    }
+}
 ```
+
+Assert after `then()`, not inside the callback. A `Thenable` turns anything its
+callback throws into a rejection, so a failed assertion inside it would never
+reach PHPUnit, and the test would pass. With the fake transport the callback
+has run by the time `start()` returns.
 
 `'status' => 2` is a cancelled session, and `3` with an `'error'` an unavailable
 one.
@@ -209,7 +231,9 @@ one.
 ## Troubleshooting
 
 **`InvalidArguments` with `invalidScheme`.** The scheme has a character outside
-letters, digits, `+`, `.` and `-`, or is a refused scheme such as `https`. An
+letters, digits, `+`, `.` and `-`, is a refused scheme such as `https`, or is
+missing from `android.deepLinks` or `ios.urlSchemes` in `pam-native.json`: both
+platforms check that the app owns the scheme before they open the page. An
 `https` App Link cannot end the session: use a custom scheme.
 
 **`Unavailable` with `unsupported`.** The app binary was built before the plugin
@@ -224,9 +248,8 @@ Tabs, which is common on emulator images without Chrome. Install Chrome on the
 emulator.
 
 **The page never comes back to the app.** The provider's `redirect_uri` is not on
-the callback scheme, or the scheme is missing from `android.deepLinks` or
-`ios.urlSchemes`. Compare the redirect URI registered with the provider, the one
-in the authorization URL and the scheme in `pam-native.json`.
+the callback scheme. Compare the redirect URI registered with the provider, the
+one in the authorization URL and the scheme you pass to `start()`.
 
 **`stateMismatch` on a real sign-in.** The `state` was generated again between
 building the URL and reading the result, for example in a component that

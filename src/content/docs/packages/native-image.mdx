@@ -58,9 +58,13 @@ image in the surrounding UI for screen readers: the view itself has no label.
 | `contentMode(ImageContentMode $mode)` | `Contain` | `Contain`, `Cover`, `Fill`, `Center` |
 | `cachePolicy(ImageCachePolicy $policy)` | `MemoryAndDisk` | `MemoryAndDisk`, `Memory`, `Disk`, `Disabled` |
 | `crossfade(int $milliseconds = 120)` | 120 ms | Fade-in when the image arrives, clamped to 0–1,000 ms |
-| `placeholder(string $source)` | none | Shown while the image loads; same source rules |
+| `placeholder(string $source)` | none | Accepted, with the same source rules, but not implemented yet: neither platform shows it |
 | `style(Style $style)` | | Size and layout, like any element |
 | `onEvent(Closure $handler)` | | `function (ImageEventKind $kind, array $values)` |
+
+`MemoryAndDisk` and `Disk` keep an unencrypted copy of the image in the app's
+cache folder (Coil on Android, SDWebImage on iOS). For sensitive images, such as
+ID documents, use `Memory` or `Disabled`.
 
 `ImageEventKind::Loaded` comes with the decoded `width` and `height` in pixels,
 and `ImageEventKind::Failed` with a `message`:
@@ -84,7 +88,7 @@ data directory: `filesDir` on Android and Application Support on iOS. The
 builder throws `InvalidArgumentException` for anything else:
 
 - other schemes (`http://`, `file://`, `content://`, `pam-file://`);
-- absolute paths, and paths with `.`, `..` or empty segments;
+- absolute paths, paths with a `.` or `..` segment, and paths that end with `/`;
 - empty sources, sources with a NUL byte, and sources over 8 KiB.
 
 Files that PAM Native's `Files` API saved live in the `pam-files` folder of that
@@ -111,8 +115,8 @@ For a file the person picked, use the `pam-files/` path above, not
 `$file->uri()`.
 
 **`Image sandbox paths must be normalized and relative`.** The path starts with
-`/` or has `./`, `../` or `//` in it. Build it from the data directory's
-relative path.
+`/`, ends with `/`, or has a `.` or `..` segment. Build it from the data
+directory's relative path. Repeated slashes (`a//b.png`) are accepted as one.
 
 **A local file never shows and the view sends `Failed`.** The path is
 relative to the data directory itself, not to `pam-files`. Add the `pam-files/`

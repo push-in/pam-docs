@@ -72,6 +72,9 @@ first visible rows and let the others show their first frame.
 | `Lottie::fromString(string $json)` | Inline JSON, validated, up to 2 MiB (`Lottie::MAX_JSON_BYTES`), keyed by its SHA-1 |
 | `Lottie::fromFile(string $path)` | A JSON file read and validated once per path and modification time |
 
+Use `https://` or `asset://` with `Lottie::url()`; never pass an `http://` or
+`file://` URL that comes from users or a server.
+
 In the template tag, `uri` maps to `url()`, `json` to `fromString()`, and `src` to
 `fromFile()`. A relative `src` resolves against `PAM_NATIVE_APP_ROOT` when it is
 defined, and against the working directory otherwise.
@@ -113,8 +116,9 @@ return Lottie::fromFile(__DIR__.'/assets/lottie/success.json')
 
 ## Limits
 
-- Downloads are capped at 2 MiB, with a 10 s connect and a 15 s read timeout, on
-  two low-priority threads. One load runs per cache key.
+- Android stops a download at 2 MiB, with a 10 s connect and a 15 s read
+  timeout, on two low-priority threads. On iOS the 2 MiB limit is checked after
+  the download, so pass only URLs you control. One load runs per cache key.
 - The cache estimates each composition as twice its JSON size. Android keeps half
   of it on `TRIM_MEMORY_RUNNING_LOW` and empties it in the background; iOS empties
   it on a memory warning.
