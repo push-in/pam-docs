@@ -254,8 +254,8 @@ Use them to see what your bootstrap costs: memory after boot, open resources by 
 
 The same switches work on a running server:
 
-- `PAM_PROFILE=1` aggregates per-request duration and memory under `profiles['http.request']`;
-- `PAM_TRACE=1` records diagnostic events (request start and end, Fiber suspend and resume, I/O, cleanup, errors) and also writes each one to stderr as a `pam_trace` JSON line;
+- `PAM_PROFILE=1` aggregates per-request duration and memory under `profiles['http.request']` (and records events too);
+- `PAM_TRACE=1` records diagnostic events (request start and end, Fiber suspend and resume, cleanup) and also writes each one to stderr as a `pam_trace` JSON line;
 - `PAM_DIAGNOSTICS=1` records events without printing them.
 
 Read them from your own protected endpoint with `Pam\Diagnostics\Diagnostics::snapshot()`:
@@ -272,7 +272,71 @@ if ($request->path === '/internal/pam' && $isAdmin) {
 {"http.request":{"count":1,"durationNanoseconds":11485099,"memoryDeltaBytes":4840,"peakMemoryBytes":2546088}}
 ```
 
-The event buffer keeps the last 1,024 events. To process events as they happen, register a callback with `Pam\Diagnostics\Channel::subscribe(callable $subscriber)`; it receives `Pam\Diagnostics\Event` objects (`kind`, `timestampNanoseconds`, `requestId`, `context`) and enables event recording while subscribed.
+`Pam\Diagnostics\Profiler::profiles()` returns the same `profiles` array without building the rest of the snapshot. Each entry sums `durationNanoseconds` and `memoryDeltaBytes` over `count` requests (divide for the average) and keeps the highest `peakMemoryBytes`.
+
+### Diagnostic Events
+
+The event buffer keeps the last 1,024 events. To process events as they happen, register a callback with `Pam\Diagnostics\Channel::subscribe(callable $subscriber)`, which returns an ID for `Channel::unsubscribe()`. The callback receives `Pam\Diagnostics\Event` objects (`kind`, `timestampNanoseconds`, `requestId`, `context`), and recording stays on while at least one subscriber is registered, with or without the environment variables. A subscriber that throws is logged and skipped; the request goes on.
+
+`kind` is a `Pam\Diagnostics\EventKind`. In the `pam_trace` lines and in the snapshot, it is written as its integer value:
+
+| `EventKind` | Value | Published by | `context` |
+| --- | ---: | --- | --- |
+| `RequestStart` | 1 | the runtime, when a request starts | `method`, `target` |
+| `RequestEnd` | 2 | the runtime, after the cleanup | `requestId` |
+| `FiberSuspend` | 3 | the runtime, when the request Fiber waits on a native operation | `requestId`, `operationKind` |
+| `FiberResume` | 4 | the runtime, when the operation completes | `requestId` |
+| `IoStart` | 5 | your code | yours |
+| `IoEnd` | 6 | your code | yours |
+| `Cleanup` | 7 | the runtime, before the request's cleanup callbacks run | `requestId` |
+| `Error` | 8 | your code | yours |
+
+`operationKind` says what the Fiber waits for, as the value of a `Pam\Async\OperationKind`: `1` timer (`delay()`), `2` socket or stream readiness, `3` DNS lookup, `4` file read, `5` file write, `6` child process, `7` signal, `8` a response chunk waiting for the client to read.
+
+The runtime never publishes `IoStart`, `IoEnd` or `Error`: they are there for your own events, published with `Channel::publish(EventKind $kind, array $context = [])`. The event gets the current request ID, and `publish()` does nothing while recording is off, so calls can stay in production code:
+
+```php title="index.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Diagnostics\Channel;
+use Pam\Diagnostics\Event;
+use Pam\Diagnostics\EventKind;
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+
+use function Pam\Async\delay;
+
+$counts = [];
+Channel::subscribe(static function (Event $event) use (&$counts): void {
+    $counts[$event->kind->name] = ($counts[$event->kind->name] ?? 0) + 1;
+});
+
+Server::create(static function (Request $request, Response $response) use (&$counts): Response {
+    if ($request->path === '/events') {
+        return $response->json($counts);
+    }
+
+    Channel::publish(EventKind::IoStart, ['call' => 'inventory']);
+    delay(0.01); // stands for a call to another service
+    Channel::publish(EventKind::IoEnd, ['call' => 'inventory']);
+
+    return $response->send("ok\n");
+})->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+curl -s http://127.0.0.1:3000/ > /dev/null
+curl -s http://127.0.0.1:3000/events
+```
+
+```text
+{"RequestStart":2,"IoStart":1,"FiberSuspend":1,"FiberResume":1,"IoEnd":1,"Cleanup":1,"RequestEnd":1}
+```
+
+The second `RequestStart` is the `/events` request itself, which has not ended when it answers.
 
 :::caution
 Tracing and profiling add work to every request. Enable them while you investigate, not permanently, and never expose the snapshot publicly: it lists resource types and internal counters.

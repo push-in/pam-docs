@@ -217,6 +217,46 @@ $scope->defer(static fn () => audit('request finished'));
 $file = $scope->manage(fopen('php://temp', 'w+b'));
 ```
 
+`$scope->state()` returns a `Pam\Runtime\ScopeState`: `Active` while the request runs, `Closing` while its cleanup callbacks run, and `Closed` afterwards. Only an `Active` scope accepts `set()`, `defer()` and `manage()`; on the others they throw `LogicException`. Inside a cleanup callback, `RequestScope::current()` throws and `currentOrNull()` returns `null`, so code shared with the request path should use `currentOrNull()`.
+
+A scope you kept past its request (in a static, by mistake) reports `Closed`:
+
+```php title="index.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Http\Request;
+use Pam\Http\Response;
+use Pam\Http\Server;
+use Pam\Runtime\RequestScope;
+
+$previous = null;
+
+Server::create(static function (Request $request, Response $response) use (&$previous): Response {
+    $scope = RequestScope::current();
+    $seen = ['previous' => $previous?->state()->name, 'current' => $scope->state()->name];
+
+    $scope->defer(static function () use ($scope): void {
+        error_log('cleanup sees ' . $scope->state()->name); // "cleanup sees Closing"
+    });
+    $previous = $scope;
+
+    return $response->json($seen);
+})->listen((int) (getenv('PAM_PORT') ?: 3000), '127.0.0.1');
+```
+
+```bash test
+curl -s http://127.0.0.1:3000/
+echo
+curl -s http://127.0.0.1:3000/
+```
+
+```text
+{"previous":null,"current":"Active"}
+{"previous":"Closed","current":"Active"}
+```
+
 ### `FiberContext`
 
 ```php
@@ -296,6 +336,23 @@ Sampling only runs while a single request is in flight on the worker, so concurr
 ```json
 {"activeScopes":1,"sampledScopes":2,"suspectedLeaks":2,"cleanupFailures":0,"lastMemoryDeltaBytes":71016,"lastResourceDelta":0}
 ```
+
+To measure a block of your own code the same way, take two `Pam\Runtime\LeakSnapshot`s with `LeakDetector::snapshot()`. Each one holds `memoryBytes` (`memory_get_usage(false)`) and `resourceCount` (`count(get_resources())`):
+
+```php
+use Pam\Runtime\LeakDetector;
+
+$before = LeakDetector::snapshot();
+$report = $builder->build($month);
+$after = LeakDetector::snapshot();
+
+$logger->info('report built', [
+    'memoryDeltaBytes' => $after->memoryBytes - $before->memoryBytes,
+    'resourceDelta' => $after->resourceCount - $before->resourceCount,
+]);
+```
+
+Run `gc_collect_cycles()` before the second snapshot when you want to count only what is still reachable, as the leak detector does.
 
 ### Memory Snapshots
 

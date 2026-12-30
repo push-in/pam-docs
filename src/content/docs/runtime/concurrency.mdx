@@ -72,7 +72,7 @@ try {
 
 A `Pam\Async\Channel` is a FIFO queue that futures use to hand values to each other:
 
-```php
+```php nolint
 public function __construct(int $capacity = 0);
 public function send(mixed $value): void;   // waits while a bounded channel is full
 public function receive(): mixed;           // waits while empty; returns null once closed and drained
