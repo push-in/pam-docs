@@ -119,15 +119,12 @@ On Android, the plugin declares `INTERNET`, `ACCESS_NETWORK_STATE` and
 
 ## With pam-native-firebase
 
-[`pushinbr/pam-native-firebase`](../native-firebase/) links the full
-`FirebaseAnalytics` product on iOS, which brings IDFA support with it. Swift
-Package Manager links the union of both plugins' products, so an app with both
-loses this plugin's "no IDFA" guarantee. Both also drive the same Firebase
-Analytics instance, so consent and collection set by one apply to the other.
-
-Use this plugin alone for analytics, or switch `pam-native-firebase` to
-`FirebaseAnalyticsCore`. On Android the manifest of this plugin keeps the
-advertising permissions out of the whole app either way.
+[`pushinbr/pam-native-firebase`](../native-firebase/) 0.3.0 also links
+`FirebaseAnalyticsCore` on iOS, not the full `FirebaseAnalytics` product, so an
+app with both plugins still ships without IDFA support. Both drive the same
+Firebase Analytics instance, so consent and collection set by one apply to the
+other. On Android the manifest of this plugin keeps the advertising permissions
+out of the whole app.
 
 ## Testing
 
@@ -163,8 +160,10 @@ space, a dash or a reserved prefix, or is longer than 40 characters. Use
 **`InvalidArgumentException: Invalid analytics screen name`.** Screen names
 follow the same pattern: `order_details`, not `Order details`.
 
-**The iOS app still has IDFA code.** Another plugin links the full
-`FirebaseAnalytics` product. See [With pam-native-firebase](#with-pam-native-firebase).
+**The iOS app still has IDFA code.** Another dependency links the full
+`FirebaseAnalytics` product (`pam-native-firebase` 0.3.0 does not: it links
+`FirebaseAnalyticsCore`). Swift Package Manager links the union of the products
+every plugin asks for.
 
 The [README](https://github.com/push-in/pam-native-analytics) has the privacy
 details for each platform.
