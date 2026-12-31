@@ -1,11 +1,11 @@
 ---
 title: Admin Panel
-description: List, search, create, edit and delete Arcano entities in a server-rendered admin panel with pushinbr/nimbus-admin, behind the Gate and without credential fields.
+description: List, search, create, edit and delete Arcano entities in a prebuilt Vue admin panel over a JSON API with pushinbr/nimbus-admin, behind the Gate and without credential fields.
 examples:
   template: web
 ---
 
-`pushinbr/nimbus-admin` adds an admin panel over your Arcano entities: a dashboard, and for each resource a list with search, sorting and filters, a form to create and edit, and bulk actions. The pages are rendered on the server from the package's own templates, so the application needs no Node or build step. The panel is closed until the application defines who may open it, and credential fields never reach it.
+`pushinbr/nimbus-admin` adds an admin panel over your Arcano entities: a dashboard, and for each resource a list with search, sorting and filters, a form to create and edit, and bulk actions. Since 0.8.8 the panel is a Vue 3 application that ships prebuilt inside the package and talks to a JSON API under the panel's prefix, so the application still needs no Node or build step. You configure it in PHP. The panel is closed until the application defines who may open it, and credential fields never reach it.
 
 ## Requirements
 
@@ -145,7 +145,7 @@ sed -i 's|^\$app->provider(new AppServiceProvider());|&\n$app->provider(new \\Ap
 pam exec bin/migrate
 ```
 
-This test signs in as a guest, a user and the admin:
+The screens (`/admin/products`) are the Vue app; the data comes from the API. This test signs in as a guest, a user and the admin, and reads the field list from `GET /admin/api/meta` and the rows from `GET /admin/api/resources/products`, as the app does:
 
 ```php title="tests/Feature/AdminTest.php" test
 <?php
@@ -184,11 +184,15 @@ final class AdminTest extends TestCase
         $admin->post('/login', ['email' => 'admin@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
         $admin->get('/admin/products')
             ->assertOk()
-            ->assertHeader('x-frame-options', 'DENY')
-            ->assertSee('Anvil')
+            ->assertHeader('x-frame-options', 'DENY');
+        $admin->get('/admin/api/meta')
+            ->assertOk()
             ->assertSee('Price (cents)')
-            ->assertDontSee('whsec_live_123')
             ->assertDontSee('Webhook Secret');
+        $admin->get('/admin/api/resources/products')
+            ->assertOk()
+            ->assertSee('Anvil')
+            ->assertDontSee('whsec_live_123');
     }
 }
 ```
@@ -199,7 +203,7 @@ pam test --filter AdminTest
 
 ## Resources
 
-`->resource()` takes an `AdminResource` subclass, or an entity class for the defaults: every column, labeled from its name. The URL segment comes from the class name (`BlogPost` is `/admin/blog-posts`). A subclass can override:
+`->resource()` takes an `AdminResource` subclass, or an entity class for the defaults: every column, labeled from its name. The URL segment comes from the class name (`BlogPost` is `blog-posts`: the screen `/admin/resources/blog-posts` and the API `/admin/api/resources/blog-posts`). A subclass can override:
 
 | Method | What it changes |
 | --- | --- |
@@ -210,28 +214,49 @@ pam test --filter AdminTest
 | `actions()` | bulk actions (`AdminAction`) besides `delete` |
 | `perPage()`, `defaultSort()`, `title(object $entity)`, `label()` | page size (25), sorting (primary key, newest first), how a record is named, the menu label |
 
-Fields are `Nimbus\Admin\AdminField`s, built from the entity and changed fluently: `label()`, `required()`, `nullable()`, `maxLength()`, `rules()`, `options()`, `help()`, `readonly()`, `onList()`, `onForm()`, `hidden()`, `sortable()`, `searchable()`, `filterable()` and `format()` for the text shown in the list. To add one, use `AdminField::text()`, `textarea()`, `email()`, `number()`, `decimal()`, `boolean()`, `date()`, `datetime()`, `select()` (options or a backed enum) or `belongsTo()`.
+Fields are `Nimbus\Admin\AdminField`s, built from the entity and changed fluently: `label()`, `required()`, `nullable()`, `maxLength()`, `rules()`, `options()`, `help()`, `readonly()`, `onList()`, `onForm()`, `hidden()`, `sortable()`, `searchable()`, `filterable()` and `format()` for the text shown in the list. To add one, use `AdminField::text()`, `textarea()`, `email()`, `number()`, `decimal()`, `boolean()`, `date()`, `datetime()`, `select()` (options or a backed enum), `belongsTo()`, `hasMany()` (the children of a relation on the record's detail), or `file()` and `image()` (uploads kept on a `Nimbus\Storage` disk, with `accept()`, `maxBytes()` and `directory()`; they need `league/flysystem`).
 
 ## Access
 
 - Every route of the panel needs the `viewAdmin` ability. The panel stays closed until the application defines it (or a Gate `before()` hook decides): a principal's own `can()` or a token's scope is not enough.
-- Guests are sent to `loginUrl` with `?redirect=`; without `loginUrl` they get `401`.
+- Guests opening a screen are sent to `loginUrl` with `?redirect=`; without `loginUrl` they get `401`. The JSON API answers guests with `401`.
 - When the entity has a Gate policy, or the Gate defines the ability, the list also needs `viewAny`, the form `create` or `update`, and removal `delete`, checked against the entity.
 - A `belongsTo` field offers and accepts only the rows the target resource's `query()` returns, and none without `viewAny` on the target, so a scoped admin cannot see or link records outside the scope.
 - Every response carries `Cache-Control: no-store, private`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin` and a `Content-Security-Policy` that allows only the panel's own scripts and styles and no framing.
-- Writes go through the session's CSRF check.
+- Writes go through the session's CSRF check: the API takes the token in the `X-CSRF-TOKEN` header, and `GET /admin/api/meta` returns it (`csrf.token`).
 
 ## Secrets
 
 Fields whose property or column is a credential (`Nimbus\Database\EntityFields::SECRETS`: `password`, `password_hash`, `remember_token`, `api_token`, `token_hash`, `secret`, `two_factor_secret` and the rest, in any spelling such as `apiToken`) never reach the panel, whatever the resource says. Other fields whose name contains a secret part (`token`, `secret`, `password`, `apikey`, `credential`, `session`... the rule of the [audit log](/packages/nimbus/audit/)) are hidden by default when they hold text; numbers, booleans and dates under such names (`tokenExpiresAt`) stay shown. A resource can show one of them again with `onForm()`, and saving the form keeps its value.
 
-## Texts and Templates
+## JSON API
 
-`->locale('pt_BR')` switches the built-in texts (`en` by default), and `->messages([...])` replaces some of them by key. The `views` argument of `Admin::panel()` is a directory whose `.nim.php` files replace the built-in templates of the same name (`layout`, `dashboard`, `index`, `form`, `field`, `error`).
+The Vue app reads and writes through an API under `{prefix}/api`, behind the same middleware and abilities as the screens:
 
-:::note[Next Nimbus release]
-Merged and not yet on Packagist (`pushinbr/nimbus-admin` 0.8.8): the panel becomes a Vue 3 application that ships prebuilt inside the package, over a JSON API under `/admin/api`, with file and image fields, `hasMany` children and tools such as the queue dashboard. The application still needs no Node or build step.
-:::
+| Route | What it does |
+| --- | --- |
+| `GET /api/meta` | texts, the CSRF token, the user, the resources the user may list with their fields, actions and rights, and the tools |
+| `GET /api/resources/{resource}` | the list, with `page`, `perPage`, `q`, `sort`, `dir` and `filter[field]` |
+| `POST /api/resources/{resource}` | create |
+| `GET`, `PUT`, `PATCH`, `DELETE /api/resources/{resource}/{id}` | read, update, delete one record |
+| `POST /api/resources/{resource}/{id}/update` | update with a file upload (saved like `PUT`) |
+| `POST /api/resources/{resource}/bulk` | a bulk action (`{action, ids}`) |
+| `GET /api/resources/{resource}/options/{field}` | the choices of a relation field (`q`, at most 500) |
+
+Invalid input answers `422` with `application/problem+json` and the `errors` of each field.
+
+## Texts, Screens and Images
+
+`->locale('pt_BR')` switches the built-in texts (`en` by default), and `->messages([...])` replaces some of them by key. `->tool($name, $label, $routes)` adds a screen with its own routes under `{prefix}/api/tools/{name}`, behind its own ability (`viewAdmin` by default), as `pushinbr/nimbus-queue-dashboard` does. `->allowImagesFrom(...$origins)` lets the panel's Content-Security-Policy load images from another origin, such as the bucket of an image field's disk.
+
+## Upgrading From 0.8.7
+
+The PHP configuration (`Admin::panel()`, `AdminResource`, `AdminField`, `AdminAction`) is unchanged. What changed:
+
+- The server-rendered pages, the `.nim.php` templates, `admin.css` and `admin.js` are gone. The `views` argument of `Admin::panel()` is ignored and emits a deprecation notice: change texts with `messages()` and add screens with `tool()`.
+- HTML routes such as `/admin/{resource}/create` and `/admin/{resource}/{id}/edit` are gone. Every path under the prefix opens the Vue app, which routes on the client (`/admin/resources/{resource}`).
+- Tests that posted forms with `_token` send JSON with the `X-CSRF-TOKEN` header instead, and read rows from the API rather than from the HTML.
+- `pushinbr/nimbus-view` is no longer required.
 
 ## Troubleshooting
 
