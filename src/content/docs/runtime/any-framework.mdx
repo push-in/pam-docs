@@ -125,6 +125,44 @@ Check these points in the framework before you rely on it:
 - **The framework does not send output before the handler runs.** Output written during the boot is not part of
   any response.
 
+### `pam_handle_requests()`
+
+PAM 2.2.46 and later have a function for framework runtimes, the counterpart of FrankenPHP's worker function. It
+registers the same native handler, with one request at a time per worker, on the address `pam start` gives the
+worker, so the script needs no port and no options:
+
+```php title="index.php" nolint
+<?php
+
+declare(strict_types=1);
+
+// Once per worker. PAM already loaded vendor/autoload.php.
+$app = My\Framework\Application::fromConfig(__DIR__ . '/config');
+
+pam_handle_requests(static function () use ($app): void {
+    // Once per request: superglobals in, header() and echo out.
+    $app->handle(My\Framework\Request::fromGlobals())->send();
+}, ['maxRequests' => 500]);
+```
+
+```bash
+pam start index.php --workers 4 --listen 0.0.0.0:8080
+```
+
+- **One request at a time.** A worker serves the next request only after the handler returned, even while the handler
+  waits on PAM. Scale with `--workers`.
+- **Call it once.** After the call the entry point may return or `exit()` (`vendor/autoload_runtime.php` does): the
+  worker keeps serving. A second call, or a call made while a request is served, throws `LogicException`.
+- **Address.** `pam start --listen IP:PORT`; without it, `PAM_HOST` and `PAM_PORT`, then `127.0.0.1:3000`.
+- **`maxRequests`** (default `0`, no limit of its own) recycles the worker after that many requests, as
+  `--max-requests` does; the lower of the two wins. Any other option throws `ValueError`.
+- **Detection.** `pam start` sets `PAM_WORKER=1` for its workers before the entry point runs, so a runtime checks
+  `getenv('PAM_WORKER') === '1'` (as `symfony/runtime` checks `FRANKENPHP_WORKER`) before it hands its front
+  controller to PAM. `PHP_SAPI` is `pam` there.
+
+`pam index.php` and `pam dev index.php` serve the same script in one process, without `PAM_WORKER`, and ignore
+`maxRequests`.
+
 ## PSR-15 Worker Script
 
 When the application is a PSR-15 `RequestHandlerInterface`, hand it to `handler()` of a Nimbus application. PAM

@@ -38,9 +38,9 @@ pam -r 'echo PHP_VERSION, " ", PHP_SAPI, PHP_EOL;'
 8.5.14 embed
 ```
 
-## The Embed SAPI
+## The SAPI Name
 
-`PHP_SAPI` is `embed` in HTTP workers, native application workers and scripts run with `pam`. Code that branches on `fpm-fcgi`, `apache2handler` or `cli` must be reviewed. Laravel's Artisan receives an explicit console lifecycle (arguments, standard streams, exit codes, `PHP_BINARY` and `APP_RUNNING_IN_CONSOLE`), so console commands behave as in the CLI.
+`PHP_SAPI` is `pam` in `pam start` workers (2.2.46 and later; `embed` before), as FrankenPHP's workers report `frankenphp`. It is `embed` in scripts run with `pam` (the ones a worker starts included), in `pam server.php` and in native application workers, and `cli` under Composer and Artisan. Code that detects a PAM server must accept both `pam` and `embed`, and code that branches on `fpm-fcgi`, `apache2handler` or `cli` must be reviewed. Laravel's Artisan receives an explicit console lifecycle (arguments, standard streams, exit codes, `PHP_BINARY` and `APP_RUNNING_IN_CONSOLE`), so console commands behave as in the CLI.
 
 ## Extensions
 
@@ -108,7 +108,7 @@ PAM uses Composer without wrappers or a lockfile of its own; the autoloader is d
 | Slim 4 | App, routing and PSR-7 exercised with a real request; [served as a PSR-15 handler](/packages/psr-frameworks/) |
 | Mezzio 3 | [Served as a PSR-15 handler](/packages/psr-frameworks/#mezzio) |
 | Synchronous libraries | Work, but block their worker during the call |
-| Code tied to a specific SAPI | Must be validated; `PHP_SAPI` is `embed` |
+| Code tied to a specific SAPI | Must be validated; `PHP_SAPI` is `pam` in `pam start` workers and `embed` in scripts |
 
 "Compatible with Composer" does not mean every library behaves correctly in a persistent process. A package may need a missing extension, assume FPM or the CLI, install global handlers, or keep request state in singletons. Always run:
 

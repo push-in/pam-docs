@@ -153,6 +153,7 @@ The client receives:
 | `on('connection', fn (Socket $socket, array $context))` | The only server-level event. `$context` holds `headers`, `query`, `path`, `sessionId` and, when resume is enabled, `resumeToken`. |
 | `emit($event, $data = null)` | Broadcast to every connected socket |
 | `to($room)->emit($event, $data = null)` | Send to every socket in a room |
+| `to($room)->except(...$socketIds)->emit($event, $data = null)` | Send to a room, leaving out the named sockets (2.2.46 and later), also through an adapter. `except()` returns a new emitter. A worker on an older runtime that reads the event from the adapter ignores the exclusion. |
 | `auth(callable $authenticator)` | Accept or reject a connection before `connection` runs |
 | `adapter(Adapter $adapter)` | Share broadcasts across workers (see [Adapters](#scaling-across-workers)) |
 

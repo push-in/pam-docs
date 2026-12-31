@@ -164,6 +164,7 @@ client did not ask for an acknowledgement.
 $socket->emit('profile.updated', ['name' => 'Alice']);  // this socket
 $socket->emitBinary($pngBytes);                          // this socket, binary frame
 $io->to('project:42')->emit('project.updated', ['id' => 42]); // everyone in a room
+$io->to('project:42')->except($socket->id)->emit('project.updated', ['id' => 42]); // the room but this socket
 $io->emit('maintenance', ['in' => 300]);                 // every connected socket
 $socket->close('kicked by moderator');
 ```
@@ -261,7 +262,7 @@ Laravel execution slot of each worker; scale with more workers. See also [WebSoc
 | `Pam\Socket\Server` | `static create()`, `on('connection', callable)`, `auth(callable)`, `emit(string $event, mixed $data = null)`, `to(string $room): RoomEmitter`, `adapter(Adapter)`; readonly `server` (the native `Pam\WS\Server`) |
 | `Pam\WS\Socket` | Readonly `id`, `resumeToken`; `on()`, `emit()`, `emitBinary()`, `join()`, `leave()`, `close(string $reason = 'closed by application')` |
 | `Pam\WS\Acknowledgement` | `send(mixed $data = null)` |
-| `Pam\WS\RoomEmitter` | `emit(string $event, mixed $data = null)` |
+| `Pam\WS\RoomEmitter` | `emit(string $event, mixed $data = null)`; `except(string ...$socketIds): RoomEmitter` (PAM 2.2.46 and later) leaves the named sockets out and returns a new emitter |
 | `Pam\WS\Adapter` | `publish()`, `poll()` |
 
 `pushinbr/pam-socket` requires `pushinbr/pam-contracts` ^1.0 and is licensed under the Apache License 2.0.

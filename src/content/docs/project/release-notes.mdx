@@ -1,10 +1,10 @@
 ---
 title: Release Notes
-description: What changed in PAM 2.2.45, how PAM is versioned, and a summary of every 2.x release.
+description: What changed in PAM 2.2.46, how PAM is versioned, and a summary of every 2.x release.
 ---
 
 This page summarizes what shipped in each PAM runtime release. The current
-release is **PAM 2.2.45**, published on 2026-12-30. The complete, line-by-line
+release is **PAM 2.2.46**, published on 2026-12-31. The complete, line-by-line
 history lives in [`CHANGELOG.md`](https://github.com/push-in/pam/blob/main/CHANGELOG.md)
 in the runtime repository; this page highlights what matters when you build or
 operate an application.
@@ -48,6 +48,27 @@ of Nimbus and Arcano. PAM 2.1 and older are not supported; upgrade instead. See 
 | Nimbus (`pushinbr/nimbus`) | latest 0.x minor | the next patch of that minor |
 | Arcano ORM (`pushinbr/arcano`) | latest 0.x minor | the next patch of that minor |
 | PAM 2.1 and older | no | upgrade |
+
+## PAM 2.2.46
+
+Released 2026-12-31. It has a security fix: upgrade every installation.
+
+- **Security:** like the PHP CLI, `pam` no longer reads a `php.ini`,
+  `php-embed.ini` or `php-cli.ini` from the current directory. Pass a project
+  ini file with `-c` or `PHPRC`.
+- `pam start` workers report the `pam` SAPI (`PHP_SAPI`), so Symfony takes its
+  web path. Code that checks for `embed` must accept `pam` too, and the PAM
+  framework packages need their latest releases.
+- `pam_handle_requests()` serves a framework front controller from a worker,
+  and `fastcgi_finish_request()`, `flush()` and the
+  `header_register_callback()` callback work in native handlers.
+- A JSON request body is no longer decoded before the application runs:
+  `$_POST` is empty for it, as under PHP-FPM. The decode made a 16 KiB JSON
+  POST about 4× slower than the same body sent as `text/plain`.
+- Multipart file fields follow PHP's naming and size rules in every method.
+- `Pam\WS\RoomEmitter::except()` leaves sockets out of a room emit.
+
+Read the [PAM 2.2.46 release record](/project/release-2-2-46/).
 
 ## PAM 2.2.45
 
