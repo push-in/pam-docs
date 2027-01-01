@@ -407,6 +407,18 @@ function loadPages(dir) {
         const frontmatter = raw.match(/^---\n([\s\S]*?)\n---\n/);
         const body = frontmatter ? raw.slice(frontmatter[0].length) : raw;
         const blocks = [...body.matchAll(/```[^\n]*\n([\s\S]*?)```/g)].map((match) => match[1]);
+        // project commands the page itself declares in a pam.json example: `pam <name>` runs them
+        const declaredCommands = new Set();
+        for (const match of body.matchAll(/```json[^\n]*pam\.json[^\n]*\n([\s\S]*?)```/g)) {
+          try {
+            const commands = JSON.parse(match[1]).commands ?? {};
+            for (const name of Array.isArray(commands) ? commands.map((command) => command?.name) : Object.keys(commands)) {
+              if (typeof name === 'string') declaredCommands.add(name);
+            }
+          } catch {
+            // not JSON (an excerpt with comments): declares nothing
+          }
+        }
         const inline = [...body.replace(/```[\s\S]*?```/g, '').matchAll(/`([^`\n]+)`/g)].map((match) => match[1]);
         // code blocks and inline code spans: where a class or function name counts
         const code = [...blocks, ...inline].join('\n');
@@ -416,6 +428,7 @@ function loadPages(dir) {
           text: body,
           code,
           blocks: blocks.join('\n'),
+          declaredCommands,
           headings: [...body.matchAll(/^#{2,3}\s+(.+)$/gm)].map((match) => match[1].trim()),
           codeBlocks: [...body.matchAll(/^```(\S*)/gm)].length / 2,
         });
@@ -482,8 +495,9 @@ function findUnknownCommands() {
   const found = new Map();
   for (const page of documentationPages) {
     for (const match of page.blocks.matchAll(/(?:^|[\s$;&|(])pam[ \t]+([a-z][a-z0-9:*-]*)(?=\s|$)/gm)) {
-      const word = match[1];
-      if (known.has(word) || [...known].some((name) => name.endsWith(':*') && word.startsWith(name.slice(0, -1)))) continue;
+      // "pam start or pam up:" in a command's output: the colon ends the sentence
+      const word = match[1].replace(/:$/, '');
+      if (known.has(word) || page.declaredCommands.has(word) || [...known].some((name) => name.endsWith(':*') && word.startsWith(name.slice(0, -1)))) continue;
       const entry = found.get(word) ?? { command: `pam ${word}`, occurrences: 0, pages: new Set() };
       entry.occurrences++;
       entry.pages.add(page.slug);
