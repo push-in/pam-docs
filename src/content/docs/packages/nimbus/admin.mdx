@@ -145,7 +145,7 @@ sed -i 's|^\$app->provider(new AppServiceProvider());|&\n$app->provider(new \\Ap
 pam exec bin/migrate
 ```
 
-The screens (`/admin/products`) are the Vue app; the data comes from the API. This test signs in as a guest, a user and the admin, and reads the field list from `GET /admin/api/meta` and the rows from `GET /admin/api/resources/products`, as the app does:
+The screens (`/admin/resources/products`) are the Vue app; the data comes from the API. This test signs in as a guest, a user and the admin, and reads the field list from `GET /admin/api/meta` and the rows from `GET /admin/api/resources/products`, as the app does:
 
 ```php title="tests/Feature/AdminTest.php" test
 <?php
@@ -172,23 +172,23 @@ final class AdminTest extends TestCase
         $product->webhookSecret = 'whsec_live_123';
         $this->application()->container()->get(ArcanoManager::class)->entityManager()->persist($product)->run();
 
-        $this->get('/admin/products')->assertRedirect('/login?redirect=%2Fadmin%2Fproducts');
+        $this->get('/admin/resources/products')->assertRedirect('/login?redirect=%2Fadmin%2Fresources%2Fproducts');
 
         UserFactory::new()->create(['email' => 'ana@example.com']);
         $user = $this->browser();
         $user->post('/login', ['email' => 'ana@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
-        $user->get('/admin/products')->assertForbidden();
+        $user->get('/admin/resources/products')->assertForbidden();
 
         UserFactory::new()->create(['email' => 'admin@example.com']);
         $admin = $this->browser();
         $admin->post('/login', ['email' => 'admin@example.com', 'password' => 'password'])->assertRedirect('/dashboard');
-        $admin->get('/admin/products')
+        $admin->get('/admin/resources/products')
             ->assertOk()
             ->assertHeader('x-frame-options', 'DENY');
         $admin->get('/admin/api/meta')
             ->assertOk()
             ->assertSee('Price (cents)')
-            ->assertDontSee('Webhook Secret');
+            ->assertDontSee('webhookSecret');
         $admin->get('/admin/api/resources/products')
             ->assertOk()
             ->assertSee('Anvil')
