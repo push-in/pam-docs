@@ -1,0 +1,274 @@
+---
+title: Localization
+description: Translate a PAM Native app with message catalogs, plurals and placeholders, follow or override the device language and time zone, and format numbers, dates, sizes and durations in Portuguese, English, Spanish and French.
+examples:
+  template: native
+---
+
+PAM Native ships its localization in the core, in plain PHP: no extension, no
+native code and no catalog downloads.
+
+- `Pam\Native\I18n\I18n` holds the message catalogs and translates with
+  `I18n::t()` in PHP and `t()` in templates.
+- `useLocale()` and `useTimezone()` report the device language and time zone,
+  with the app's choice on top.
+- `Pam\Native\Support\Format` formats counts, compact numbers, dates, times,
+  relative times, sizes and durations in the language in use.
+
+## Catalogs
+
+Register the catalogs at boot, in `index.php` before `App::run()`, and pick the
+language:
+
+```php
+use Pam\Native\I18n\I18n;
+
+I18n::source('en');
+I18n::catalog('en', ['common' => [
+    'hello' => 'Hello {name}',
+    'items_zero' => 'No items',
+    'items_one' => '{count} item',
+    'items_other' => '{count} items',
+]]);
+I18n::catalog('pt', static fn (): array => require __DIR__.'/locales/pt.php');
+
+I18n::use('en-US');
+echo I18n::t('common.hello', ['name' => 'Ana']); // Hello Ana
+echo I18n::t('common.items', ['count' => 0]);     // No items
+echo I18n::t('common.items', ['count' => 1234]);  // 1,234 items
+```
+
+```php title="locales/pt.php"
+<?php
+
+return ['common' => [
+    'hello' => 'Olá {name}',
+    'items_one' => '{count} item',
+    'items_other' => '{count} itens',
+]];
+```
+
+After `I18n::use('pt-BR')`, the same calls give `Olá Ana`, `0 itens` and
+`1.234 itens`. In a template, `{{ t('common.hello', ['name' => 'Ana']) }}`
+translates the same way; a component's own `t()` method takes precedence there.
+
+A catalog maps namespaces (`common`) to flat keys (`hello`), read as
+`common.hello`. It can be a closure that returns the array: it runs the first
+time that language is needed, and only the active catalog and the source
+catalog are ever loaded.
+
+| Method | What it does |
+| --- | --- |
+| `I18n::source(string $locale)` | The language every other catalog falls back to (`en` by default) |
+| `I18n::catalog(string $locale, array\|Closure $catalog)` | Registers or replaces the catalog of a language |
+| `I18n::use(?string $locale)` | Picks the catalog for a tag such as `pt-BR`; `null` goes back to the source language |
+| `I18n::locale()` | The catalog language in use (`pt` after `use('pt-BR')`) |
+| `I18n::preferredLocale()` | The tag given to `use()` (`pt-BR`), or `null` |
+| `I18n::locales()` | The registered languages |
+| `I18n::t(string $key, array $params = [])` | The translation in the language in use |
+| `I18n::translateIn(string $locale, string $key, array $params = [])` | One translation in another language, without switching |
+| `I18n::has(string $key)` | Whether the key exists in the active catalog or the source catalog |
+| `I18n::list(string $key)` | The entries of a `\|`-separated message (`'Mon\|Tue\|Wed'`) |
+| `I18n::formatNumber(int\|float $value, ?string $locale = null, int $decimals = 0)` | A number with the separators of the language |
+| `I18n::onChange(Closure $listener)` / `offChange(int $id)` | Runs the listener when `use()` or `useTimezone()` changes the choice |
+| `I18n::reset()` | Clears catalogs and choices (tests) |
+
+Catalogs are per language, not per region: `catalog('pt-BR', ...)` and
+`catalog('pt-PT', ...)` both register `pt`. A tag with no registered catalog
+(`use('es')` with only `en` and `pt`) selects the source language. A key missing
+from the active catalog falls back to the source catalog, and a key missing
+from both gives the key itself (`common.missing`), so a gap shows on screen
+instead of breaking the render.
+
+### Placeholders and plurals
+
+`{name}` is replaced by the parameter of the same name. A message with a
+numeric `count` picks `<key>_zero` (for 0, when the catalog has it), then
+`<key>_one` or `<key>_other`, and `{count}` gets the separators of the
+language. The built-in rule is "one for exactly 1", and French uses "one below
+2". Register the rule of any other language:
+
+```php
+use Pam\Native\I18n\I18n;
+
+// Polish: 1 → one, 2–4 → few (but not 12–14), others → many
+I18n::pluralRule('pl', static fn (int|float $n): string => match (true) {
+    $n == 1 => 'one',
+    $n % 10 >= 2 && $n % 10 <= 4 && ($n % 100 < 12 || $n % 100 > 14) => 'few',
+    default => 'many',
+});
+```
+
+## Device language and time zone
+
+`useLocale()` and `useTimezone()` are composables: a component that reads them
+renders again when the value changes, which happens when the app calls `set()`
+or comes back to the foreground after the person changed the system setting.
+The host is asked on first use and on return to the foreground; nothing polls.
+
+```php
+use function Pam\Native\{useLocale, useTimezone};
+
+$locale = useLocale();
+$locale->value;        // "pt-BR": the app's choice, else the device's
+$locale->language;     // "pt": the catalog that tag selects
+$locale->region;       // "BR"
+$locale->device;       // what the device reports ('' until it did)
+$locale->overridden;   // true after set()
+$locale->set('en-US'); // the person picked English in the app: I18n::use('en-US')
+$locale->set(null);    // back to the device language
+
+$zone = useTimezone();
+$zone->value;                    // "America/Sao_Paulo"
+$zone->set('Europe/Lisbon');     // I18n::useTimezone('Europe/Lisbon')
+$zone->now();                    // DateTimeImmutable in that zone
+```
+
+`I18n` does not read the device language by itself: until the app calls
+`I18n::use()` (or `useLocale()->set()`), `I18n::t()` and the template `t()`
+translate in the source language. To show the device language without storing
+a choice, translate with the language `useLocale()` resolves:
+
+```php
+use Pam\Native\I18n\I18n;
+
+use function Pam\Native\useLocale;
+
+$greeting = I18n::translateIn(useLocale()->language, 'common.hello', ['name' => 'Ana']);
+```
+
+## Formatting
+
+`Format` writes Portuguese, English, Spanish and French. Its language is, in
+order: the `$locale` argument of the call, `Format::useLocale()`, the language
+`I18n` is using when the app registered catalogs, and `pt-BR`. An app that
+calls `I18n::use()` gets dates and numbers in the same language without another
+call.
+
+```php
+use Pam\Native\I18n\I18n;
+use Pam\Native\Support\{DateStyle, Format, RelativeTimeStyle};
+
+I18n::use('en-US');
+
+echo Format::count(1234567);                                          // 1,234,567
+echo Format::compact(15300);                                          // 15K
+echo Format::date('2026-10-12', DateStyle::Medium, 'UTC', withYear: true); // Oct 12, 2026
+echo Format::relative(time() - 7200);                                 // 2h ago
+echo Format::relative(time() - 7200, style: RelativeTimeStyle::Long); // 2 hours ago
+echo Format::bytes(1_536_000);                                        // 1.5 MB
+echo Format::duration(3725.0);                                        // 1:02:05
+```
+
+With `pt-BR` the same calls give `1.234.567`, `15 mil` and `12 de out. de 2026`;
+with `es-ES`, `1.234.567` and `12 de oct de 2026`; with `fr-FR`, `1 234 567`
+(narrow no-break spaces) and `12 oct. 2026`. Any other language is written in
+English.
+
+| Method | Output |
+| --- | --- |
+| `count($value)`, `countLabel($n, $singular, $plural)` | A number with thousands separators, with or without a noun |
+| `compact($value)` | `15K`, `1.2M` / `15 mil`, `1,2 mi` |
+| `date($time, DateStyle $style, $timeZone)` | `Short`, `Medium`, `Long`, `Numeric`, `NumericWithYear`, `NumericWithShortYear`; the year shows when it is not the current one, unless `withYear:` says otherwise |
+| `time(...)`, `dateTime(...)` | The time of day, or the date and the time |
+| `relative($time, style: RelativeTimeStyle)` | `Short` (`2h ago`), `Long`, `Narrow`, `Tiny`; days up to `maxDays:` (6), weeks up to `maxWeeks:` (4), then a date |
+| `bytes($bytes)` | Sizes in steps of 1,024: `B`, `KB`, `MB`, `GB`, `TB` |
+| `duration($seconds)` | `2:05`, `1:02:05` |
+
+`$time` is a Unix timestamp, a date string or a `DateTimeInterface`.
+
+## Testing
+
+`Testing\environment()` sets what `useLocale()` and `useTimezone()` read, so a
+PHPUnit test checks translations and formats without a device:
+
+```php title="tests/LocalizationTest.php" test
+<?php
+
+declare(strict_types=1);
+
+use Pam\Native\I18n\I18n;
+use Pam\Native\Support\{DateStyle, Format};
+use Pam\Native\Testing;
+use PHPUnit\Framework\TestCase;
+
+use function Pam\Native\useLocale;
+
+final class LocalizationTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        I18n::source('en');
+        I18n::catalog('en', ['common' => [
+            'hello' => 'Hello {name}',
+            'items_zero' => 'No items',
+            'items_one' => '{count} item',
+            'items_other' => '{count} items',
+        ]]);
+        I18n::catalog('pt', ['common' => [
+            'hello' => 'Olá {name}',
+            'items_one' => '{count} item',
+            'items_other' => '{count} itens',
+        ]]);
+    }
+
+    protected function tearDown(): void
+    {
+        I18n::reset();
+        Testing\reset();
+    }
+
+    public function testTranslatesAndFormatsInTheChosenLanguage(): void
+    {
+        I18n::use('en-US');
+        $this->assertSame('No items', I18n::t('common.items', ['count' => 0]));
+        $this->assertSame('1,234 items', I18n::t('common.items', ['count' => 1234]));
+        $this->assertSame('Oct 12, 2026', Format::date('2026-10-12', DateStyle::Medium, 'UTC', withYear: true));
+
+        I18n::use('pt-BR');
+        $this->assertSame('0 itens', I18n::t('common.items', ['count' => 0]));
+        $this->assertSame('12 de out. de 2026', Format::date('2026-10-12', DateStyle::Medium, 'UTC', withYear: true));
+        $this->assertSame('common.missing', I18n::t('common.missing'));
+    }
+
+    public function testFollowsTheDeviceUntilTheAppChooses(): void
+    {
+        Testing\environment(locale: 'pt-BR');
+        $locale = useLocale();
+        $this->assertSame(['pt-BR', 'pt', false], [$locale->value, $locale->language, $locale->overridden]);
+        $this->assertSame('Olá Ana', I18n::translateIn($locale->language, 'common.hello', ['name' => 'Ana']));
+        $this->assertSame('Hello Ana', I18n::t('common.hello', ['name' => 'Ana'])); // no I18n::use() yet
+
+        $locale->set('en-US');
+        $this->assertSame(['en-US', true, 'en'], [$locale->value, $locale->overridden, I18n::locale()]);
+    }
+}
+```
+
+```bash test
+pam test --filter LocalizationTest
+```
+
+## Troubleshooting
+
+**The app stays in English on a Portuguese phone.** Nothing called
+`I18n::use()`, so `t()` uses the source language. Call it with the person's
+choice, or translate with `useLocale()->language` as shown above.
+
+**`t()` prints the key (`common.hello`).** The key is in neither the active
+catalog nor the source catalog. Check the namespace, and that the catalog was
+registered before the first render.
+
+**`pt-PT` shows the Brazilian text.** Catalogs are per language, so both regions
+share `pt`. Keep the regional differences in separate keys.
+
+**Plural forms are wrong in Polish, Russian or Arabic.** Only the English-style
+and French rules are built in. Register the language's rule with
+`I18n::pluralRule()`, and add the matching `_few` or `_many` keys.
+
+**`Unknown time zone 'Sao Paulo'`.** `useTimezone()->set()` and
+`I18n::useTimezone()` take IANA names, such as `America/Sao_Paulo`.
+
+The [`pushinbr/pam-native-i18n`](https://github.com/push-in/pam-native-i18n)
+plugin is a preview of moving this API out of the core; it does not match it
+yet, and apps use the core's `I18n` and `Format`.

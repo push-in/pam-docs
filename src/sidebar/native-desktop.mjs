@@ -48,6 +48,7 @@ const native = {
       item('Animations', 'native/animations'),
       item('Gestures and Animation API', 'native/gestures-and-animation'),
       item('Accessibility', 'native/accessibility'),
+      item('Localization', 'native/localization'),
     ]),
     group('Data & Device', [
       item('Storage', 'native/storage'),
