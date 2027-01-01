@@ -7,7 +7,7 @@
 // binary, a pam checkout or the repository list given on the command line.
 //
 // Usage:
-//   gh repo list push-in --limit 300 --no-archived --json name --jq '.[].name' > /tmp/repos.txt
+//   gh repo list push-in --limit 300 --no-archived --visibility public --json name --jq '.[].name' > /tmp/repos.txt
 //   node scripts/docs-gap-inventory.mjs --pam-checkout ../pam --pam-bin "$(command -v pam)" \
 //     --repos /tmp/repos.txt [--manifests /tmp/manifests] [--pam-native-checkout ../pam-native] [--json /tmp/inventory.json]
 //
@@ -77,10 +77,10 @@ for (const required of ['runtime', 'packages', 'config/ecosystem-packages.json']
   }
 }
 
-// Repositories that are not user-facing products: the team board, this site,
-// its home, benchmarks, and the forks used for upstream pull requests.
+// Public repositories that are not user-facing products: this site, its home,
+// benchmarks, and the forks used for upstream pull requests.
 const internalRepository = (name) =>
-  ['pam-team', 'pam-docs', 'pam-home', 'pam-native-benchmarks'].includes(name) || name.endsWith('-upstream');
+  ['pam-docs', 'pam-home', 'pam-native-benchmarks'].includes(name) || name.endsWith('-upstream');
 
 const pages = loadPages(docsRoot);
 const items = [];

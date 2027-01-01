@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Runs the code examples of the docs against a real `pam` (board #1472).
+ * Runs the code examples of the docs against a real `pam`.
  *
  *   node scripts/check-doc-examples.mjs [page.mdx | directory ...]
  *
