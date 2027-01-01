@@ -83,7 +83,7 @@ pam server.php
 ```
 
 :::note[Honest SAPI identity]
-Inside PAM, `PHP_SAPI` is `embed`. PAM does not pretend to be `fpm-fcgi` or `cli`. Packages that branch on the SAPI name may need configuration; see [Compatibility](/runtime/compatibility/).
+Inside a `pam start` worker, `PHP_SAPI` is `pam` (2.2.46 and later); in scripts run with `pam` and in `pam server.php` it is `embed`. PAM does not pretend to be `fpm-fcgi` or `cli`. Packages that branch on the SAPI name may need configuration; see [Compatibility](/runtime/compatibility/).
 :::
 
 ## Serving a Request

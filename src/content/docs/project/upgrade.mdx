@@ -1,6 +1,6 @@
 ---
 title: Upgrade Guide
-description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.45 and the pam-http to Nimbus migration.
+description: Move between PAM releases safely, with every behaviour change from 1.x to 2.2.46 and the pam-http to Nimbus migration.
 ---
 
 import { Tabs, TabItem } from '@astrojs/starlight/components';
@@ -30,7 +30,7 @@ identity and verifies it before switching:
 ```bash
 pam self-update --check   # report a newer verified release, change nothing
 pam self-update           # install the latest release
-pam self-update v2.2.45   # install one exact release
+pam self-update v2.2.46   # install one exact release
 pam --version
 pam doctor
 ```
@@ -65,7 +65,7 @@ CI images:
 
 ```bash
 curl -fsSL https://github.com/push-in/pam/releases/latest/download/install.sh \
-  | PAM_VERSION=v2.2.45 sh
+  | PAM_VERSION=v2.2.46 sh
 ```
 
 ### Updating Packages
@@ -88,6 +88,91 @@ pam test
    [Process Management](/operations/process-management/)).
 5. Keep the previous release available with `--allow-downgrade` until you are
    confident.
+
+## Upgrading to 2.2.46 From 2.2.45
+
+The [release record](/project/release-2-2-46/) lists what changed. 2.2.46 has a
+security fix: upgrade every installation with `pam self-update`. The embedded
+PHP is still 8.5.14.
+
+### No `php.ini` From the Current Directory
+
+**Likelihood of impact: Low**
+
+Like the PHP CLI, `pam` no longer looks for `php.ini`, `php-embed.ini` or
+`php-cli.ini` in the current directory. The installation's `etc/php.ini` is
+still the default. If a project relied on a `php.ini` next to it, pass the file
+explicitly:
+
+```bash
+pam -c "$PWD/php.ini" script.php
+PHPRC="$PWD/php.ini" pam start server.php
+```
+
+### `PHP_SAPI` Is `pam` in `pam start` Workers
+
+**Likelihood of impact: Medium**
+
+In `pam start` workers, `PHP_SAPI` and `php_sapi_name()` return `pam` instead
+of `embed`, as FrankenPHP's workers report `frankenphp`. Frameworks treated
+`embed` like the CLI; Symfony now takes the web path it takes under PHP-FPM
+(HTML error renderer, VarDumper's HTML output, `container.runtime_mode`
+`web=1`), and its `EventStreamResponse` events leave one by one. Scripts
+(`pam script.php`, `pam -r`), including the ones a worker starts, and
+`pam server.php` keep `embed`; Composer, Artisan and `pam start artisan` keep
+`cli`.
+
+Code that checks for a PAM server must accept both names:
+
+```php
+$onPam = PHP_SAPI === 'pam' || PHP_SAPI === 'embed';
+```
+
+Update the PAM framework packages in the same deploy:
+
+| Package | Use | Older releases |
+| --- | --- | --- |
+| `pushinbr/pam-symfony-runtime` | 0.1.1 or later | 0.1.0 does not recognise a `pam` worker and exits before it listens |
+| `pushinbr/pam-octane` | 1.4.2 or later | up to 1.4.1 falls back to slower or warning paths |
+| `pushinbr/pam-laravel` | 0.1.53 or later | up to 0.1.52 falls back to slower or warning paths |
+
+### JSON Bodies Are Not in `$_POST`
+
+**Likelihood of impact: Medium**
+
+A request sent as `application/json` is no longer decoded before the
+application runs. `$_POST` and PSR-7's `getParsedBody()` are empty for it, as
+under PHP-FPM, FrankenPHP, RoadRunner and Swoole; before, they held the decoded
+object. Read the body yourself:
+
+```php
+$data = json_decode(file_get_contents('php://input'), true);
+```
+
+`Request::json()`, Nimbus' `FormData` and `Input`, and the frameworks' own
+body parsing (Laravel's `$request->input()`, Slim's
+`addBodyParsingMiddleware()`, Mezzio's `BodyParamsMiddleware`) work as before.
+URL-encoded and multipart bodies are still parsed into `$_POST`.
+
+### Smaller Changes
+
+**Likelihood of impact: Low**
+
+- `$_FILES` and the PSR-7 uploaded files use the base name PHP registers for a
+  file field: `name="user.avatar"` is `$_FILES['user_avatar']`. A file field
+  whose name PHP refuses to repair (`a[b]c[d]`, `a[b`, `a[[b]]`, `a[b][`) and
+  every later file part are skipped, and a name that starts with `[` is not
+  registered.
+- `PUT`, `PATCH` and HTTP/2 multipart bodies apply `upload_max_filesize` and
+  `MAX_FILE_SIZE` like `POST`, and an empty file input there is
+  `UPLOAD_ERR_NO_FILE`. The `type` of an upload stops at the first `;` of its
+  `Content-Type`.
+- After `flush()` or the first chunk of a streamed response, `header()`,
+  `setcookie()` and `http_response_code()` warn "headers already sent" and
+  change nothing, as under PHP-FPM. Before that point, a streamed response now
+  sends what the handler set with them.
+- The `header_register_callback()` callback now runs once per request, before
+  the response headers are read. Before, it never ran in a worker.
 
 ## Upgrading to 2.2.45 From 2.2.43
 

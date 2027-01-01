@@ -51,8 +51,8 @@ Projects created by `pam init` read these in their entry point. They are convent
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `PAM_PORT` | `3000` | Port passed to `listen()` |
-| `PAM_HOST` | `127.0.0.1` | Host passed to `listen()`; containers set `0.0.0.0` |
+| `PAM_PORT` | `3000` | Port passed to `listen()`. `listen()` without a port and `pam_handle_requests()` read it themselves (2.2.46 and later); `pam start --listen IP:PORT` sets it for the workers |
+| `PAM_HOST` | `127.0.0.1` | Host passed to `listen()`; containers set `0.0.0.0`. Read like `PAM_PORT` |
 | `PAM_ENV` | unset | `production` enables production behaviour in the web template; Nimbus also reads it when `APP_ENV` is unset. `pam deploy:remote` sets it to `production` |
 
 ## HTTP Server
@@ -117,6 +117,7 @@ Projects created by `pam init` read these in their entry point. They are convent
 | `PAM_WORKER_ID` | The worker number, starting at `1` |
 | `PAM_WORKER_GENERATION` | The cluster generation, incremented by each reload |
 | `PAM_WORKER_POOL` | The pool name, when `--pool` is used |
+| `PAM_WORKER` | `1` in `pam start` workers and their post-boot zygote, set before the entry point runs (2.2.46 and later); `pam <script>` removes it, so commands a worker starts do not see it |
 | `PAM_TASK_WORKER` | `1` in task workers |
 | `PAM_MAX_REQUESTS` | This worker's effective (staggered) request limit |
 | `PAM_CLI_MODE` | `1` when PAM runs Artisan with console identity |
