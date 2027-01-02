@@ -1,0 +1,181 @@
+---
+title: Lean Core & Extension Points
+description: What pushinbr/nimbus keeps in its core since Nimbus 0.8, how optional features arrive as pushinbr/nimbus-* packages, and the extension points a package uses to plug into an application.
+---
+
+Since Nimbus 0.8, `pushinbr/nimbus` holds only the base framework and the extension points packages build on. Optional integrations (the admin panel, Redis drivers, OpenTelemetry, views, push notifications...) live in their own `pushinbr/nimbus-*` packages, with the same namespaces and class names they had in the core. An application installs the ones it uses, so it loads, analyses and preloads less code.
+
+## What the Core Includes
+
+`pushinbr/nimbus` ships HTTP and routing, the container, configuration, validation, authentication (tokens, JWT, sessions, password reset, email verification) and authorization, the Arcano integration, cache (memory and database), queues and the scheduler (memory and database), events, mail, mail and database notifications, the HTTP client, sessions, storage, translation, health checks, Prometheus metrics, rate limiting, idempotency, the console and the testing helpers.
+
+Everything else is a package. [First-Party Packages](/packages/nimbus/packages/) lists them with what each one adds and the core version it needs. Install one with `pam composer require`, or all of them with the `pushinbr/nimbus-full` metapackage:
+
+```bash
+pam composer require pushinbr/nimbus-openapi
+pam composer require pushinbr/nimbus-full
+```
+
+### Upgrading From Nimbus 0.7
+
+In Nimbus 0.7 these integrations came with the core. After upgrading to 0.8, `pushinbr/nimbus-rector` finds the packages your code uses and adds the missing ones:
+
+```bash
+pam composer require --dev pushinbr/nimbus-rector
+pam vendor/bin/nimbus-packages          # lists the packages the code uses and the missing ones
+pam vendor/bin/nimbus-packages --write  # adds the missing ones to "require" with ^0.8
+```
+
+Its `Nimbus\Rector\Set\NimbusSetList::NIMBUS_08` Rector set rewrites the calls that changed in 0.8. The [upgrade guide](/project/upgrade/) covers the rest.
+
+## Writing a Package
+
+A package plugs into an application through a service provider, a class that implements `Pam\Contracts\Package\ServiceProviderInterface`. `register()` runs when the provider is added and `boot()` runs when the application boots. Nimbus discovers the providers an installed package declares in its `composer.json`:
+
+```json title="composer.json"
+{
+    "name": "acme/nimbus-stamp",
+    "require": {
+        "pushinbr/nimbus": "^0.8.22"
+    },
+    "extra": {
+        "pam": {
+            "providers": ["Acme\\Stamp\\StampServiceProvider"]
+        }
+    }
+}
+```
+
+An application can also add a provider itself with `$app->provider()`. The example below does that, so it runs without publishing a package. The provider registers a `stamp` route middleware alias through `App::aliasMiddleware()`, the same extension point `pushinbr/nimbus-permission` uses for `role:` and `permission:`:
+
+```php title="app/Support/StampMiddleware.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Support;
+
+use Pam\Contracts\Http\MiddlewareInterface;
+use Pam\Contracts\Http\RequestHandlerInterface;
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+final readonly class StampMiddleware implements MiddlewareInterface
+{
+    public function __construct(private string $stamp) {}
+
+    public function process(Request $request, Response $response, RequestHandlerInterface $next): Response
+    {
+        return $next->handle($request, $response)->header('X-Stamp', $this->stamp);
+    }
+}
+```
+
+```php title="app/Support/StampServiceProvider.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Support;
+
+use Nimbus\App;
+use Nimbus\Container\Container;
+use Pam\Contracts\Http\ApplicationInterface;
+use Pam\Contracts\Package\ServiceProviderInterface;
+
+final class StampServiceProvider implements ServiceProviderInterface
+{
+    public function register(ApplicationInterface $application): void
+    {
+        if (!$application instanceof App) {
+            return; // another framework on the PAM contracts
+        }
+        // ->middleware('stamp:docs') calls the factory with ['docs']
+        $application->aliasMiddleware(
+            'stamp',
+            static fn (Container $container, array $arguments): StampMiddleware => new StampMiddleware($arguments[0] ?? 'none'),
+        );
+    }
+
+    public function boot(ApplicationInterface $application): void
+    {
+    }
+}
+```
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use App\Support\StampServiceProvider;
+use Nimbus\App;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->provider(new StampServiceProvider());
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+```php test append=routes.php
+$router->get('api/stamped', static fn (): array => ['ok' => true])->middleware('stamp:docs');
+```
+
+```bash test
+curl -si http://127.0.0.1:3000/api/stamped | grep -i '^x-stamp: docs'
+```
+
+When a package's provider is discovered and the application also calls `$app->provider()` with the same class, the application's instance replaces the discovered one, like Laravel's `dont-discover`.
+
+## Extension Points
+
+The core never references a class of a package. Where a package needs to hook in, the core has a generic extension point:
+
+| Extension point | What it does | Used by |
+| --- | --- | --- |
+| `Nimbus\Events\EventHook`, registered with `EventHooks::of($container)->add()` | Runs after the listeners of every event the `SyncEventDispatcher` dispatches | `nimbus-broadcasting` (`BroadcastEventHook`) |
+| `Nimbus\Auth\AuthRouteExtension` | Adds routes under the account routes, with their throttle | `nimbus-socialite`, `nimbus-2fa` |
+| `App::aliasMiddleware()` (`Nimbus\Routing\MiddlewareAliases`) | A route middleware written as `name:a,b` | `nimbus-permission` |
+| `ArcanoManager::observe()` with `Nimbus\Database\EntityObserver` and `EntityChange` | Receives the entities the entity manager created, changed and deleted | `nimbus-audit`, `nimbus-search` |
+| `Nimbus\Database\EntityFields` | The column of each field of an Arcano role, and the credential field names that must never be shown | `nimbus-admin`, `nimbus-audit` |
+| `Nimbus\Metrics\DurationRecorder` | A second destination for the request durations of `RequestMetrics` | `nimbus-otel` |
+| `ArcanoManager::scopeRole()` and `ArcanoManager::container()` | A query scope on an Arcano role | `nimbus-tenancy` |
+| `Nimbus\Jobs\InspectableQueue` | Counts and lists the jobs of a durable queue without reserving any; `DatabaseJobQueue` and `RedisJobQueue` implement it | `nimbus-queue-dashboard` |
+| `App::router()` | Reads the route table | `nimbus-openapi` |
+| `Notification::notRenderable()` | The exception a notification channel throws for a notification it cannot render | `nimbus-notifications-push`, `nimbus-notifications-webhook` |
+| `extra.pam.providers` in `composer.json` | Discovers a package's service providers | every package with a provider |
+
+An event hook sees every dispatched event, so it can act on a whole family of events (an interface such as `ShouldBroadcast`) without a listener per event class:
+
+```php title="src/AuditEventHook.php"
+<?php
+
+declare(strict_types=1);
+
+namespace Acme\Stamp;
+
+use Nimbus\Container\Container;
+use Nimbus\Events\EventHook;
+use Psr\Log\LoggerInterface;
+
+final class AuditEventHook implements EventHook
+{
+    public function dispatched(object $event, Container $container): void
+    {
+        $container->get(LoggerInterface::class)->info('event', ['class' => $event::class]);
+    }
+}
+```
+
+Register it from the provider's `register()`: `EventHooks::of($application->container())->add(new AuditEventHook());`. A hook class is registered once, and hooks run in registration order.
+
+## Keeping the Boundary
+
+The Nimbus packages are developed in the [push-in/pam](https://github.com/push-in/pam/tree/main/packages) monorepo, and its CI keeps the core independent of them:
+
+- the core is installed alone, with its own `composer.lock` and no `nimbus-*` package, and runs its whole test suite, PHPStan at level 9 and the public API compatibility check;
+- `scripts/nimbus-boundary-check.php` reads the `src/` and `bin/` of every Nimbus package with PHP's tokenizer, and fails when the core references a package's class, interface, trait, enum or function, or when a package references another one that is not in its `require` or `suggest`;
+- each `nimbus-*` package is tested against the core of the same commit. Locally: `scripts/nimbus-package-test.sh nimbus-redis`.
