@@ -61,6 +61,8 @@ const defaultTargets = [
 const pam = process.env.PAM_BIN || 'pam';
 // The PAM Native CLI reference runs its examples in a `native` application.
 defaultTargets.push(join(docsRoot, 'reference/mobile-cli.mdx'));
+// The core's I18n/Format page runs its PHPUnit example in a `native` application.
+defaultTargets.push(join(docsRoot, 'native/localization.mdx'));
 
 /**
  * The fenced code blocks of a Markdown/MDX source: a fence is three or more
