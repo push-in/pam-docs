@@ -1,15 +1,24 @@
 ---
 title: CSRF Token Mismatch
-description: The Nimbus problem type csrf-token-mismatch (code 13, HTTP 419), what it means and what a client does with it.
+description: "The Nimbus problem type csrf-token-mismatch (code 13, HTTP 419): when Nimbus sends it, the body, and what a browser client does with it."
 ---
 
-Nimbus answers with this problem when a state-changing request to a route behind `VerifyCsrfTokenMiddleware` carried no CSRF token, or one that does not match the session's.
+A request that changes data, sent with the session cookie, did not carry the session's CSRF token.
 
 | Member | Value |
 | --- | --- |
 | `type` | `https://pamphp.com/problems/csrf-token-mismatch/` |
 | `code` | `13` (`Nimbus\Http\ProblemCode::CsrfTokenMismatch`) |
 | `status` | `419` |
+
+## When Nimbus Sends It
+
+- `VerifyCsrfTokenMiddleware` (added by the session provider, after `StartSessionMiddleware`), for a `POST`, `PUT`, `PATCH` or `DELETE` request whose token is missing or does not match the session's. It accepts the `_token` form field and the `X-CSRF-TOKEN` and `X-XSRF-TOKEN` headers.
+- It does not check `GET`, `HEAD` and `OPTIONS`, requests authenticated by a bearer token (not by the session cookie), and the paths in the session provider's `csrfExcept`.
+
+Covered by `Session/WebFlowTest` in `packages/nimbus/tests`.
+
+## Example
 
 ```http
 HTTP/1.1 419
@@ -18,8 +27,17 @@ content-type: application/problem+json; charset=utf-8
 {"type":"https:\/\/pamphp.com\/problems\/csrf-token-mismatch\/","title":"The CSRF token is missing or invalid.","status":419,"code":13}
 ```
 
-## What the client does
+419 is not a registered HTTP status, so the status line has no reason phrase. This is the answer to a `POST` without a token.
 
-Reload the page or fetch a new token, and send it in the `_token` field or in the `X-CSRF-TOKEN` or `X-XSRF-TOKEN` header.
+## What the Client Does
+
+- **A page with a form**: the session expired or the page is old. Reload the page to get a new token, then submit again; tell the user if the form's data would be lost.
+- **JavaScript in the page**: read the `XSRF-TOKEN` cookie the middleware sets and send it in `X-XSRF-TOKEN` (Axios does this by default), or send the token from `@csrf` in `X-CSRF-TOKEN`.
+- **A mobile app or another service**: authenticate with a bearer token instead of the session cookie; such requests are not checked.
+
+## Changing the Answer
+
+- Webhooks and other callers that cannot hold a token: list their paths in `new SessionServiceProvider($store, csrfExcept: ['/webhooks/*'])`. See [Session & Cookies](/packages/nimbus/session/).
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

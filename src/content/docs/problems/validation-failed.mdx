@@ -1,9 +1,9 @@
 ---
 title: Validation Failed
-description: The Nimbus problem type validation-failed (code 1, HTTP 422), what it means and what a client does with it.
+description: "The Nimbus problem type validation-failed (code 1, HTTP 422): when Nimbus sends it, the body with its errors member, and what the client does with it."
 ---
 
-Nimbus answers with this problem when the request body or query failed validation: an `Input` or `FormRequest` rule, or a `ValidationException` your code threw. `IdempotencyMiddleware` also answers with it when the `Idempotency-Key` header is missing or invalid.
+The request reached the application, but its data did not pass validation. Nothing was changed.
 
 | Member | Value |
 | --- | --- |
@@ -11,15 +11,36 @@ Nimbus answers with this problem when the request body or query failed validatio
 | `code` | `1` (`Nimbus\Http\ProblemCode::ValidationFailed`) |
 | `status` | `422` |
 
+## When Nimbus Sends It
+
+- An `Input` or `FormRequest` that an action takes failed one of its rules. The `errors` member maps each field to its messages, in the format of Laravel's validation errors.
+- Your code threw `Nimbus\Validation\ValidationException` with its own `errors`.
+- `IdempotencyMiddleware`, when the route requires an `Idempotency-Key` header and the request has none (`Idempotency-Key is required.`) or has one longer than 255 characters or with characters outside visible ASCII (`Idempotency-Key is invalid.`). These have no `errors` member.
+
+Covered by `TestResponseTest` and `AuthAndIdempotencyTest` in `packages/nimbus/tests`.
+
+## Example
+
 ```http
-HTTP/1.1 422 Unprocessable Content
+HTTP/1.1 422 Unprocessable Entity
 content-type: application/problem+json; charset=utf-8
 
 {"errors":{"email":["The email field must be a valid email address."]},"type":"https:\/\/pamphp.com\/problems\/validation-failed\/","title":"The submitted data is invalid.","status":422,"code":1}
 ```
 
-## What the client does
+This is the answer to `{"email":"nope"}` for an `Input` with an `#[Email] public string $email` property. Extra members come first, then `type`, `title`, `status` and `code`.
 
-Read the `errors` member: each field maps to its messages. Fix those fields and send the request again; sending it unchanged gets the same answer.
+## What the Client Does
+
+- **A form in the browser**: show each message next to its field. The keys of `errors` are the payload keys (`#[Field('customer_email')]` names them), with dots for nested inputs (`address.city`).
+- **A mobile app or another service**: treat it as a bug in the request or as user input to correct; sending the same request again gets the same answer.
+- Without an `errors` member, the problem is in a header (the `Idempotency-Key`), not in the body.
+
+## Changing the Answer
+
+- Rules and messages live in the `Input`: a `Nimbus\Validation\ValidationRule` returns its own message, and a `FormRequest` takes Laravel-style `messages()`. See [Validation](/basics/validation/).
+- `new IdempotencyMiddleware($store, required: false)` lets requests without a key through instead of refusing them.
+- Behind `StartSessionMiddleware`, a validation failure of a browser form is redirected back, with the errors and the old input in the session, instead of this JSON; a request that asks for JSON still gets this problem.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

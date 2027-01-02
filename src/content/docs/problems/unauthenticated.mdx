@@ -1,15 +1,25 @@
 ---
 title: Unauthenticated
-description: The Nimbus problem type unauthenticated (code 2, HTTP 401), what it means and what a client does with it.
+description: "The Nimbus problem type unauthenticated (code 2, HTTP 401): when Nimbus sends it, the body, and what the client does with it."
 ---
 
-Nimbus answers with this problem when the route needs an authenticated user and the request carried no valid credentials: `AuthenticateMiddleware`, a gate check without a user, or a refresh token that is invalid or was already used.
+The route needs an authenticated caller and the request did not prove who it is.
 
 | Member | Value |
 | --- | --- |
 | `type` | `https://pamphp.com/problems/unauthenticated/` |
 | `code` | `2` (`Nimbus\Http\ProblemCode::Unauthenticated`) |
 | `status` | `401` |
+
+## When Nimbus Sends It
+
+- `AuthenticateMiddleware` (what `->auth()` adds to a route or a group): the application's `Nimbus\Auth\Authenticator` returned no principal, because the request had no credentials or they were invalid or expired.
+- `Gate::authorize()` was called without an authenticated principal.
+- `TokenPairIssuer::refresh()` got a refresh token that is unknown, expired or was already used (`The refresh token is invalid.`). A reused refresh token also revokes its family.
+
+Covered by `AuthAndIdempotencyTest`, `Auth/GateTest` and `Auth/RefreshTokensTest` in `packages/nimbus/tests`.
+
+## Example
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -18,8 +28,18 @@ content-type: application/problem+json; charset=utf-8
 {"type":"https:\/\/pamphp.com\/problems\/unauthenticated\/","title":"Authentication is required.","status":401,"code":2}
 ```
 
-## What the client does
+This is the answer of a route with `->auth()` to a request without credentials.
 
-Sign in again, or refresh the access token, then retry. A refused refresh token cannot be retried: start a new sign-in.
+## What the Client Does
+
+- **A browser app with a session**: send the user to the sign-in page, then back to where they were.
+- **A mobile app or an API client with tokens**: refresh the access token once and repeat the request. If the refresh itself answers 401, the session is over: sign in again. Do not retry a refused refresh token.
+- Do not retry with the same credentials in a loop.
+
+## Changing the Answer
+
+- The `Authenticator` in the container decides who is signed in; `ChainAuthenticator` tries several in order. See [Authentication](/packages/nimbus/authentication/).
+- A route that must work for guests too leaves out `->auth()` and receives `?Principal` instead.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

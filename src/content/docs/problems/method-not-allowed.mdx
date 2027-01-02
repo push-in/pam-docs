@@ -1,9 +1,9 @@
 ---
 title: Method Not Allowed
-description: The Nimbus problem type method-not-allowed (code 9, HTTP 405), what it means and what a client does with it.
+description: "The Nimbus problem type method-not-allowed (code 9, HTTP 405): when Nimbus sends it, the Allow header, and what the client does with it."
 ---
 
-Nimbus answers with this problem when a route matches the path, but not the HTTP method. The response lists the allowed methods in the `Allow` header.
+A route matches the path, but not the HTTP method of the request.
 
 | Member | Value |
 | --- | --- |
@@ -11,15 +11,32 @@ Nimbus answers with this problem when a route matches the path, but not the HTTP
 | `code` | `9` (`Nimbus\Http\ProblemCode::MethodNotAllowed`) |
 | `status` | `405` |
 
+## When Nimbus Sends It
+
+- The router found routes for the path, but none for the method. The `Allow` header lists the methods that have one. An `OPTIONS` request to that path is answered with the `Allow` header instead of this problem.
+
+Covered by `ProblemDetailsTest` and `Http/ProblemTypeTest` in `packages/nimbus/tests`.
+
+## Example
+
 ```http
 HTTP/1.1 405 Method Not Allowed
+allow: GET, HEAD, OPTIONS
 content-type: application/problem+json; charset=utf-8
 
 {"type":"https:\/\/pamphp.com\/problems\/method-not-allowed\/","title":"Method Not Allowed","status":405,"code":9}
 ```
 
-## What the client does
+This is the answer to `DELETE /api/ping` in a new `pam init --template api` application, which only has `GET api/ping`.
 
-Send the request with one of the methods in `Allow`.
+## What the Client Does
+
+- **Any client**: send the request with one of the methods in `Allow`. Repeating it with the same method gets the same answer.
+- An HTML form can only send `GET` and `POST`: to reach a `PUT`, `PATCH` or `DELETE` route from a form, add a `_method` field and the `MethodOverrideMiddleware` (the session provider adds it).
+
+## Changing the Answer
+
+- Register the method the client needs (`$router->delete(...)`), or point the client to the right one.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

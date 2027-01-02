@@ -1,15 +1,25 @@
 ---
 title: Forbidden
-description: The Nimbus problem type forbidden (code 3, HTTP 403), what it means and what a client does with it.
+description: "The Nimbus problem type forbidden (code 3, HTTP 403): when Nimbus sends it, the body, and what the client does with it."
 ---
 
-Nimbus answers with this problem when the user is authenticated but not allowed to do this: a gate or policy denied it (`AuthorizeMiddleware`, `Gate`), or an `Input`/`FormRequest` `authorize()` returned false.
+The caller is known, but it may not do this. Nothing was changed.
 
 | Member | Value |
 | --- | --- |
 | `type` | `https://pamphp.com/problems/forbidden/` |
 | `code` | `3` (`Nimbus\Http\ProblemCode::Forbidden`) |
 | `status` | `403` |
+
+## When Nimbus Sends It
+
+- `AuthorizeMiddleware` (what `->can()` adds to a route): the `Gate`, a policy or the principal's abilities denied the ability.
+- `Gate::authorize()` denied it in your code.
+- The `authorize()` of an `Input` or a `FormRequest` returned `false`, before any validation.
+
+Covered by `Auth/GateTest` in `packages/nimbus/tests`.
+
+## Example
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -18,8 +28,18 @@ content-type: application/problem+json; charset=utf-8
 {"type":"https:\/\/pamphp.com\/problems\/forbidden\/","title":"This action is not authorized.","status":403,"code":3}
 ```
 
-## What the client does
+This is the answer of an action whose `Input::authorize()` returned `false`.
 
-Do not retry with the same credentials. Show the user that the action is not available to them.
+## What the Client Does
+
+- **Any client**: do not retry with the same credentials; the answer will not change until the user's permissions do.
+- **An app with a UI**: hide or disable the action for this user, and show that it is not available to them, not a generic error.
+- A token that lacks a scope gets this answer too: ask for a token with that ability.
+
+## Changing the Answer
+
+- Abilities are decided by `$app->gate()`: `define()`, `policy()` and `before()`. See [Authorization](/packages/nimbus/authorization/).
+- To hide the existence of a resource from users who may not see it, throw `new HttpException(404, ProblemCode::NotFound, '...')` instead of letting the gate answer 403.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

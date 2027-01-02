@@ -1,9 +1,9 @@
 ---
 title: Conflict
-description: The Nimbus problem type conflict (code 5, HTTP 409), what it means and what a client does with it.
+description: "The Nimbus problem type conflict (code 5, HTTP 409): when Nimbus sends it, the body, and what the client does with it."
 ---
 
-Nimbus answers with this problem when the request conflicts with the current state of the resource, for example a stale version in an optimistic-locking update. `IdempotencyMiddleware` also answers with it, with `Retry-After: 1`, while a request with the same `Idempotency-Key` is still running, and when a key is reused with another request.
+The request conflicts with a request that was already made, or with the current state of the resource.
 
 | Member | Value |
 | --- | --- |
@@ -11,15 +11,40 @@ Nimbus answers with this problem when the request conflicts with the current sta
 | `code` | `5` (`Nimbus\Http\ProblemCode::Conflict`) |
 | `status` | `409` |
 
+## When Nimbus Sends It
+
+In the Nimbus core, `IdempotencyMiddleware` sends it:
+
+- while a request with the same `Idempotency-Key` is still running (`A request with this Idempotency-Key is still being processed.`), with `Retry-After: 1`;
+- when a key is sent again with another method, path or body (`Idempotency-Key was reused with another request.`).
+
+A repeat of the same request with the same key is not a conflict: it gets the stored response again, with `Idempotency-Replayed: true`.
+
+Applications use the same code for their own conflicts, such as a stale version in an optimistic-locking update: `throw new HttpException(409, ProblemCode::Conflict, 'Version conflict.', ['currentVersion' => 7])`.
+
+Covered by `ProblemDetailsTest` and `AuthAndIdempotencyTest` in `packages/nimbus/tests`.
+
+## Example
+
 ```http
 HTTP/1.1 409 Conflict
 content-type: application/problem+json; charset=utf-8
 
-{"current_version":7,"type":"https:\/\/pamphp.com\/problems\/conflict\/","title":"Version conflict.","status":409,"code":5}
+{"type":"https:\/\/pamphp.com\/problems\/conflict\/","title":"Idempotency-Key was reused with another request.","status":409,"code":5}
 ```
 
-## What the client does
+This is the answer to a `POST` that reused the key of an earlier `POST` with another body.
 
-Reload the resource and apply the change again. With `Retry-After`, wait that many seconds and repeat the same request with the same key.
+## What the Client Does
+
+- **With `Retry-After`** (the first request is still running): wait that many seconds and repeat the same request with the same key; you will get its response.
+- **A key reused with another request**: that is a bug in the client. Generate a new key for every distinct operation, and keep the key only to retry the same one.
+- **An application conflict** (a stale version): reload the resource, apply the change again and send it with the new version.
+
+## Changing the Answer
+
+- `new IdempotencyMiddleware($store, ttlSeconds: 86_400, lockSeconds: 60)`: how long a response is kept for replays, and how long a running request holds its key.
+- Extra members of your own `HttpException` (the `details` array) appear in the body before `type`, so the client can read `currentVersion` and retry.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

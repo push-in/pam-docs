@@ -1,15 +1,27 @@
 ---
 title: Not Found
-description: The Nimbus problem type not-found (code 4, HTTP 404), what it means and what a client does with it.
+description: "The Nimbus problem type not-found (code 4, HTTP 404): when Nimbus sends it, the body, and what the client does with it."
 ---
 
-Nimbus answers with this problem when no route matches the request path, or a handler threw `HttpException` with `ProblemCode::NotFound` for a resource that does not exist (`User not found.`, a storage URL that names no file).
+Nothing answers at this path, or the resource it names does not exist.
 
 | Member | Value |
 | --- | --- |
 | `type` | `https://pamphp.com/problems/not-found/` |
 | `code` | `4` (`Nimbus\Http\ProblemCode::NotFound`) |
 | `status` | `404` |
+
+## When Nimbus Sends It
+
+- No route matches the path (`Route not found.`).
+- A route binding (`Container::bindRoute()`, or an entity that implements `RouteBindable`) found no entity for the `{parameter}` of the path.
+- The signed storage routes: the file (`File not found.`) or the disk (`Disk not found.`) does not exist.
+- The email verification route of `AuthRoutes`, when the signed-in user no longer exists (`User not found.`).
+- Your code threw `new HttpException(404, ProblemCode::NotFound, '...')`.
+
+Covered by `ProblemDetailsTest`, `Http/ProblemTypeTest` and `RouteBindingTest` in `packages/nimbus/tests`.
+
+## Example
 
 ```http
 HTTP/1.1 404 Not Found
@@ -18,8 +30,18 @@ content-type: application/problem+json; charset=utf-8
 {"type":"https:\/\/pamphp.com\/problems\/not-found\/","title":"Route not found.","status":404,"code":4}
 ```
 
-## What the client does
+This is the answer to `GET /nope` in a new `pam init --template api` application.
 
-Check the URL and the resource identifier. Retrying the same request gets the same answer.
+## What the Client Does
+
+- **Any client**: check the URL and the identifier in it. Sending the same request again gets the same answer.
+- **A client that cached a link or an identifier**: drop it; the resource may have been deleted.
+- `Route not found.` with a path your client expects to exist usually means a missing prefix (`api/`) or a route that is not registered in this deployment.
+
+## Changing the Answer
+
+- A handler that finds nothing throws `new HttpException(404, ProblemCode::NotFound, 'Order not found.')`; the message becomes the `title`.
+- A path that matches a route with another method gets [method-not-allowed](/problems/method-not-allowed/) (405), not this one.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

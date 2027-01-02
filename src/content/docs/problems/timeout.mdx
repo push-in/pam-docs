@@ -1,15 +1,25 @@
 ---
 title: Timeout
-description: The Nimbus problem type timeout (code 7, HTTP 504), what it means and what a client does with it.
+description: "The Nimbus problem type timeout (code 7, HTTP 504): when Nimbus sends it, the body, and what the client does with it - the handler may have finished its work."
 ---
 
-Nimbus answers with this problem when the request ran past its deadline (`DeadlineMiddleware`). The handler was stopped; work it started may or may not have finished.
+The request took longer than its deadline, and its response was replaced by this one.
 
 | Member | Value |
 | --- | --- |
 | `type` | `https://pamphp.com/problems/timeout/` |
 | `code` | `7` (`Nimbus\Http\ProblemCode::Timeout`) |
 | `status` | `504` |
+
+## When Nimbus Sends It
+
+`DeadlineMiddleware`, on a route or group with a deadline (`new DeadlineMiddleware($app->container(), 2.0)` for 2 seconds), when the handler returns after the deadline.
+
+The check runs when the handler returns: the handler is not interrupted, so **its work may have been done** (a row written, a job queued, a call to another service) even though the client gets this answer. Code that wants to stop early reads the `Nimbus\Runtime\Deadline` of the request from the container and calls `throwIfExpired()` between steps.
+
+Covered by `Middleware/DeadlineMiddlewareTest` in `packages/nimbus/tests`.
+
+## Example
 
 ```http
 HTTP/1.1 504 Gateway Timeout
@@ -18,8 +28,18 @@ content-type: application/problem+json; charset=utf-8
 {"type":"https:\/\/pamphp.com\/problems\/timeout\/","title":"Request deadline exceeded.","status":504,"code":7}
 ```
 
-## What the client does
+This is the answer of a handler that took 200 ms on a route with a 50 ms deadline.
 
-Retry later. For a request that changes data, check its result first, or send it with an `Idempotency-Key` so a repeat is safe.
+## What the Client Does
+
+- **A request that only reads**: retry, with backoff.
+- **A request that changes data**: do not repeat it blindly, because the first one may have been applied. Check the result first (read the resource), or send the request with an `Idempotency-Key` on a route with `IdempotencyMiddleware`, so that a repeat returns the stored result instead of doing the work twice.
+- A 504 that comes from a proxy in front of PAM has another body (usually HTML); decide on the `code` member, not on the status.
+
+## Changing the Answer
+
+- Give slow routes their own, longer deadline, and keep the short one for the rest.
+- Pass the deadline to the work itself: check `Deadline::throwIfExpired()` between steps, and give outgoing calls a timeout (`Http::timeout()`), so the request stops instead of finishing late.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).
