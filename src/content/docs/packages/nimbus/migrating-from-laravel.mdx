@@ -1,0 +1,1694 @@
+---
+title: Migrating From Laravel
+description: Port a Laravel application to Nimbus section by section - routes, controllers, validation, Eloquent to Arcano, middleware, authentication, queues, events, mail, cache, configuration, the scheduler, the console and tests.
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+Nimbus follows Laravel's folder layout and many of its method names, but it is not code-compatible: production code has no facades, the ORM is a data mapper (Arcano) instead of Active Record, and the routes live in one file. To run a Laravel application on PAM without rewriting it, use PAM as Laravel's own server ([Laravel on PAM](/laravel/overview/)). This page is for porting the code to Nimbus.
+
+Each section shows the Laravel code and its Nimbus equivalent side by side. What has no equivalent yet is listed in [No Equivalent Yet](#no-equivalent-yet).
+
+## How Nimbus Differs
+
+- **Persistent workers**: the application stays loaded between requests. Keep no user state in a `singleton` or a static property; use `scoped()` or pass it through the `Request`. See [Persistent Workers](#persistent-workers).
+- **No facades**: dependencies arrive through the constructor or the action's parameters. The few static classes (`Http`, `Cache`, `Hash`) are per worker and hold no request state.
+- **Data mapper**: entities are plain classes; the `ArcanoManager` reads and writes them, not the entity itself.
+- **One routes file**: `routes.php` receives `$router`, with no `Route::`. Groups are closures or registrars kept in a variable.
+- **Errors as problem+json** with a stable integer `code` ([Errors](/basics/errors/)). To keep the clients of a Laravel service working, `$app->renderErrorsWith(new LaravelErrorRenderer())` answers `{"message"}`, and `$app->jsonEncoding(JsonEncoding::LARAVEL)` writes the same bytes as Laravel's `JsonResponse`.
+- **Everything is registered at boot**: providers, the container and the routes are built once per worker in `bootstrap/app.php`; then the application is frozen.
+
+## Automatic Conversion With Rector
+
+`pushinbr/nimbus-rector` brings a set of [Rector](https://getrector.com) rules for the mechanical part of the port:
+
+```bash
+pam composer require --dev pushinbr/nimbus-rector
+```
+
+```php title="rector.php"
+<?php
+
+use Nimbus\Rector\Set\NimbusSetList;
+
+return Rector\Config\RectorConfig::configure()
+    ->withPaths([__DIR__ . '/app', __DIR__ . '/routes'])
+    ->withSets([NimbusSetList::LARAVEL_TO_NIMBUS])
+    ->withImportNames(importShortClasses: false, removeUnusedImports: true);
+```
+
+```bash
+pam vendor/bin/rector process --dry-run   # shows the diff
+pam vendor/bin/rector process             # applies it
+```
+
+What the set rewrites:
+
+| Rule | Before (Laravel) | After (Nimbus) |
+| --- | --- | --- |
+| `RenameClassRector` | `Illuminate\Http\Request`, `JsonResponse`, `Response`, `FormRequest`, `JsonResource`, `ResourceCollection`, the `Http`, `Cache` and `Hash` facades and the HTTP client classes | `Pam\Http\Request`, `Pam\Http\Response`, `Nimbus\Validation\FormRequest`, `Nimbus\Http\JsonResource`, `Nimbus\Http\ResourceCollection`, `Nimbus\Http\Client\Http`, `Nimbus\Cache\Cache`, `Nimbus\Security\Hash` |
+| `LaravelRequestCallToNimbusRector` | `$request->query('x')`, `header('x')`, `header()`, `getContent()`, `method()` | `getQuery('x')`, `getHeader('x')`, `headers()`, `body()`, `->method` |
+| | `$request->input()`, `all()`, `has()`, `filled()`, `only()`, `bearerToken()`, `json('x')` | `Nimbus\Http\RequestData::input($request, ...)` and its siblings |
+| `ResponseHelperToResponseParameterRector` | `response()->json($d, 201)`, `response()->noContent()` | `$response->json($d, 201)`, `$response->status(204)`, adding a `Response $response` parameter to the action |
+| `RouteFacadeToRouterRector` | `Route::get(...)`, `Route::prefix('v1')->group(function () {...})`, `->middleware('auth:sanctum')` | `$router->get(...)`, `->group(function (RouteRegistrar $router) {...})`, `->auth()` |
+| `AbortToHttpExceptionRector` | `abort(404, 'x')`, `abort_if()`, `abort_unless()` | `throw new HttpException(404, ProblemCode::NotFound, 'x')` |
+
+Left for manual review: `response()->json()` with headers or options, `response()` inside a Laravel middleware, `Route::group([...])` with an array, `Route::controller()`, `abort()` with a status that has no `ProblemCode` (402, for example), entities, queries, jobs, validation and authentication. Laravel prefixes `routes/api.php` with `api` and Nimbus does not: wrap the converted file in `$router->prefix('api')->group(...)`.
+
+## Routes
+
+`routes/api.php` and `routes/web.php` become one `routes.php` that receives `$router` (`Nimbus\RouteRegistrar`). The registrar is immutable: `prefix()`, `middleware()`, `auth()` and `can()` return a new registrar. See [Routing](/basics/routing/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php title="routes/api.php" nolint
+use App\Http\Controllers\OrderController;
+use App\Http\Controllers\ProductController;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/ping', fn () => response()->json(['pong' => true]));
+
+Route::middleware('auth:sanctum')->prefix('v1')->group(function () {
+    Route::apiResource('orders', OrderController::class);
+    Route::post('orders/{order}/cancel', [OrderController::class, 'cancel'])
+        ->middleware('can:cancel,order');
+});
+
+Route::controller(ProductController::class)->group(function () {
+    Route::get('products', 'index');
+    Route::get('products/{id}', 'show')->whereNumber('id')->name('products.show');
+});
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php title="routes.php"
+use App\Controllers\OrderController;
+use App\Controllers\ProductController;
+use Nimbus\RouteConstraint;
+use Nimbus\RouteRegistrar;
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+/** @var RouteRegistrar $router */
+
+$router->get('ping', fn (Request $request, Response $response) => $response->json(['pong' => true]));
+
+$router->auth()->prefix('v1')->group(function (RouteRegistrar $router): void {
+    $router->apiResource('orders', OrderController::class);
+    $router->post('orders/{order}/cancel', [OrderController::class, 'cancel'])
+        ->can('cancel', 'order');
+});
+
+$router->controller(ProductController::class, function (RouteRegistrar $router): void {
+    $router->get('products', 'index');
+    $router->get('products/{id}', 'show')->where('id', RouteConstraint::Integer)->name('products.show');
+});
+```
+
+</TabItem>
+</Tabs>
+
+- `resource()` registers `index`, `store`, `show`, `update` and `destroy` (no `create` and `edit`) and takes a closure for extra routes of the resource; `apiResource()` registers the same five, without the closure.
+- `whereNumber`, `whereUuid`, `whereUlid`, `whereAlpha` and `whereAlphaNumeric` become `where('x', RouteConstraint::Integer|Uuid|Ulid|Alpha|AlphaNumeric)`; `RouteConstraint::Slug` exists too, and `where()` also takes a regular expression.
+- `->name()` exists per route (it becomes the OpenAPI `operationId`), but there is no `->name('v1.')` on a group and no `route('name')` helper to build a URL.
+- `->middleware('signed')` becomes `->signed()`; `->middleware('throttle:orders')` and `throttle:3,1` work as they are, over the limiters of `$app->rateLimiter()->for()` ([Redis](/packages/nimbus/redis/)).
+
+### Route Model Binding
+
+Laravel's implicit binding (an `Order $order` parameter loaded by its id) is declared once per class:
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+// implicit: type the parameter
+public function show(Order $order): OrderResource
+{
+    return new OrderResource($order);
+}
+
+// or explicit
+Route::bind('order', fn (string $value) => Order::where('code', $value)->firstOrFail());
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php title="bootstrap/app.php"
+use App\Models\Order;
+use Nimbus\Container\Container;
+use Nimbus\Database\ArcanoManager;
+use Nimbus\Http\HttpException;
+use Nimbus\Http\ProblemCode;
+
+$app->container()->bindRoute(Order::class, static fn (string $id, Container $container): Order =>
+    $container->get(ArcanoManager::class)->select(Order::class)->wherePK((int) $id)->fetchOne()
+        ?? throw new HttpException(404, ProblemCode::NotFound, 'Order not found.'));
+
+// the controller stays as in Laravel:
+// public function show(Order $order): OrderResource
+```
+
+</TabItem>
+</Tabs>
+
+The entity can also implement `Nimbus\Routing\RouteBindable`. The same binding loads the entity for `can('cancel', 'order')`.
+
+## Controllers, Requests and Responses
+
+The container builds the controller; the action receives route parameters by name, the `Request`, the `Response`, an already validated `Input` or `FormRequest`, the authenticated `Principal` and any class of the container. `Pam\Http\Request` is smaller than Laravel's: it has no `input()`, `all()`, `user()` or `bearerToken()`; `Nimbus\Http\RequestData` covers the input reads of ported code. See [Controllers](/basics/controllers/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+namespace App\Http\Controllers;
+
+use App\Services\OrderSearch;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+final class OrderController extends Controller
+{
+    public function __construct(private OrderSearch $search) {}
+
+    public function index(Request $request): JsonResponse
+    {
+        $status = $request->query('status', 'open');
+        $limit = (int) $request->input('limit', 20);
+        $tenant = $request->header('X-Tenant');
+        $user = $request->user();
+
+        $orders = $this->search->find($user->id, $status, $limit);
+
+        return response()->json(['data' => $orders], 200)
+            ->header('X-Total', (string) count($orders));
+    }
+
+    public function store(Request $request): JsonResponse
+    {
+        $sku = $request->input('items.0.sku');
+        // ...
+        return response()->json($order, 201);
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+namespace App\Controllers;
+
+use App\Services\OrderSearch;
+use Nimbus\Auth\Principal;
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+final readonly class OrderController
+{
+    public function __construct(private OrderSearch $search) {}
+
+    // a route with ->auth(), so that the Principal exists
+    public function index(Request $request, Response $response, Principal $user): Response
+    {
+        $status = $request->getQuery('status', 'open');
+        $limit = (int) $request->getQuery('limit', 20);
+        $tenant = $request->getHeader('x-tenant');
+
+        $orders = $this->search->find($user->identifier(), $status, $limit);
+
+        return $response->header('X-Total', (string) count($orders))
+            ->json(['data' => $orders]);
+    }
+
+    public function store(Request $request, Response $response): Response
+    {
+        $payload = $request->json();                 // the whole JSON body, decoded
+        $sku = $payload['items'][0]['sku'] ?? null;
+        // ...
+        return $response->json($order, 201);
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+| Laravel | Nimbus |
+| --- | --- |
+| `$request->query('x', $d)` | `$request->getQuery('x', $d)`; `$request->query()` returns them all |
+| `$request->input('x', $d)` | `RequestData::input($request, 'x', $d)` (body over query, dot notation), or an [`Input`](#validation) |
+| `$request->input('x')` (form) | `Nimbus\Http\FormData::field($request, 'x')`; `FormData::parse($request)` returns them all |
+| `$request->all()`, `has()`, `filled()`, `only()` | `RequestData::all($request)`, `has()`, `filled()`, `only()` |
+| `$request->header('X-Y')` | `$request->getHeader('x-y', $default)`; `$request->headers()` |
+| `$request->bearerToken()` | `RequestData::bearerToken($request)`, or an `Authenticator` |
+| `$request->file('avatar')`, `hasFile()`, `$file->store('avatars')` | `RequestData::file($request, 'avatar')` (or `FormData::file()`), `RequestData::hasFile()`, `$file->store($disk, 'avatars')` |
+| `$request->user()` | a `Principal $user` parameter (the identifier and the abilities only; load the entity from its repository) |
+| `$request->route('id')` | `$request->route('id')`, or a `string $id` parameter |
+| `$request->method()`, `path()` | the `$request->method` and `$request->path` properties |
+| `$request->getContent()` | `$request->body()` |
+| `$request->cookie('x')` | `Nimbus\Http\RequestCookies::fromRequest($request)->get('x')` |
+| `$request->ip()` | `(new Nimbus\Http\ClientIpResolver($trustedProxies))->resolve($request)` |
+| `response()->json($d, 201)` | `$response->json($d, 201)` |
+| `response($text, 200)` | `$response->status(200)->send($text)` |
+| `->header('X', 'y')` | `$response->header('X', 'y')`; `addHeader()` to repeat one |
+| `response()->stream(...)` | `$response->stream($chunks, $contentType)` or `streamOutput()` |
+| `redirect('/x')`, `back()` | `Redirect::to('/x')`, `Redirect::back($request)` |
+| `abort(404)` | `throw new HttpException(404, ProblemCode::NotFound, '...')` |
+| `JsonResource`, `ResourceCollection` | `Nimbus\Http\JsonResource` / `ResourceCollection` with `toArray(Request $request)` ([Responses](/basics/responses/)) |
+
+## Validation
+
+A Laravel `FormRequest` has two destinations: `Nimbus\Validation\Input`, with typed properties and attributes (preferred), or `Nimbus\Validation\FormRequest`, with array rules. See [Validation](/basics/validation/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+namespace App\Http\Requests;
+
+use App\Enums\OrderChannel;
+use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
+
+final class StoreOrderRequest extends FormRequest
+{
+    public function authorize(): bool
+    {
+        return $this->user()->can('orders:write');
+    }
+
+    public function rules(): array
+    {
+        return [
+            'customer_email' => 'required|email',
+            'note' => 'nullable|string|max:500',
+            'quantity' => 'required|integer|min:1|max:99',
+            'channel' => ['required', Rule::enum(OrderChannel::class)],
+            'coupon' => 'nullable|regex:/^[A-Z0-9]{6}$/',
+        ];
+    }
+
+    public function messages(): array
+    {
+        return ['quantity.min' => 'Order at least one unit.'];
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+namespace App\Http\Requests;
+
+use App\Enums\OrderChannel;
+use Nimbus\Validation\Attributes\Email;
+use Nimbus\Validation\Attributes\Field;
+use Nimbus\Validation\Attributes\Max;
+use Nimbus\Validation\Attributes\Min;
+use Nimbus\Validation\Attributes\Regex;
+use Nimbus\Validation\Input;
+use Pam\Http\Request;
+
+final class StoreOrderRequest extends Input
+{
+    #[Field('customer_email'), Email]
+    public string $customerEmail;
+
+    #[Max(500)]
+    public ?string $note = null;            // nullable: optional
+
+    #[Min(1), Max(99)]
+    public int $quantity;                   // no default value: required
+
+    public OrderChannel $channel;           // an enum: the value must be one of its cases
+
+    #[Regex('/^[A-Z0-9]{6}$/')]
+    public ?string $coupon = null;
+
+    public function authorize(Request $request): bool
+    {
+        return $request->getHeader('x-team') === 'sales';
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+The action receives the object already validated: `$request->customerEmail`, or everything with `$request->toArray()`.
+
+- Rules as attributes: `Min`, `Max`, `Email`, `Url`, `Uuid`, `Regex`, `In` and `Field` (the key name in the payload). PHP types stand for `string`, `integer`, `boolean`, `array`, `date` (`\DateTimeImmutable`) and `enum`. A nested `Input` replaces dotted rules (`address.city`).
+- `Input` has no `messages()`: the messages are the English defaults. For your own text, write a rule (`Nimbus\Validation\ValidationRule`, which returns the message) or throw `new ValidationException(['field' => ['message']])`.
+- The `authorize()` of an `Input` receives the `Request`, which has no `user()`; to check a user's permission, use `->can()` on the route or the `Gate` in the action.
+- To port without rewriting, `Nimbus\Validation\FormRequest` takes Laravel's `rules()` as they are: `'a|b'` strings, `nullable`, `sometimes`, `date`, `numeric`, `min`/`max`/`between`, `in`, `exists`/`unique` over Arcano, `items.*.sku` keys, `messages()` and `attributes()`. Its `authorize()` takes no parameters. Move to `Input` later.
+- A failure is a `422` problem+json with `errors` per field, in the same map format as Laravel; with the `LaravelErrorRenderer`, the body is Laravel's (`message` and `errors`).
+
+### Try It
+
+This runs in a new `pam init --template api` application. It registers a versioned route group, a controller action that takes a validated `Input`, and checks both answers:
+
+```php title="app/Http/Requests/StoreOrderRequest.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Requests;
+
+use Nimbus\Validation\Attributes\Email;
+use Nimbus\Validation\Attributes\Field;
+use Nimbus\Validation\Attributes\Max;
+use Nimbus\Validation\Attributes\Min;
+use Nimbus\Validation\Input;
+
+final class StoreOrderRequest extends Input
+{
+    #[Field('customer_email'), Email]
+    public string $customerEmail;
+
+    #[Min(1), Max(99)]
+    public int $quantity;
+}
+```
+
+```php title="app/Controllers/OrderController.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Controllers;
+
+use App\Http\Requests\StoreOrderRequest;
+use Pam\Http\Response;
+
+final readonly class OrderController
+{
+    public function store(StoreOrderRequest $order, Response $response): Response
+    {
+        return $response->json(['email' => $order->customerEmail, 'quantity' => $order->quantity], 201);
+    }
+}
+```
+
+```php test append=routes.php
+use App\Controllers\OrderController as Orders;
+
+$router->prefix('api/v1')->group(function (RouteRegistrar $router): void {
+    $router->post('orders', [Orders::class, 'store']);
+});
+```
+
+```bash test
+curl -s -X POST http://127.0.0.1:3000/api/v1/orders -H 'content-type: application/json' \
+  -d '{"customer_email":"alice@example.com","quantity":2}' | grep -F '"quantity":2'
+status=$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3000/api/v1/orders \
+  -H 'content-type: application/json' -d '{"customer_email":"not-an-email","quantity":0}' || true)
+test "$status" = 422
+```
+
+## Eloquent to Arcano
+
+Arcano is a data mapper: the entity has no `save()`, no `find()` and no magic relations. The `Nimbus\Database\ArcanoManager` queries and writes. See [Arcano](/packages/arcano/).
+
+### Entities
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Order extends Model
+{
+    protected $fillable = ['code', 'total_in_cents', 'paid_at'];
+    protected $casts = ['paid_at' => 'immutable_datetime'];
+
+    public function customer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class);
+    }
+
+    public function items(): HasMany
+    {
+        return $this->hasMany(OrderItem::class);
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+namespace App\Models;
+
+use Arcano\Annotated\Annotation\Column;
+use Arcano\Annotated\Annotation\Entity;
+use Arcano\Annotated\Annotation\Relation\BelongsTo;
+use Arcano\Annotated\Annotation\Relation\HasMany;
+
+#[Entity(role: 'order', table: 'orders')]
+class Order
+{
+    #[Column(type: 'primary')]
+    public ?int $id = null;
+
+    #[Column(type: 'string(20)')]
+    public string $code = '';
+
+    #[Column(type: 'integer', name: 'total_in_cents')]
+    public int $totalInCents = 0;
+
+    #[Column(type: 'datetime', name: 'paid_at', nullable: true)]
+    public ?\DateTimeImmutable $paidAt = null;
+
+    #[BelongsTo(target: Customer::class)]
+    public Customer $customer;
+
+    /** @var list<OrderItem> */
+    #[HasMany(target: OrderItem::class, collection: 'array')]
+    public array $items = [];
+}
+```
+
+</TabItem>
+</Tabs>
+
+`$fillable` and `$casts` go away: the columns are the properties with `#[Column]`, and the attribute gives the type. Accessors and mutators become plain methods of the class.
+
+A database where Laravel wrote `timestamp without time zone` values in `APP_TIMEZONE` needs the same time zone on the connection (`DB_TIMEZONE`, or `APP_TIMEZONE` itself); otherwise the `datetime` cast reads the dates as UTC.
+
+### Queries and Writes
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+$order = Order::find($id);
+$order = Order::with('items')->findOrFail($id);
+
+$recent = Order::where('total_in_cents', '>', 10_000)
+    ->orderByDesc('id')
+    ->limit(20)
+    ->get();
+
+$order = Order::where('code', 'A-1')->first();
+$count = Order::whereNull('paid_at')->count();
+
+$order->paid_at = now();
+$order->save();
+$order->delete();
+
+DB::table('audit_log')->insert(['event' => 'paid']);
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Database\ArcanoManager;
+
+/** @var ArcanoManager $arcano  (injected in the constructor) */
+$order = $arcano->select(Order::class)->wherePK($id)->fetchOne();
+$order = $arcano->select(Order::class)->load('items')->wherePK($id)->fetchOne()
+    ?? throw new HttpException(404, ProblemCode::NotFound, 'Order not found.');
+
+$recent = $arcano->select(Order::class)
+    ->where('totalInCents', '>', 10_000)
+    ->orderBy('id', 'DESC')
+    ->limit(20)
+    ->fetchAll();
+
+$order = $arcano->repository(Order::class)->findOne(['code' => 'A-1']);
+$count = $arcano->select(Order::class)->where('paidAt', null)->count();
+
+$order->paidAt = new \DateTimeImmutable();
+$arcano->entityManager()->persist($order)->run();
+$arcano->entityManager()->delete($order)->run();
+
+$arcano->database()->table('audit_log')->insertOne(['event' => 'paid']);
+```
+
+</TabItem>
+</Tabs>
+
+- `where()` takes the property name, not the column name.
+- Eloquent's `->with('items')` becomes `->load('items')` (in Arcano, `with()` is a join that loads nothing).
+- `repository(Order::class)` has `findByPK()`, `findOne($scope)` and `findAll($scope, $orderBy)`.
+- There is no `firstOrFail()`: use `?? throw new HttpException(404, ...)`.
+- A value from the request must be a `string` or an `int` before it reaches `where()` or `findOne()`. In Arcano, `where('code', $list)` becomes `IN (...)`, and in `findOne(['code' => $map])` the map becomes an operator (`{"!=": ""}` matches every row). Neither happens in Laravel. Validate with an `Input` whose property is a `string`, or with the `string` rule.
+
+### Repositories
+
+Instead of Eloquent scopes (`scopePaid()`), write a plain repository (`pam make:repository OrderRepository`) that receives the `ArcanoManager`:
+
+```php title="app/Repositories/OrderRepository.php"
+namespace App\Repositories;
+
+use App\Models\Order;
+use Nimbus\Database\ArcanoManager;
+
+final readonly class OrderRepository
+{
+    public function __construct(private ArcanoManager $arcano) {}
+
+    /** @return list<Order> */
+    public function unpaidFor(int $customerId): array
+    {
+        return $this->arcano->select(Order::class)
+            ->where('customer.id', $customerId)
+            ->where('paidAt', null)
+            ->fetchAll();
+    }
+}
+```
+
+Eloquent's global scopes (`addGlobalScope`) match `Arcano\ORM\Select\ScopeInterface` ([Scopes](/packages/arcano/scopes/)); the multi-tenant case comes ready in `ArcanoTenancy::protect($arcano, ...)` of `pushinbr/nimbus-tenancy` ([Multi-Tenancy](/packages/nimbus/tenancy/)).
+
+### Transactions and Pagination
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+DB::transaction(function () use ($order) {
+    $order->save();
+    Payment::create([...]);
+});
+
+return OrderResource::collection(
+    Order::where('customer_id', $id)->orderBy('id')->paginate(20)
+);
+
+Order::orderBy('id')->cursorPaginate(20);
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Pagination\Paginator;
+
+$arcano->transaction(function () use ($arcano, $order, $payment): void {
+    $arcano->entityManager()->persist($order)->persist($payment)->run();
+});
+
+return OrderResource::collection(
+    Paginator::paginate($arcano->select(Order::class)->where('customer.id', $id)->orderBy('id'), $request, 20)
+);
+
+Paginator::cursor($arcano->select(Order::class)->orderBy('id'), $request, 20);
+```
+
+</TabItem>
+</Tabs>
+
+`Paginator::paginate()` reads `?page=` and returns `meta` with `current_page`, `per_page`, `last_page` and `total`, and `links` with `first`, `prev`, `next` and `last`. To wrap a whole request in a transaction, put the `TransactionalMiddleware` on the route or the group.
+
+### Migrations
+
+Arcano generates migrations from the difference between the entities and the database, so the usual flow is to change the entity and generate:
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+// php artisan make:migration create_orders_table
+return new class extends Migration
+{
+    public function up(): void
+    {
+        Schema::create('orders', function (Blueprint $table) {
+            $table->id();
+            $table->string('code', 20)->unique();
+            $table->integer('total_in_cents');
+            $table->timestamp('paid_at')->nullable();
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::dropIfExists('orders');
+    }
+};
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+// generated by ArcanoMigrationManager::generate(), or written by hand
+namespace Migration;
+
+use Arcano\Migrations\Migration;
+
+class CreateOrders extends Migration
+{
+    protected const DATABASE = 'default';
+
+    public function up(): void
+    {
+        $this->table('orders')
+            ->addColumn('id', 'primary', ['nullable' => false])
+            ->addColumn('code', 'string', ['nullable' => false, 'size' => 20])
+            ->addColumn('total_in_cents', 'integer', ['nullable' => false])
+            ->addColumn('paid_at', 'datetime', ['nullable' => true])
+            ->addIndex(['code'], ['unique' => true])
+            ->setPrimaryKeys(['id'])
+            ->create();
+    }
+
+    public function down(): void
+    {
+        $this->table('orders')->drop();
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+An Arcano migration must be a named class that extends `Arcano\Migrations\Migration`. A migration left in Laravel's `return new class extends Migration` form stops every `migrate*` command with a `RepositoryException` that names the file. See [Migrations](/packages/arcano/migrations/).
+
+| Laravel | Nimbus |
+| --- | --- |
+| `php artisan make:migration` | `pam make:migration`, or `$migrations->generate()` from the difference |
+| `php artisan migrate` | `pam bin/nimbus migrate`, or `$migrations->migrate()` |
+| `migrate:rollback` | `pam bin/nimbus migrate:rollback`, or `$migrations->rollback(1)` |
+| `migrate:status` | `pam bin/nimbus migrate:status`, or `$migrations->status()` |
+| `php artisan db:seed` | `pam bin/nimbus db:seed`, or the `SeederRunner` |
+
+`$migrations` is the `Nimbus\Database\ArcanoMigrationManager` of the container.
+
+### Factories and Seeders
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+class OrderFactory extends Factory
+{
+    public function definition(): array
+    {
+        return [
+            'code' => fake()->bothify('A-####'),
+            'total_in_cents' => fake()->numberBetween(100, 100_000),
+            'customer_id' => Customer::factory(),
+        ];
+    }
+
+    public function paid(): static
+    {
+        return $this->state(['paid_at' => now()]);
+    }
+}
+
+Order::factory()->count(3)->paid()->create();
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+namespace Database\Factories;
+
+use App\Models\Order;
+use Nimbus\Database\Factory;
+
+/** @extends Factory<Order> */
+final class OrderFactory extends Factory
+{
+    protected string $model = Order::class;
+
+    public function definition(): array
+    {
+        return [
+            'code' => $this->faker->bothify('A-####'),
+            'totalInCents' => $this->faker->numberBetween(100, 100_000),
+            'customer' => CustomerFactory::new(),
+        ];
+    }
+
+    public function paid(): self
+    {
+        return $this->state(['paidAt' => new \DateTimeImmutable()]);
+    }
+}
+
+OrderFactory::new()->count(3)->paid()->create();
+```
+
+</TabItem>
+</Tabs>
+
+The keys are property names, and a relation takes another factory. Seeders extend `Nimbus\Database\Seeder`, with a `run()` resolved by the container and `call([...])`. See [Factories & Seeders](/packages/nimbus/factories/).
+
+## Middleware
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+
+final class RequireTeam
+{
+    public function handle(Request $request, Closure $next, string $team)
+    {
+        if ($request->header('X-Team') !== $team) {
+            return response()->json(['message' => 'Forbidden.'], 403);
+        }
+        return $next($request);
+    }
+
+    public function terminate(Request $request, $response): void
+    {
+        logger()->info('done', ['path' => $request->path()]);
+    }
+}
+
+// bootstrap/app.php
+->withMiddleware(function (Middleware $middleware) {
+    $middleware->appendToGroup('api', [RequireJson::class]);
+    $middleware->alias(['team' => RequireTeam::class]);
+})
+
+Route::middleware('team:catalog')->group(...);
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+namespace App\Middleware;
+
+use Pam\Contracts\Http\MiddlewareInterface;
+use Pam\Contracts\Http\RequestHandlerInterface;
+use Pam\Http\Request;
+use Pam\Http\Response;
+
+final readonly class RequireTeam implements MiddlewareInterface
+{
+    public function __construct(private string $team) {}
+
+    public function process(Request $request, Response $response, RequestHandlerInterface $next): Response
+    {
+        if ($request->getHeader('x-team') !== $this->team) {
+            return $response->json(['message' => 'Forbidden.'], 403);
+        }
+        return $next->handle($request, $response);
+    }
+}
+
+// routes.php: the "group" is a registrar kept in a variable
+$api = $router->middleware([RequireJson::class, new RequireTeam('catalog')]);
+$api->get('products', [ProductController::class, 'index']);
+```
+
+</TabItem>
+</Tabs>
+
+- A middleware receives and returns a `Response`, and calls `$next->handle($request, $response)`.
+- Parameters (`team:catalog`) become constructor arguments. A class name without parameters is resolved by the container. To keep the `name:argument` form, register an alias with `$app->aliasMiddleware()` ([Lean Core & Extension Points](/packages/nimbus/lean-core/#writing-a-package)); `throttle:...` is built in.
+- `$request->attributes->set('account', $account)` becomes `RequestContext::put($account)` (or `set('key', $value)`); the action then receives `Account $account`, even with `{account}` in the route.
+- Global middleware: `$app->middleware(...)`. The `web` and `api` groups: registrars in a variable, or `group()`.
+- **Terminable middleware**: there is no `terminate()`. The closest is a `Nimbus\Lifecycle\RequestLifecycleObserver` (`starting()` and `finished($request, $response, $failure)`), registered with `$app->observe()`. It runs at the end of the processing, inside the request; long work goes to the [queue](#queues). See [Middleware](/basics/middleware/).
+
+## Authentication and Authorization
+
+An `Nimbus\Auth\Authenticator` in the container turns the request into a `Principal` (`identifier()` and `can($ability)`). `->auth()` on a route requires the principal, which the action receives as a parameter. See [Authentication](/packages/nimbus/authentication/) and [Authorization](/packages/nimbus/authorization/).
+
+### Personal Access Tokens (Sanctum)
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+// issue
+$token = $user->createToken('cli', ['orders:read'])->plainTextToken;
+
+// protect
+Route::middleware('auth:sanctum')->get('/orders', [OrderController::class, 'index']);
+
+// check
+if ($request->user()->tokenCan('orders:read')) { /* ... */ }
+
+// revoke
+$user->tokens()->delete();
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Auth\Authenticator;
+use Nimbus\Auth\PersonalAccessTokenAuthenticator;
+use Nimbus\Auth\PersonalAccessTokens;
+use Nimbus\Database\ArcanoDatabaseProvider;
+
+// bootstrap/app.php
+$tokens = new PersonalAccessTokens($app->container()->get(ArcanoDatabaseProvider::class));
+$app->container()->instance(PersonalAccessTokens::class, $tokens);
+$app->container()->instance(Authenticator::class, new PersonalAccessTokenAuthenticator($tokens));
+
+// issue (the token text appears once, in $new->plainTextToken)
+$new = $tokens->create('user:' . $user->id, 'cli', ['orders:read']);
+return $response->json($new->toArray(), 201);
+
+// protect
+$router->get('orders', [OrderController::class, 'index'])->can('orders:read');
+
+// check
+if ($principal->can('orders:read')) { /* ... */ }
+
+// revoke
+$tokens->revokeAll('user:' . $user->id);
+```
+
+</TabItem>
+</Tabs>
+
+The tables come from the `Nimbus\Auth\AuthTablesMigration` migration (`$migrations->publish('create_auth_tables', ...)`). A token looks like `nbp_{id}.{secret}`, and the database keeps only its SHA-256.
+
+### Signed Bearer Tokens, JWT and Guards
+
+| Laravel | Nimbus |
+| --- | --- |
+| Passport, `tymon/jwt-auth` | `JwtCodec` + `JwtAuthenticator` (`firebase/php-jwt`), or `HmacTokenCodec` + `BearerTokenAuthenticator` without a database |
+| access + refresh tokens | `TokenPairIssuer` with `RefreshTokens`, with reuse detection |
+| several guards (`auth:api,sanctum`) | a `ChainAuthenticator` with the authenticators in order; there are no named guards |
+| `Auth::login($user)` (web) | `$sessions->login($principal)` on the `SessionAuthenticator` ([Session & Cookies](/packages/nimbus/session/)) |
+| `Auth::user()` / `auth()->user()` | a `Principal $user` parameter; load the user entity by its `identifier()` |
+| `Password::sendResetLink`, email verification | `PasswordResets`, `EmailVerification` and the `AuthRoutes` routes |
+| Socialite | `Nimbus\Auth\OAuth\SocialLogin` in `pushinbr/nimbus-socialite` (over `league/oauth2-client`) |
+| `Hash::make()` / `Hash::check()` | `Nimbus\Security\Hash::make()` / `::check()` |
+| `Crypt::encryptString()` | `Crypt::fromEnvironment()->encrypt()` |
+| `URL::temporarySignedRoute()` | `UrlSigner::fromEnvironment()->temporary($path, $ttl)` |
+
+### Gates and Policies
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+// AppServiceProvider::boot()
+Gate::before(fn (User $user) => $user->is_admin ? true : null);
+Gate::define('reports:export', fn (User $user) => $user->is_manager);
+Gate::policy(Order::class, OrderPolicy::class);
+
+// policy
+public function cancel(User $user, Order $order): bool
+{
+    return $order->customer_id === $user->id;
+}
+
+// controller
+$this->authorize('cancel', $order);
+if (Gate::allows('reports:export')) { /* ... */ }
+
+// route
+->middleware('can:cancel,order')
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Auth\Gate;
+use Nimbus\Auth\Principal;
+
+use Pam\Http\Response;
+
+// bootstrap/app.php
+$gate = $app->gate();
+$gate->before(fn (Principal $user, string $ability) => $user->identifier() === 'user:1' ? true : null);
+$gate->define('reports:export', fn (Principal $user) => $user->can('reports:*'));
+$gate->policy(Order::class, OrderPolicy::class);
+
+// the policy is a plain class, built by the container
+final class OrderPolicy
+{
+    public function cancel(Principal $user, Order $order): bool
+    {
+        return 'user:' . $order->customer->id === $user->identifier();
+    }
+}
+
+final class OrderController
+{
+    public function cancel(Order $order, Gate $gate, Response $response): Response
+    {
+        $gate->authorize('cancel', $order);   // 403, or 401 without a principal
+        if ($gate->allows('reports:export')) { /* ... */ }
+
+        return $response->status(204);
+    }
+}
+
+// route
+$router->post('orders/{order}/cancel', [OrderController::class, 'cancel'])->can('cancel', 'order');
+```
+
+</TabItem>
+</Tabs>
+
+The policy receives the `Principal`, not the user entity. An ability without a rule falls back to the token's abilities, but the `*` scope alone does not grant it.
+
+## Queues
+
+A queued job implements `Nimbus\Jobs\SerializableJob`: a stable name and an array payload, without `serialize()`. See [Queues & Scheduling](/packages/nimbus/queues/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+namespace App\Jobs;
+
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Foundation\Queue\Queueable;
+
+final class SendInvoice implements ShouldQueue
+{
+    use Queueable;
+
+    public int $tries = 5;
+    public array $backoff = [10, 60, 300];
+
+    public function __construct(public int $invoiceId) {}
+
+    public function handle(InvoiceMailer $mailer): void
+    {
+        $mailer->send($this->invoiceId);
+    }
+
+    public function failed(\Throwable $e): void { /* ... */ }
+}
+
+SendInvoice::dispatch($invoice->id)->delay(60);
+// php artisan queue:work redis --tries=5
+// php artisan queue:failed / queue:retry {id}
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+namespace App\Jobs;
+
+use Nimbus\Jobs\SerializableJob;
+
+final readonly class SendInvoice implements SerializableJob
+{
+    public function __construct(public int $invoiceId) {}
+
+    public static function jobName(): string
+    {
+        return 'send-invoice';
+    }
+
+    public function toJobPayload(): array
+    {
+        return ['invoice_id' => $this->invoiceId];
+    }
+
+    public static function fromJobPayload(array $payload): self
+    {
+        return new self((int) $payload['invoice_id']);
+    }
+
+    public function handle(InvoiceMailer $mailer): void
+    {
+        $mailer->send($this->invoiceId);
+    }
+}
+
+// in an action: $queue is the Nimbus\Jobs\JobDispatcher of the container
+$queue->dispatch(new SendInvoice($invoice->id), maximumAttempts: 5, delaySeconds: 60);
+```
+
+</TabItem>
+</Tabs>
+
+The queue and its worker are built at boot. `RedisJobQueue` and `RedisPool` come from `pushinbr/nimbus-redis`; `DatabaseJobQueue` is in the core:
+
+```php title="bootstrap/app.php"
+use Nimbus\Jobs\ExponentialBackoff;
+use Nimbus\Jobs\InvokableJobHandler;
+use Nimbus\Jobs\JobCodec;
+use Nimbus\Jobs\JobDispatcher;
+use Nimbus\Jobs\JobWorker;
+use Nimbus\Jobs\RedisJobQueue;
+use Nimbus\Redis\RedisPool;
+
+$codec = new JobCodec([SendInvoice::class]);   // only the listed classes are accepted
+$queue = new RedisJobQueue(RedisPool::fromEnvironment(), $codec, queue: 'default');
+$app->container()->instance(JobDispatcher::class, $queue);
+
+$app->background()->queue(new JobWorker(
+    $queue,
+    new InvokableJobHandler($app->container()),
+    leaseSeconds: 60,
+    retryPolicy: new ExponentialBackoff(baseSeconds: 5, maximumSeconds: 3_600),
+));
+```
+
+| Laravel | Nimbus |
+| --- | --- |
+| `$tries` | `maximumAttempts:` on `dispatch()` |
+| `$backoff` | the `retryPolicy:` of the `JobWorker` (`ExponentialBackoff`) |
+| `->delay(60)` | `delaySeconds: 60` |
+| `$this->release()` / `$this->fail()` | `handle()` returns `JobOutcome::Retry` / `JobOutcome::DeadLetter` |
+| the `redis` / `database` drivers | `RedisJobQueue` / `DatabaseJobQueue` (the `QueueTablesMigration` migration) |
+| `queue:work` + Supervisor | `pam start index.php --task-workers 1`, or `$app->background()->run()` in a separate process |
+| `queue:failed`, `queue:retry`, `queue:forget` | `$queue->failed()`, `retryFailed($id)`, `forgetFailed($id)` |
+| `sync` (tests) | the `MemoryJobDispatcher`, or `Queue::fake()` |
+
+Delivery is at least once: `handle()` must be idempotent. The failed-jobs table keeps only the exception class, never its message.
+
+## Events and Broadcasting
+
+There is no `event()` and no `Event::dispatch()`: the `Nimbus\Events\EventDispatcher` comes from the container. Listeners are callables or classes with `__invoke()`. See [Events](/packages/nimbus/events/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+// EventServiceProvider, or automatic discovery
+Event::listen(OrderShipped::class, AuditOrder::class);
+Event::listen(OrderShipped::class, SendShipmentEmail::class);
+
+final class SendShipmentEmail implements ShouldQueue
+{
+    public int $tries = 5;
+
+    public function handle(OrderShipped $event): void { /* ... */ }
+}
+
+OrderShipped::dispatch($order->id);
+event(new OrderShipped($order->id));
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Events\EventDispatcher;
+use Nimbus\Events\ShouldQueue;
+use Nimbus\Events\SyncEventDispatcher;
+
+// bootstrap/app.php
+$events = (new SyncEventDispatcher($app->container()))
+    ->listen(OrderShipped::class, AuditOrder::class)
+    ->listen(OrderShipped::class, SendShipmentEmail::class);
+$app->container()->instance(EventDispatcher::class, $events);
+
+final class SendShipmentEmail implements ShouldQueue
+{
+    public int $tries = 5;
+
+    public function __construct(private readonly Mailer $mailer) {}
+
+    public function __invoke(OrderShipped $event): void { /* ... */ }
+}
+
+// in an action, with EventDispatcher $events injected
+$events->dispatch(new OrderShipped($order->id));
+```
+
+</TabItem>
+</Tabs>
+
+- A listener with `ShouldQueue` becomes a `Nimbus\Events\CallQueuedListener` job: register that class in the `JobCodec` and have a `JobDispatcher` in the container. `$tries` (3 by default), `$delay` and `shouldQueue($event)` tune or skip the job.
+- The event must cross the queue: implement `SerializableJob`, or use only public scalar, array and `null` properties that the constructor accepts.
+- There is no automatic listener discovery and no `Event::subscribe()`.
+
+### Broadcasting
+
+Broadcasting ships in `pushinbr/nimbus-broadcasting`.
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+final class OrderStatusChanged implements ShouldBroadcast
+{
+    public function __construct(public int $orderId, public string $status) {}
+
+    public function broadcastOn(): array
+    {
+        return [new PrivateChannel('orders.' . $this->orderId)];
+    }
+
+    public function broadcastAs(): string
+    {
+        return 'order.status';
+    }
+}
+
+// routes/channels.php
+Broadcast::channel('orders.{order}', fn (User $user, int $order) => $user->owns($order));
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Broadcasting\BroadcastManager;
+use Nimbus\Broadcasting\PrivateChannel;
+use Nimbus\Broadcasting\PusherBroadcaster;
+use Nimbus\Broadcasting\ShouldBroadcast;
+
+final readonly class OrderStatusChanged implements ShouldBroadcast
+{
+    public function __construct(public int $orderId, public string $status) {}
+
+    public function broadcastOn(): array
+    {
+        return [new PrivateChannel('orders.' . $this->orderId)];
+    }
+
+    public function broadcastAs(): string
+    {
+        return 'order.status';
+    }
+}
+
+// bootstrap/app.php
+$broadcasts = BroadcastManager::install($app, PusherBroadcaster::fromEnvironment());
+$broadcasts->channel('orders.{order}', fn (Principal $user, string $order) => $orders->ownedBy($user, (int) $order));
+$broadcasts->routes($app);   // POST /broadcasting/auth for pusher-js and Laravel Echo
+```
+
+</TabItem>
+</Tabs>
+
+The event goes out through `$events->dispatch()`; with a `JobDispatcher` in the container it travels as a `BroadcastEvent` job, and `ShouldBroadcastNow` sends it right away. Drivers: `PusherBroadcaster`, `RedisBroadcaster` and `PamSocketBroadcaster`. Channel callbacks receive the `Principal` and the segments as strings.
+
+## Mail
+
+There is no `Mailable`. The `Nimbus\Mail\Mailer` (over `symfony/mailer`) sends a `MailMessage`, the same builder notifications use, or a `Symfony\Component\Mime\Email`. See [Email](/packages/nimbus/email/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+final class Welcome extends Mailable
+{
+    public function __construct(public User $user) {}
+
+    public function envelope(): Envelope
+    {
+        return new Envelope(subject: 'Welcome');
+    }
+
+    public function content(): Content
+    {
+        return new Content(markdown: 'mail.welcome');
+    }
+}
+
+Mail::to($user->email)->send(new Welcome($user));
+Mail::to($user->email)->queue(new Welcome($user));
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Mail\Mailer;
+use Nimbus\Notifications\Mail\MailMessage;
+
+// bootstrap/app.php: MAILER_DSN (or MAIL_*) and MAIL_FROM_ADDRESS
+$app->container()->instance(Mailer::class, Mailer::fromEnvironment());
+
+// in an action or a job, with Mailer $mailer injected
+$mailer->to([$user->email => $user->name])->send(
+    MailMessage::make()
+        ->subject('Welcome')
+        ->greeting("Hello, {$user->name}")
+        ->line('Your account is ready.')
+        ->action('Sign in', 'https://app.example.com/login'),
+);
+```
+
+</TabItem>
+</Tabs>
+
+`MailMessage` has `from()`, `replyTo()`, `cc()`, `bcc()`, `html()` and `text()`. `Mail::to()->queue()` and `->later()` become `$mailer->to()->queue()` and `->later()`, with the queue given to the `Mailer` and the `SendQueuedMail` job in the `JobCodec`. `Mail::assertQueued()` takes a closure over the `Email`, like `assertSent()`.
+
+## Notifications
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+final class InvoicePaid extends Notification implements ShouldQueue
+{
+    public function via(object $notifiable): array
+    {
+        return ['mail', 'database'];
+    }
+
+    public function toMail(object $notifiable): MailMessage
+    {
+        return (new MailMessage)->subject('Invoice paid')->line('We received your payment.');
+    }
+
+    public function toArray(object $notifiable): array
+    {
+        return ['invoice' => $this->invoice->id];
+    }
+}
+
+$user->notify(new InvoicePaid($invoice));
+Notification::send($users, new InvoicePaid($invoice));
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Notifications\Mail\MailMessage;
+use Nimbus\Notifications\Notifiable;
+use Nimbus\Notifications\Notification;
+
+final class InvoicePaid extends Notification
+{
+    public function __construct(private readonly Invoice $invoice) {}
+
+    public function via(Notifiable $notifiable): array
+    {
+        return ['mail', 'database'];
+    }
+
+    public function toMail(Notifiable $notifiable): MailMessage
+    {
+        return MailMessage::make()->subject('Invoice paid')->line('We received your payment.');
+    }
+
+    public function toDatabase(Notifiable $notifiable): array
+    {
+        return ['invoice' => $this->invoice->id];
+    }
+}
+
+// Notifier $notifier injected; User implements Notifiable (the RoutesNotifications trait)
+$notifier->send($user, new InvoicePaid($invoice));
+$notifier->sendLater($users, new InvoicePaid($invoice));
+```
+
+</TabItem>
+</Tabs>
+
+The `toArray()` of the `database` channel becomes `toDatabase()`. The `push` (FCM and APNs) and signed `webhook` channels come in `pushinbr/nimbus-notifications-push` and `pushinbr/nimbus-notifications-webhook`. `ShouldQueue` on the notification becomes the choice between `send()` and `sendLater()`. See [Notifications](/packages/nimbus/notifications/).
+
+## Cache
+
+The repository API follows Laravel. In services, inject `Nimbus\Cache\Repository`; the static `Nimbus\Cache\Cache` class uses the same repository. `RedisCacheStore` and `RedisPool` come from `pushinbr/nimbus-redis`. See [Cache](/packages/nimbus/cache/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+use Illuminate\Support\Facades\Cache;
+
+$profile = Cache::remember("profile:{$id}", 600, fn () => $this->load($id));
+Cache::put('rate', $rate, now()->addMinutes(5));
+Cache::increment('visits');
+Cache::forget("profile:{$id}");
+
+Cache::tags(['users', "user:{$id}"])->remember("profile:{$id}", 600, fn () => $this->load($id));
+Cache::tags(["user:{$id}"])->flush();
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Cache\Cache;
+use Nimbus\Cache\Repository;
+use Nimbus\Redis\RedisCacheStore;
+use Nimbus\Redis\RedisPool;
+
+// bootstrap/app.php
+$cache = new Repository(new RedisCacheStore(RedisPool::fromEnvironment()));
+$app->container()->instance(Repository::class, $cache);
+Cache::useRepository($cache);
+
+// in a service, with Repository $cache injected
+$profile = $cache->remember("profile:{$id}", 600, fn () => $this->load($id));
+$cache->put('rate', $rate, new \DateTimeImmutable('+5 minutes'));
+$cache->increment('visits');
+$cache->forget("profile:{$id}");
+
+$cache->tags(['users', "user:{$id}"])->remember("profile:{$id}", 600, fn () => $this->load($id));
+$cache->tags(["user:{$id}"])->flush();
+```
+
+</TabItem>
+</Tabs>
+
+- The TTL is in seconds or a `\DateTimeInterface`; `forever()`, `rememberForever()`, `add()`, `pull()` and `decrement()` exist.
+- Without `useRepository()`, the cache is a `MemoryStore` per worker: workers do not share it.
+- The `RedisCacheStore` only rebuilds objects of the classes in `allowedClasses`; prefer storing arrays and scalars.
+- `Cache::lock('name', 10)->get(fn () => ...)`, `block()`, `release()` and `restoreLock()` follow Laravel. There is no `Cache::store('name')`. To cache whole HTTP responses, use the `ResponseCacheMiddleware` ([Redis](/packages/nimbus/redis/)).
+
+## Configuration and `.env`
+
+There is no `config()` and no `config/` folder. The configuration is declared once, with types, and the boot fails when a variable is missing.
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+// config/services.php
+return [
+    'stripe' => [
+        'key' => env('STRIPE_KEY'),
+        'timeout' => (int) env('STRIPE_TIMEOUT', 10),
+        'sandbox' => (bool) env('STRIPE_SANDBOX', false),
+    ],
+];
+
+// usage
+$key = config('services.stripe.key');
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Config\ConfigDefinition;
+use Nimbus\Config\ConfigType;
+use Nimbus\Config\Configuration;
+
+// bootstrap/app.php
+$config = Configuration::fromEnvironment([
+    new ConfigDefinition('stripe.key', 'STRIPE_KEY', sensitive: true),
+    new ConfigDefinition('stripe.timeout', 'STRIPE_TIMEOUT', ConfigType::Integer, required: false, default: 10),
+    new ConfigDefinition('stripe.sandbox', 'STRIPE_SANDBOX', ConfigType::Boolean, required: false, default: false),
+]);
+$app->container()->instance(Configuration::class, $config);
+
+// usage, with Configuration $config injected
+$key = $config->string('stripe.key');
+$timeout = $config->integer('stripe.timeout');
+```
+
+</TabItem>
+</Tabs>
+
+- The modules read their own variables (`DatabaseConfig::fromEnvironment()`, `RedisPool::fromEnvironment()`, `Mailer::fromEnvironment()`), with Laravel's names where they exist (`DB_*`, `REDIS_*`, `MAIL_*`).
+- The template's `bootstrap/app.php` reads `.env`, and variables already set in the process win over the file. In production, `pam deploy:remote` links `shared/.env` and passes it to the server with `--env-file` ([Deployment](/packages/nimbus/deployment/)).
+- `$config->redacted()` masks the values marked `sensitive`, for diagnostics.
+- There is no `config:cache` and no `config(['x' => 'y'])` at run time.
+
+## HTTP Client
+
+`Nimbus\Http\Client\Http` has the API of Laravel's `Http`. Inside PAM a call suspends only the request's Fiber; outside PAM it uses `symfony/http-client`. See [HTTP Client](/packages/nimbus/http-client/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+use Illuminate\Support\Facades\Http;
+
+$id = Http::withToken($token)
+    ->timeout(5)
+    ->retry(3, 100)
+    ->post('https://erp.example.com/orders', ['sku' => 'A1'])
+    ->throw()
+    ->json('data.id');
+
+$responses = Http::pool(fn (Pool $pool) => [
+    $pool->as('users')->get('https://api.example.com/users'),
+    $pool->as('orders')->get('https://api.example.com/orders'),
+]);
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Http\Client\Http;
+use Nimbus\Http\Client\Pool;
+
+$id = Http::withToken($token)
+    ->timeout(5)
+    ->retry(3, 100)
+    ->post('https://erp.example.com/orders', ['sku' => 'A1'])
+    ->throw()
+    ->json('data.id');
+
+$responses = Http::pool(fn (Pool $pool) => [
+    $pool->as('users')->get('https://api.example.com/users'),
+    $pool->as('orders')->get('https://api.example.com/orders'),
+]);
+```
+
+</TabItem>
+</Tabs>
+
+`baseUrl()`, `withHeaders()`, `withBasicAuth()`, `acceptJson()`, `asForm()`, `withQueryParameters()` and `withoutRedirecting()` exist. There are no macros and no client middleware (`withMiddleware()`).
+
+## Scheduler
+
+The scheduler runs inside PAM, in the task workers, without the system cron. See [Queues & Scheduling](/packages/nimbus/queues/).
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+// routes/console.php
+Schedule::job(new SendReport)->hourly();
+Schedule::call(fn () => Cart::pruneAbandoned())
+    ->everyFiveMinutes()
+    ->withoutOverlapping()
+    ->onOneServer();
+Schedule::command('reports:monthly')->monthlyOn(1, '06:00');
+
+// crontab: * * * * * php artisan schedule:run
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+use Nimbus\Redis\RedisPool;
+use Nimbus\Scheduling\RedisSchedulerLock;
+use Nimbus\Scheduling\Schedule;
+use Nimbus\Scheduling\Scheduler;
+
+// bootstrap/app.php
+$schedule = new Schedule($queue, timezone: 'America/New_York', container: $app->container());
+
+$schedule->job(SendReport::class)->hourly();
+$schedule->call(fn () => $app->container()->get(CartService::class)->pruneAbandoned())
+    ->everyFiveMinutes()
+    ->withoutOverlapping()
+    ->name('prune-carts');
+
+$app->background()->scheduler(new Scheduler($schedule, new RedisSchedulerLock(RedisPool::fromEnvironment())));
+
+// pam start index.php --workers 4 --task-workers 1
+```
+
+</TabItem>
+</Tabs>
+
+- There is no `onOneServer()` method: with a shared `SchedulerLock` (`RedisSchedulerLock` from `pushinbr/nimbus-redis`, or `DatabaseSchedulerLock`), each task already runs once per minute across the cluster.
+- `$schedule->command('reports:monthly')` runs a command of the application.
+- `job()` builds the job through the container; the closure of `call()` receives no injected parameters, so fetch the service from the container inside it.
+- The scheduler needs `dragonmantank/cron-expression`.
+
+## Console and Tinker
+
+| Laravel | Nimbus |
+| --- | --- |
+| `php artisan tinker` | `pam bin/nimbus tinker` (needs `psy/psysh`), with `$app`, `$container` and, with Arcano, `$arcano` and `$orm` in scope |
+| `php artisan tinker --execute='...'` | `pam bin/nimbus tinker --execute='...'` |
+| `php artisan serve` | `pam dev index.php` |
+| `php artisan route:list` | `pam routes` |
+| `php artisan test` | `pam test` |
+| `php artisan make:*` | `pam make:controller`, `make:model`, `make:request`, `make:resource`, `make:repository`, `make:job`, `make:factory`, `make:seeder`, `make:migration`, `make:test` |
+| your own commands (`Command`, `$signature`, `handle()`) | `Nimbus\Console\Command` with the same `$signature`, in `app/Console/Commands`; run with `pam bin/nimbus reports:sync` (needs `symfony/console`) |
+| `php artisan migrate`, `migrate:status`, `migrate:rollback`, `db:seed` | `pam bin/nimbus migrate`, `migrate:status`, `migrate:rollback`, `db:seed` |
+| `php artisan schedule:list` | `pam bin/nimbus schedule:list` |
+| the schema cache | `pam bin/nimbus schema:cache` / `schema:clear` |
+| `composer require` | `pam composer require` |
+
+`bin/nimbus tinker` loads the same `bootstrap/app.php` as `index.php` and the tests; `--bootstrap=path` points to another file.
+
+## Tests
+
+`Nimbus\Testing\TestCase` builds a new application per test and sends the requests in memory. The assertion names follow Laravel.
+
+<Tabs syncKey="framework">
+<TabItem label="Laravel">
+
+```php nolint
+namespace Tests\Feature;
+
+use App\Events\OrderShipped;
+use App\Jobs\SendInvoice;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+final class OrderTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_ships_an_order(): void
+    {
+        Queue::fake();
+        Event::fake();
+        Mail::fake();
+        Http::fake(['erp.example.com/*' => Http::response(['status' => 'synced'])]);
+        Sanctum::actingAs(User::factory()->create(), ['orders:write']);
+
+        $this->postJson('/v1/orders/12/ship')
+            ->assertOk()
+            ->assertJsonPath('data.status', 'shipped');
+
+        Queue::assertPushed(SendInvoice::class, fn ($job) => $job->invoiceId === 12);
+        Event::assertDispatched(OrderShipped::class);
+        Mail::assertSent(ShipmentMail::class);
+        Http::assertSent(fn ($request) => $request['id'] === 12);
+        $this->assertDatabaseHas('orders', ['id' => 12, 'status' => 'shipped']);
+    }
+}
+```
+
+</TabItem>
+<TabItem label="Nimbus">
+
+```php
+namespace Tests\Feature;
+
+use App\Events\OrderShipped;
+use App\Jobs\SendInvoice;
+use Nimbus\Auth\TokenPrincipal;
+use Nimbus\Http\Client\OutgoingRequest;
+use Nimbus\Testing\Event;
+use Nimbus\Testing\Mail;
+use Nimbus\Testing\Queue;
+use Nimbus\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+final class OrderTest extends TestCase
+{
+    use RefreshDatabase;
+
+    public function test_ships_an_order(): void
+    {
+        Queue::fake();
+        Event::fake();
+        Mail::fake();
+        $http = $this->fakeHttp(['erp.example.com/*' => ['status' => 'synced']]);
+
+        $this->actingAs(new TokenPrincipal('user:1', ['orders:write'], 'test'))
+            ->postJson('/v1/orders/12/ship')
+            ->assertOk()
+            ->assertJsonPath('data.status', 'shipped');
+
+        Queue::assertPushed(SendInvoice::class, fn (SendInvoice $job) => $job->invoiceId === 12);
+        Event::assertDispatched(OrderShipped::class);
+        Mail::assertSentTo('alice@example.com', 'Order shipped');
+        $http->assertSent(fn (OutgoingRequest $request) => $request->data()['id'] === 12);
+        $this->assertDatabaseHas('orders', ['id' => 12, 'status' => 'shipped']);
+    }
+}
+```
+
+</TabItem>
+</Tabs>
+
+- `Tests\TestCase` extends `Nimbus\Testing\TestCase` and implements `createApplication()` (usually a `require` of `bootstrap/app.php`).
+- `actingAs()` takes a `Principal`, not a model.
+- The fakes (`Queue`, `Event`, `Mail`, `Storage`) live in `Nimbus\Testing` and replace the service in the test application's container; call `fake()` before the service is resolved. There are also `$this->fakeQueue()`, `fakeEvents()`, `fakeMail()`, `fakeStorage()` and `fakeHttp()`. `Broadcast::fake()` and the `FakesBroadcasts` trait come with `pushinbr/nimbus-broadcasting`.
+- `Mail::assertSent()` takes a closure over the `Symfony\Component\Mime\Email` (there is no `Mailable` class to compare); `assertSentTo($address, $subject)` covers the common case.
+- `Http::fake()` returns the `HttpFake`, and the assertions (`assertSent`, `assertNotSent`, `assertSentCount`, `assertNothingSent`) are on it, not on the static class.
+- `Notification::fake()` becomes `Notifier::fake()`, registered as the `NotificationDispatcher`.
+- `RefreshDatabase` runs the pending migrations and wraps the test in a transaction that rolls back. Use an in-memory SQLite database in `phpunit.xml`.
+- `assertDatabaseHas`, `assertDatabaseMissing`, `assertDatabaseCount` and `$this->seed()` exist with the same names.
+
+## Persistent Workers
+
+With Laravel on PHP-FPM, every request starts from scratch. With Nimbus, the PAM worker loads the application once and serves thousands of requests. What changes in the code (see also [Memory & State](/runtime/memory-and-state/)):
+
+| Topic | Laravel (FPM) | Nimbus |
+| --- | --- | --- |
+| Boot | providers run on every request | `bootstrap/app.php` runs once per worker; then the application is frozen and takes no new routes, providers or middleware |
+| `singleton` | in practice one instance per request | one instance per worker, shared by every request; it must not hold the user, the tenant or request data |
+| Request state | a `singleton`, `app()->instance()` or a static property works | use `scoped()` (one instance per request, dropped at the end even after an exception), or pass it through the `Request` |
+| Static properties | reset on every request | survive between requests; a static array that only grows is a memory leak |
+| Authenticated user | the global `Auth::user()` | a `Principal` in the request's scope, received as a parameter |
+| Database and Redis connections | opened per request | a pool per worker (`maxIdleConnections`, `maxIdle`); an open transaction is rolled back at the end of the request |
+| The ORM's identity map | Eloquent has none | one per request (Fiber), so no entity leaks between users |
+| `exit()`, `die()`, `header()`, `echo` | end the request or write the response | do not use them: return a `Response` |
+| Concurrency | one request per process | several requests per worker in Fibers; PAM's I/O (HTTP, Redis, Postgres with `DB_ASYNC`) suspends only the Fiber |
+| Reflection | per request | the container's parameter plans and the `Input` schemas are compiled once per worker |
+| Work after the response | `terminate()`, `dispatch()->afterResponse()` | does not exist; send a job to the queue |
+| Deployment | replacing the files is enough | the code stays in memory: restart the workers (`pam deploy:remote` does it) |
+
+## No Equivalent Yet
+
+- **Facades in general** (`DB::`, `Auth::`, `Route::`, `Event::`, `Log::`): use injection. Only `Http`, `Cache` and `Hash` have static classes.
+- **Validation**: translated messages per rule, `exclude_*`, `prohibited*`, file rules, and the `after()` and `prepareForValidation()` of a FormRequest.
+- **Request**: `merge()` and `user()` (`input()`, `all()`, `only()`, `bearerToken()`, `file()` and `hasFile()` exist as `Nimbus\Http\RequestData`). The Nimbus `UploadedFile` has no `getClientOriginalExtension()` or `move()`, and there are no `file`/`image`/`mimes` validation rules: check `mediaType()` and `size`, and save with `store()` ([File Storage](/packages/nimbus/storage/)).
+- **Routes**: a `route('name')` helper to build URLs, name prefixes on groups, middleware groups by name, `Route::fallback()`, `create`/`edit` routes in `resource()`, implicit binding without `bindRoute()`.
+- **Middleware**: `terminate()` and work after the response is sent.
+- **Eloquent**: soft deletes, model events and observers, `$fillable` and mass assignment (`firstOrCreate`, `updateOrCreate` and `createOrFirst` exist on the `ArcanoManager`), `firstOrFail`, `morphTo`-style polymorphic relations with the same API, `chunk()` and `lazy()` with the same API, `withCount()`, custom model casts.
+- **Queues**: a `failed()` method on the job, `Bus::chain()`, `Bus::batch()`, `ShouldBeUnique`, job middleware (`RateLimited`, `WithoutOverlapping`), `dispatch()->afterResponse()`, `dispatchSync()`, queues per connection on the same dispatcher (create one queue per `queue:`), Horizon.
+- **Events**: automatic listener discovery, `Event::subscribe()`, `$event->until()`.
+- **Mail**: `Mailable`, Markdown mail templates, attachments through the Nimbus API (use a `Symfony\Component\Mime\Email` directly), queued messages over 64 KiB.
+- **Cache**: several named stores (`Cache::store()`), `flexible()`.
+- **Configuration**: a global `config()`, `config:cache`, changing the configuration at run time.
+- **Scheduler**: `->onOneServer()` as a method (the shared lock already covers it), `->runInBackground()`, output to a file.
+- **Console**: `make:*` commands inside `bin/nimbus` (use `pam make:*`), `$this->withProgressBar()`, isolated commands (`Isolatable`).
+- **Authentication**: named guards, an `Auth::user()` that returns the entity, `Auth::attempt()` (check the password with `Hash::check()` and issue the token).
+- **Tests**: `Sanctum::actingAs($user)` with a model, `Mail::assertSent(SomeClass::class)`, a static `Http::assertSent()`, `$this->travel()`/`freezeTime()`, `withoutMiddleware()`, `Bus::fake()`.
+- **Others**: Livewire, Inertia, Horizon, Telescope, Pulse, Cashier and Scout.
+
+## Quick Reference
+
+- `routes/api.php` and `routes/web.php` → `routes.php`
+- `app/Http/Controllers` → `app/Controllers`
+- `app/Models` → `app/Models` (Arcano entities)
+- `bootstrap/app.php` → `bootstrap/app.php` (builds the `Nimbus\App`)
+- `HandleCors` → `CorsMiddleware`
+- Scribe / L5-Swagger → `OpenApiDocs::register($app)` and `OpenApiGenerator::forApp($app)` in `pushinbr/nimbus-openapi` ([OpenAPI](/packages/nimbus/openapi/))
+- `Storage::disk('s3')->put()` → `$app->storage()->disk('s3')->put()` or an injected `Disk`; `temporaryUrl()` is the same
+- `Redis::command()` → `RedisPool::command([...])` in `pushinbr/nimbus-redis`
+- Blade (`.blade.php`) → `.nim.php` views with the main directives and `<x-...>` components, in `pushinbr/nimbus-view` ([Views](/packages/nimbus/views/))
+- `session()->flash()` → `$session->flash()` with an injected `Session`
+- `@csrf`, `VerifyCsrfToken` → `@csrf`, `VerifyCsrfTokenMiddleware`
+- `__('x')`, `trans_choice()` → `__('x')`, `trans_choice()` with `lang/{locale}` ([Translation](/packages/nimbus/translation/))
+- Laravel Forge / Envoyer → `pam deploy:remote` ([Deployment](/packages/nimbus/deployment/))
+
+## A Suggested Order
+
+1. Create the new application with `pam init app --template api` next to the current one.
+2. Run Rector with `--dry-run` on copies of `app/` and `routes/` to see what converts automatically.
+3. Port the entities to Arcano and generate the migrations from the difference; compare with `status()` against a copy of the database.
+4. Port the routes and controllers resource by resource, with their feature tests.
+5. Move authentication, queues and events.
+6. Review every `singleton` and static property against the [persistent workers](#persistent-workers) table.
+7. Measure the busiest endpoints before moving the traffic.
