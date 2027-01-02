@@ -1,9 +1,9 @@
 ---
 title: Rate Limited
-description: The Nimbus problem type rate-limited (code 6, HTTP 429), what it means and what a client does with it.
+description: The Nimbus problem type rate-limited (code 6, HTTP 429): when Nimbus sends it, the body and rate-limit headers, and what the client does with it.
 ---
 
-Nimbus answers with this problem when the client went over a rate limit: `RateLimitMiddleware`, `throttle()` or `ThrottleRequestsMiddleware`. The response carries `Retry-After`, `X-RateLimit-Limit` and `X-RateLimit-Remaining`.
+The client sent more requests than the limit allows. This request did not run.
 
 | Member | Value |
 | --- | --- |
@@ -11,15 +11,39 @@ Nimbus answers with this problem when the client went over a rate limit: `RateLi
 | `code` | `6` (`Nimbus\Http\ProblemCode::RateLimited`) |
 | `status` | `429` |
 
+## When Nimbus Sends It
+
+- `ThrottleRequestsMiddleware`: a route or group with `->middleware('throttle:60,1')` (60 requests per minute), a named limiter (`throttle:uploads`, `->rateLimit('uploads')`) from `$app->rateLimiter()->for()`, with `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` and `Retry-After`.
+- `RateLimitMiddleware`: a token bucket per client (the IPv4 address, or the IPv6 /56 network), with `Retry-After`.
+
+Covered by `RateLimit/RateLimitMiddlewareTest` and `Http/LaravelParityTest` in `packages/nimbus/tests`.
+
+## Example
+
 ```http
 HTTP/1.1 429 Too Many Requests
+x-ratelimit-limit: 2
+x-ratelimit-remaining: 0
+retry-after: 60
+x-ratelimit-reset: 1798851351
 content-type: application/problem+json; charset=utf-8
 
 {"type":"https:\/\/pamphp.com\/problems\/rate-limited\/","title":"Too Many Requests","status":429,"code":6}
 ```
 
-## What the client does
+This is the third request within a minute to a route with `throttle:2,1`. `X-RateLimit-Reset` is the Unix time when the window ends.
 
-Wait the number of seconds in `Retry-After` before the next request.
+## What the Client Does
+
+- **Any client**: wait the number of seconds in `Retry-After` before the next request to this route. Retrying sooner only gets more 429 answers and, with a per-client limit, keeps the window full.
+- **A batch or a sync job**: read `X-RateLimit-Remaining` on the successful answers and slow down before it reaches 0.
+- The request did not run, so repeating it after the wait is safe, even for a request that changes data.
+
+## Changing the Answer
+
+- A named limiter decides the key and the limit per request: `$app->rateLimiter()->for('uploads', fn (Request $request) => Limit::perMinute(10)->by($principal?->identifier() ?? $ip))`. `Limit::none()` lifts it, for example for an internal client.
+- `Limit::perMinute(10)->response(fn (Request $request, Response $response, array $headers) => ...)` answers the refused requests with your own response.
+- `throttle` counts in the application's cache repository: in memory, per worker, by default. With the Redis cache store of `pushinbr/nimbus-redis`, every worker and server shares the counts ([Redis](/packages/nimbus/redis/)).
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

@@ -1,9 +1,9 @@
 ---
 title: Payload Too Large
-description: The Nimbus problem type payload-too-large (code 11, HTTP 413), what it means and what a client does with it.
+description: The Nimbus problem type payload-too-large (code 11, HTTP 413): when Nimbus sends it for uploads, the maxBytes member, the runtime limit, and what the client does with it.
 ---
 
-Nimbus answers with this problem when an upload to a signed storage URL is larger than the size the URL allows.
+The body of an upload is larger than the upload URL allows.
 
 | Member | Value |
 | --- | --- |
@@ -11,15 +11,34 @@ Nimbus answers with this problem when an upload to a signed storage URL is large
 | `code` | `11` (`Nimbus\Http\ProblemCode::PayloadTooLarge`) |
 | `status` | `413` |
 
+## When Nimbus Sends It
+
+- The signed upload route of the storage provider (`PUT {routes}/upload`), when the file is larger than the `maxBytes` of `Disk::temporaryUploadUrl()`. The declared `Content-Length` is checked before the body is read, and the body after. The `maxBytes` member carries the limit.
+
+PAM itself refuses bodies above the listener's `maxBodyBytes` option (2 MiB by default) before Nimbus sees the request. That answer is also `413`, but it is not this problem: its body is `{"error":"Payload Too Large","message":"request body exceeds the configured limit"}` with `application/json`, and it has no `code` member.
+
+Covered by `Storage/StorageTest` in `packages/nimbus/tests`.
+
+## Example
+
 ```http
-HTTP/1.1 413 Content Too Large
+HTTP/1.1 413 Payload Too Large
 content-type: application/problem+json; charset=utf-8
 
-{"type":"https:\/\/pamphp.com\/problems\/payload-too-large\/","title":"The upload exceeds the allowed size.","status":413,"code":11}
+{"maxBytes":10,"type":"https:\/\/pamphp.com\/problems\/payload-too-large\/","title":"The upload exceeds the allowed size.","status":413,"code":11}
 ```
 
-## What the client does
+This is the answer to a 13-byte upload to a URL made with `maxBytes: 10`.
 
-Send a smaller file, or ask the application for an upload URL that allows the size you need.
+## What the Client Does
+
+- **Any client**: do not send the same file again. Check the size before the upload, against `maxBytes`, and tell the user the limit.
+- A `413` without the `code` member comes from the runtime limit (or from a proxy): the body never reached the application, and asking for a larger upload URL does not help; the server's `maxBodyBytes` has to be raised.
+
+## Changing the Answer
+
+- The application chooses the limit per upload URL: `$disk->temporaryUploadUrl($path, ttl: 600, maxBytes: 50_000_000, contentType: 'video/mp4')`.
+- For local disks, larger uploads also need a larger runtime limit: `$app->listen($port, options: ['maxBodyBytes' => ...])`. Uploads to S3 go straight to the bucket and do not pass through PAM. See [File Storage](/packages/nimbus/storage/).
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

@@ -1,6 +1,8 @@
 ---
 title: Problem Types
 description: Every problem type Nimbus answers with, its code and HTTP status, one page each under pamphp.com/problems.
+examples:
+  env: APP_KEY=base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 ---
 
 Nimbus answers every error with an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem document (`application/problem+json`). Its `type` is the address of one of the pages below, and its `code` is the stable integer of `Nimbus\Http\ProblemCode`.
@@ -27,3 +29,142 @@ Build a `type` in code with `ProblemCode::NotFound->type()` instead of writing t
 :::note
 Before the Nimbus release that introduced these pages, `type` ended in `/problems/<code>` on a domain the project never owned. Code that compares `type` as a string must use the new values; `code` did not change.
 :::
+
+## Reproducing the Examples
+
+Every example body on these pages is the answer of a real application. This one triggers all of them in a new `pam init --template api` application. It needs `league/flysystem` for the storage upload routes, and an `APP_KEY` to sign URLs: the all-zero key below is for this example only; generate your own with `head -c 32 /dev/urandom | base64`.
+
+```bash test
+pam composer require league/flysystem
+```
+
+```php title="app/Http/Signup.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http;
+
+use Nimbus\Validation\Attributes\Email;
+use Nimbus\Validation\Input;
+
+final class Signup extends Input
+{
+    #[Email]
+    public string $email;
+}
+```
+
+```php title="app/Http/Locked.php" test
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http;
+
+use Nimbus\Validation\Input;
+use Pam\Http\Request;
+
+final class Locked extends Input
+{
+    public function authorize(Request $request): bool
+    {
+        return false;
+    }
+}
+```
+
+The application signs nobody in, so `->auth()` always refuses. The storage and session providers add the signed upload routes and the CSRF check:
+
+```php title="bootstrap/app.php" test
+<?php
+
+declare(strict_types=1);
+
+use Nimbus\App;
+use Nimbus\Auth\Authenticator;
+use Nimbus\Auth\Principal;
+use Nimbus\Middleware\DeadlineMiddleware;
+use Nimbus\Session\MemorySessionStore;
+use Nimbus\Session\SessionServiceProvider;
+use Nimbus\Storage\StorageConfig;
+use Nimbus\Storage\StorageServiceProvider;
+use Pam\Http\Request;
+
+$root = dirname(__DIR__);
+
+$app = new App();
+$app->container()->instance(Authenticator::class, new class implements Authenticator {
+    public function authenticate(Request $request): ?Principal
+    {
+        return null;
+    }
+});
+$app->provider(new StorageServiceProvider(StorageConfig::fromEnvironment(), routes: '/files'));
+$app->provider(new SessionServiceProvider(new MemorySessionStore(), middleware: false));
+$app->get('problems/timeout', static function (): array {
+    usleep(200_000);
+
+    return ['done' => true];
+})->middleware(new DeadlineMiddleware($app->container(), 0.05));
+$app->routes($root . '/routes.php');
+
+return $app;
+```
+
+```php test append=routes.php
+use App\Http\Locked;
+use App\Http\Signup;
+use Nimbus\Idempotency\MemoryIdempotencyStore;
+use Nimbus\Middleware\IdempotencyMiddleware;
+use Nimbus\Middleware\StartSessionMiddleware;
+use Nimbus\Middleware\VerifyCsrfTokenMiddleware;
+use Nimbus\Storage\Disk;
+use Pam\Http\Response;
+
+$router->post('problems/validation', static fn (Signup $input, Response $response): Response => $response->status(204));
+$router->post('problems/forbidden', static fn (Locked $input, Response $response): Response => $response->status(204));
+$router->get('problems/unauthenticated', static fn (): array => ['ok' => true])->auth();
+$router->post('problems/conflict', static fn (Response $response): Response => $response->json(['created' => true], 201))
+    ->middleware(new IdempotencyMiddleware(new MemoryIdempotencyStore()));
+$router->get('problems/throttle', static fn (): array => ['ok' => true])->middleware('throttle:2,1');
+$router->get('problems/crash', static function (): never {
+    throw new \RuntimeException('secret detail');
+});
+$router->get('problems/signed', static fn (): array => ['ok' => true])->signed();
+$router->middleware([StartSessionMiddleware::class, VerifyCsrfTokenMiddleware::class])
+    ->post('problems/form', static fn (): array => ['ok' => true]);
+$router->post('problems/upload-url', static fn (Disk $disk, Response $response): Response => $response->json([
+    'upload' => $disk->temporaryUploadUrl('reports/latest.csv', ttl: 600, maxBytes: 10, contentType: 'text/csv'),
+]));
+```
+
+Each `check` compares the whole body with the one on the problem's page:
+
+```bash test
+B=http://127.0.0.1:3000
+check() { want=$1; shift; got=$(curl -s "$@" || true); [ "$got" = "$want" ] || { printf 'got:  %s\nwant: %s\n' "$got" "$want" >&2; exit 1; }; }
+json=(-H 'content-type: application/json')
+
+check '{"errors":{"email":["The email field must be a valid email address."]},"type":"https:\/\/pamphp.com\/problems\/validation-failed\/","title":"The submitted data is invalid.","status":422,"code":1}' \
+  -X POST "${json[@]}" -d '{"email":"nope"}' $B/problems/validation
+check '{"type":"https:\/\/pamphp.com\/problems\/unauthenticated\/","title":"Authentication is required.","status":401,"code":2}' $B/problems/unauthenticated
+check '{"type":"https:\/\/pamphp.com\/problems\/forbidden\/","title":"This action is not authorized.","status":403,"code":3}' \
+  -X POST "${json[@]}" -d '{}' $B/problems/forbidden
+check '{"type":"https:\/\/pamphp.com\/problems\/not-found\/","title":"Route not found.","status":404,"code":4}' $B/nope
+curl -s -o /dev/null -X POST -H 'idempotency-key: order-1' -d 'first' $B/problems/conflict
+check '{"type":"https:\/\/pamphp.com\/problems\/conflict\/","title":"Idempotency-Key was reused with another request.","status":409,"code":5}' \
+  -X POST -H 'idempotency-key: order-1' -d 'second' $B/problems/conflict
+curl -s -o /dev/null $B/problems/throttle; curl -s -o /dev/null $B/problems/throttle
+check '{"type":"https:\/\/pamphp.com\/problems\/rate-limited\/","title":"Too Many Requests","status":429,"code":6}' $B/problems/throttle
+check '{"type":"https:\/\/pamphp.com\/problems\/timeout\/","title":"Request deadline exceeded.","status":504,"code":7}' $B/problems/timeout
+check '{"type":"https:\/\/pamphp.com\/problems\/internal-error\/","title":"Internal Server Error","status":500,"code":8}' $B/problems/crash
+check '{"type":"https:\/\/pamphp.com\/problems\/method-not-allowed\/","title":"Method Not Allowed","status":405,"code":9}' -X DELETE $B/api/ping
+check '{"type":"https:\/\/pamphp.com\/problems\/invalid-signature\/","title":"The URL signature is invalid.","status":403,"code":10}' "$B/problems/signed?signature=changed"
+upload=$(curl -s -X POST $B/problems/upload-url | sed 's/.*"upload":"\([^"]*\)".*/\1/; s/\\\//\//g')
+check '{"maxBytes":10,"type":"https:\/\/pamphp.com\/problems\/payload-too-large\/","title":"The upload exceeds the allowed size.","status":413,"code":11}' \
+  -X PUT -H 'content-type: text/csv' --data-binary 'a,b,c,d,e,f,g' "$B$upload"
+check '{"contentType":"text\/csv","type":"https:\/\/pamphp.com\/problems\/unsupported-media-type\/","title":"The upload has another content type.","status":415,"code":12}' \
+  -X PUT -H 'content-type: text/plain' --data-binary 'a,b' "$B$upload"
+check '{"type":"https:\/\/pamphp.com\/problems\/csrf-token-mismatch\/","title":"The CSRF token is missing or invalid.","status":419,"code":13}' -X POST $B/problems/form
+```

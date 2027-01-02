@@ -1,15 +1,20 @@
 ---
 title: Video and Audio
-description: Play native video and audio with controls, lifecycle events, streaming cache, offline pinning, and bounded downloads.
+description: Play native video and audio with controls, lifecycle events, streaming cache, offline pinning, tracks, visible autoplay in lists and bounded downloads.
 ---
 
 `MediaPlayer` maps to the platform media player: a texture-backed native
 `MediaPlayer` on Android and `AVPlayerViewController` on iOS. Android video
-therefore participates in ordinary clipping, rounded containers, transitions,
+therefore takes part in ordinary clipping, rounded containers, transitions,
 and z-order instead of escaping into a detached surface. Playback frames,
-controls, and timing stay native.
+controls, and timing stay native; PHP only describes the player and receives
+its events.
 
 ## Video
+
+`MediaPlayer::make()` takes the source and the media type (`MediaType::Video`
+by default). Every setter returns a new player, so a screen can build it in
+its render method:
 
 ```php
 use Pam\Native\MediaCachePolicy;
@@ -40,9 +45,32 @@ $video = MediaPlayer::make(
     ->onError(fn (string $message) => $this->report($message));
 ```
 
+- `volume()` is between 0 and 1, and `playbackRate()` between 0.25 and 4; other values are clamped.
+- `thumbnail()` is the poster shown until the first frame.
+- `onProgress()` receives the current time and the duration in seconds. `onBuffering()` receives `true` when playback waits for data and `false` when it goes on, and `onLoadStart()` fires when the source starts loading.
+- `onError()` receives the platform's message. Show your own text to the user and report the message.
+
+## Caching and Preloading
+
+`cache()` takes a `MediaCachePolicy` (`Disk` by default); the policies are the
+same as for images, see [Images and Cache](/native/components/images-and-cache/#policies-and-events).
+`cacheKey()` gives the entry a stable identity (letters, digits, `:`, `.`,
+`_` and `-`), so a new URL for the same file, such as a signed CDN link, still
+hits the cache; change the key when the file changes. `maxAge()` is in
+milliseconds and `maxCacheSize()` in bytes (up to 10 GiB).
+
+- `streamingCache()` caches what is played while it plays, and `downloadWhilePlaying()` keeps downloading the rest, so the next play starts from disk.
+- `preloadSeconds()` (up to 300) and `startBufferMs()` control how much is loaded ahead of the playhead and before playback starts. On Android they need `pushinbr/pam-native-video`, which plays with ExoPlayer; without it the platform player has no forward buffer.
+- `checksum()` takes the SHA-256 of the file, which the cache validates the download against.
+- `onCacheHit()`, `onCacheMiss()`, `onCacheProgress()` and `onCacheReady()` receive a `MediaCacheEvent` with the key, the loaded and total bytes, and whether the entry came from disk.
+
 ## Audio
 
 ```php
+use Pam\Native\MediaCachePolicy;
+use Pam\Native\MediaType;
+use Pam\Native\UI\MediaPlayer;
+
 $audio = MediaPlayer::make(
     'https://cdn.example.com/episode-42.m4a',
     MediaType::Audio,
@@ -50,21 +78,55 @@ $audio = MediaPlayer::make(
     ->controls()
     ->cache(MediaCachePolicy::CacheFirst)
     ->cacheKey('podcast:episode-42')
-    ->pinOffline();
+    ->pinOffline()
+    ->keepAliveWhenCovered();
 ```
 
+`pinOffline()` keeps the file when the cache is cleaned: `Caches::clear()`
+preserves pinned media unless it is called with `preserveOffline: false`
+([Storage settings](/native/components/images-and-cache/#storage-settings-and-diagnostics)).
+
+By default, a player whose route is covered by a full-screen route, or whose
+tab is inactive, releases its decoder and recreates it at the same position
+when the route shows again. `keepAliveWhenCovered()` opts out, for audio that
+must go on under another screen.
+
+## Tracks
+
+`onTracks()` receives a `MediaTracksEvent` with the audio and text tracks of
+the source, once they are known and again when they or the selection change.
+`audioTrack($id)` plays one of the audio tracks, and `textTrack($id)` shows the
+subtitles of a text track over the video; `''` keeps the source's default
+audio and shows no subtitles.
+
+## Lists and Feeds
+
+In a scrolling feed, `autoPlayWhenVisible(0.5, 'feed')` plays a player while
+at least half of it is on screen and its list is at rest, and pauses it when
+it scrolls away. Players of the same group in one list play one at a time.
+This is decided natively, without a round-trip to PHP, on Android; other
+renderers ignore it, so keep a visibility check of your own there.
+`autoPlay(false)` still keeps a player paused.
+
+`idleSurface()` releases the player, its decoder and its downloads while
+keeping the view mounted with its poster, so a list cell that plays again
+reuses it.
+
 ## Tags
+
+In a `.pam` template, `<Video>` and `<Audio>` take the same options as
+attributes, in camelCase:
 
 ```xml
 <Video
     source="https://cdn.example.com/launch.mp4"
     cache="disk"
-    cache-key="video:launch:v4"
-    cache-max-age="7d"
-    cache-max-bytes="2gb"
-    preload-seconds="12"
-    streaming-cache
-    download-while-playing
+    cacheKey="video:launch:v4"
+    cacheMaxAge="7d"
+    cacheMaxBytes="2gb"
+    preloadSeconds="12"
+    streamingCache
+    downloadWhilePlaying
     controls
     on:ready="playerReady"
     on:mediaProgress="playerProgress"
@@ -72,6 +134,12 @@ $audio = MediaPlayer::make(
     on:mediaError="playerFailed"
 />
 ```
+
+Durations take a unit (`ms`, `s`, `m`, `h` or `d`, as in `7d`) and sizes a
+suffix (`b`, `kb`, `mb` or `gb`, as in `2gb`). Write the attributes in camelCase: a kebab-case spelling such as
+`cache-key` is not read, and the player then runs without that option.
+
+## Lifecycle
 
 The host pauses active media with the application lifecycle and only resumes
 content that was playing. Concurrent cache requests for one identity share a

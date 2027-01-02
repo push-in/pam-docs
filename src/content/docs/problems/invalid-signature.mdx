@@ -1,15 +1,26 @@
 ---
 title: Invalid Signature
-description: The Nimbus problem type invalid-signature (code 10, HTTP 403), what it means and what a client does with it.
+description: The Nimbus problem type invalid-signature (code 10, HTTP 403): when Nimbus sends it for signed and storage URLs, the body, and what the client does with it.
 ---
 
-Nimbus answers with this problem when a signed URL failed its check (`ValidateSignatureMiddleware`, storage URLs): the signature does not match, the URL expired (`The signed URL has expired.`), or a storage upload URL carries no size limit.
+A signed URL did not pass its check: it was changed, it expired, or it is not a complete signed URL.
 
 | Member | Value |
 | --- | --- |
 | `type` | `https://pamphp.com/problems/invalid-signature/` |
 | `code` | `10` (`Nimbus\Http\ProblemCode::InvalidSignature`) |
 | `status` | `403` |
+
+## When Nimbus Sends It
+
+- `ValidateSignatureMiddleware` (what `->signed()` adds to a route): the signature does not match the path and the query (`The URL signature is invalid.`), or the URL's `expires` is in the past (`The signed URL has expired.`).
+- The signed storage routes (`StorageServiceProvider` with `routes:`), which are signed routes too: an upload URL without a size limit (`The upload URL has no size limit.`), or a storage URL that names no disk or path (`The storage URL names no file.`).
+
+URLs are signed with `APP_KEY` by `UrlSigner` (`sign()`, `temporary()`) and by the storage disks (`temporaryUrl()`, `temporaryUploadUrl()`).
+
+Covered by `Security/UrlSignerTest` and `Storage/StorageTest` in `packages/nimbus/tests`.
+
+## Example
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -18,8 +29,17 @@ content-type: application/problem+json; charset=utf-8
 {"type":"https:\/\/pamphp.com\/problems\/invalid-signature\/","title":"The URL signature is invalid.","status":403,"code":10}
 ```
 
-## What the client does
+This is the answer of a route with `->signed()` to a URL whose `signature` was changed.
 
-Ask the application for a new signed URL. Editing the URL or its query invalidates the signature.
+## What the Client Does
+
+- **Any client**: ask the application for a new signed URL; do not build or edit one. Changing the path or any query parameter, or their encoding, invalidates the signature.
+- `The signed URL has expired.`: the link is older than its lifetime. Request a fresh one right before using it, for example just before an upload starts.
+
+## Changing the Answer
+
+- Give longer-lived links a longer `ttl` when you sign them.
+- Every server that checks signatures needs the same `APP_KEY`; a key rotated on one server makes the URLs of the others fail with this problem.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).

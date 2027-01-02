@@ -1,15 +1,25 @@
 ---
-title: Internal Error
-description: The Nimbus problem type internal-error (code 8, HTTP 500), what it means and what a client does with it.
+title: Internal Server Error
+description: The Nimbus problem type internal-error (code 8, HTTP 500): when Nimbus sends it, what it never contains, and what the client does with it.
 ---
 
-Nimbus answers with this problem when the application threw an exception it did not handle. Nimbus logs its message, file and line, and never sends them to the client.
+The application failed while handling the request, with an exception it did not handle.
 
 | Member | Value |
 | --- | --- |
 | `type` | `https://pamphp.com/problems/internal-error/` |
 | `code` | `8` (`Nimbus\Http\ProblemCode::InternalError`) |
 | `status` | `500` |
+
+## When Nimbus Sends It
+
+- Any exception other than `HttpException` that reaches Nimbus (a `RuntimeException`, a `TypeError`, a database error...).
+
+Nimbus logs the exception class, its message, file and line at `error` level, with the request id, and **never sends them to the client**: the body is the same for every failure. There is no debug mode that adds them to the body.
+
+Covered by `ProblemDetailsTest` (`testRoutingAndUnexpectedFailuresShareTheSafeContract`) in `packages/nimbus/tests`.
+
+## Example
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -18,8 +28,17 @@ content-type: application/problem+json; charset=utf-8
 {"type":"https:\/\/pamphp.com\/problems\/internal-error\/","title":"Internal Server Error","status":500,"code":8}
 ```
 
-## What the client does
+This is the answer of a handler that threw `new RuntimeException('secret detail')`. The log line has `"message":"Unhandled Nimbus exception"` and, in its context, `"exception":"RuntimeException","message":"secret detail"` with the file and line; the body does not.
 
-Retry later. When you report it, include the time of the request and its method and path, so the server logs can be found.
+## What the Client Does
+
+- **Any client**: retry later, with backoff. For a request that changes data, the same care as for a [timeout](/problems/timeout/) applies: it may have been partly applied.
+- **When you report it**: include the time, the method and the path of the request, so the log line can be found.
+
+## Changing the Answer
+
+- Catch the expected failures in the handler and throw an `HttpException` with the right code (`NotFound`, `Conflict`...) instead.
+- `$app->onError(fn (\Throwable $error, Response $response): Response => ...)` replaces this answer: the handler receives the exception and returns the response. Nimbus then neither logs the exception nor sends this problem, so log or report it in the handler.
+- To answer in another shape for every problem, register your own `Nimbus\Http\ErrorRenderer` with `$app->renderErrorsWith()`; `$app->renderErrorsWith(new LaravelErrorRenderer())` answers with Laravel's `{"message"}` bodies, for clients written against a Laravel API.
 
 Decide on `code` (or `type`), never on `title`: the title is the message of the exception and can change. See [Error Handling](/basics/errors/) for the format and [all problem types](/problems/).
